@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.ui.res.painterResource
 import com.rex.rexy.R
+import androidx.compose.animation.animateColorAsState
 
 @Composable
 fun RexyBottomBar(
@@ -81,11 +82,18 @@ fun RexyBottomBar(
                     RexyTab.Library -> R.drawable.baseline_library_music_24
                 }
 
-                val foregroundColor = if (isSelected) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
+                val foregroundColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = tween(
+                        durationMillis = 280,
+                        easing = FastOutSlowInEasing
+                    ),
+                    label = "Rexy ${tab.title} foreground"
+                )
 
                 Box(
                     modifier = Modifier
