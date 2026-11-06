@@ -24,6 +24,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import com.rex.rexy.R
 
 @Composable
 fun RexyBottomBar(
@@ -67,6 +74,18 @@ fun RexyBottomBar(
         ) {
             RexyTab.entries.forEach { tab ->
                 val isSelected = selectedTab == tab
+                val iconRes = when (tab) {
+                    RexyTab.Home -> R.drawable.baseline_home_24
+                    RexyTab.Discover -> R.drawable.baseline_explore_24
+                    RexyTab.Search -> R.drawable.baseline_search_24
+                    RexyTab.Library -> R.drawable.baseline_library_music_24
+                }
+
+                val foregroundColor = if (isSelected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
 
                 Box(
                     modifier = Modifier
@@ -78,20 +97,31 @@ fun RexyBottomBar(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = tab.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) {
-                            FontWeight.SemiBold
-                        } else {
-                            FontWeight.Normal
-                        },
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(id = iconRes),
+                            contentDescription = null,
+                            tint = foregroundColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+
+                        Spacer(modifier = Modifier.height(2.dp))
+
+                        Text(
+                            text = tab.title,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) {
+                                FontWeight.SemiBold
+                            } else {
+                                FontWeight.Normal
+                            },
+                            color = foregroundColor,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
