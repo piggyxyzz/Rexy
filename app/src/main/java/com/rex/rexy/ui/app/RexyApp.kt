@@ -22,6 +22,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.ui.navigation.RexyTab
+import com.rex.rexy.feature.home.HomeScreen
+import com.rex.rexy.feature.discover.DiscoverScreen
+import com.rex.rexy.feature.search.SearchScreen
+import com.rex.rexy.feature.library.LibraryScreen
 
 @Composable
 fun RexyApp() {
@@ -34,16 +38,17 @@ fun RexyApp() {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Temporary screen placeholder
+        // Screen content
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = selectedTab.title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            when (selectedTab) {
+                RexyTab.Home -> HomeScreen()
+                RexyTab.Discover -> DiscoverScreen()
+                RexyTab.Search -> SearchScreen()
+                RexyTab.Library -> LibraryScreen()
+            }
         }
 
         // Floating navigation foundation
