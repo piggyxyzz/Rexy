@@ -41,6 +41,13 @@ import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
 import com.rex.rexy.R
 import com.rex.rexy.playback.PlaybackUiState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
 
 @Composable
 fun RexyPlayerHost(
@@ -55,19 +62,62 @@ fun RexyPlayerHost(
         mutableStateOf(false)
     }
 
-    BackHandler(enabled = expanded) {
-        expanded = false
+    val scope = rememberCoroutineScope()
+
+    val expansionAnimation = remember {
+        Animatable(if (expanded) 1f else 0f).apply {
+            updateBounds(0f, 1f)
+        }
     }
 
-    // One animation value drives the entire transformation.
-    val expansion by animateFloatAsState(
-        targetValue = if (expanded) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = 540,
-            easing = FastOutSlowInEasing
-        ),
-        label = "Rexy player expansion"
+    var isDragging by remember {
+        mutableStateOf(false)
+    }
+
+    var draggedExpansion by remember {
+        mutableFloatStateOf(0f)
+    }
+
+    val expansion = if (isDragging) {
+        draggedExpansion
+    } else {
+        expansionAnimation.value
+    }
+
+    val expansionSpring = spring<Float>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMediumLow
     )
+
+    fun animateExpansion(target: Boolean) {
+        expanded = target
+
+        scope.launch {
+            expansionAnimation.animateTo(
+                targetValue = if (target) 1f else 0f,
+                animationSpec = expansionSpring
+            )
+        }
+    }
+
+    fun settleDrag(target: Boolean) {
+        val releasedAt = draggedExpansion
+        expanded = target
+
+        scope.launch {
+            expansionAnimation.snapTo(releasedAt)
+            isDragging = false
+
+            expansionAnimation.animateTo(
+                targetValue = if (target) 1f else 0f,
+                animationSpec = expansionSpring
+            )
+        }
+    }
+
+    BackHandler(enabled = expanded) {
+        animateExpansion(false)
+    }
 
     val progress = if (state.durationMs > 0L) {
         (state.positionMs.toFloat() / state.durationMs)
@@ -93,6 +143,18 @@ fun RexyPlayerHost(
         val bottomInset = WindowInsets.navigationBars
             .asPaddingValues()
             .calculateBottomPadding()
+
+        val density = LocalDensity.current
+
+        val dragDistancePx = with(density) {
+            (screenHeight - bottomInset - 164.dp)
+                .coerceAtLeast(200.dp)
+                .toPx()
+        }
+
+        val swipeThresholdPx = with(density) {
+            80.dp.toPx()
+        }
 
         // Mini-player and full player share one surface.
         val compactWidth = screenWidth - 28.dp
@@ -144,8 +206,44 @@ fun RexyPlayerHost(
                 .padding(bottom = playerBottom)
                 .width(playerWidth)
                 .height(playerHeight)
+                .pointerInput(dragDistancePx, swipeThresholdPx) {
+                    var totalDrag = 0f
+
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            totalDrag = 0f
+                            draggedExpansion = expansionAnimation.value
+                            isDragging = true
+                        },
+
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+
+                            totalDrag += dragAmount
+
+                            draggedExpansion = (
+                                    draggedExpansion -
+                                            dragAmount / dragDistancePx
+                                    ).coerceIn(0f, 1f)
+                        },
+
+                        onDragEnd = {
+                            val target = when {
+                                totalDrag < -swipeThresholdPx -> true
+                                totalDrag > swipeThresholdPx -> false
+                                else -> draggedExpansion >= 0.5f
+                            }
+
+                            settleDrag(target)
+                        },
+
+                        onDragCancel = {
+                            settleDrag(expanded)
+                        }
+                    )
+                }
                 .clickable(enabled = !expanded) {
-                    expanded = true
+                    animateExpansion(true)
                 },
             shape = RoundedCornerShape(cornerRadius),
             color = lerpColor(
@@ -399,21 +497,18 @@ fun RexyPlayerHost(
                         )
                     }
 
-                    TextButton(
-                        onClick = { expanded = false },
-                        enabled = expanded,
+                    Text(
+                        text = "NOW PLAYING",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurfaceVariant,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = topInset + 5.dp)
+                            .padding(top = topInset + 18.dp)
                             .graphicsLayer {
                                 alpha = detailsAlpha
                             }
-                    ) {
-                        Text(
-                            text = "⌄  Now playing",
-                            color = colors.onSurface
-                        )
-                    }
+                    )
                 }
             }
         }
