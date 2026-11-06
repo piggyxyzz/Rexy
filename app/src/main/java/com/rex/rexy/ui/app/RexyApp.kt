@@ -26,6 +26,7 @@ import com.rex.rexy.feature.home.HomeScreen
 import com.rex.rexy.feature.discover.DiscoverScreen
 import com.rex.rexy.feature.search.SearchScreen
 import com.rex.rexy.feature.library.LibraryScreen
+import com.rex.rexy.ui.navigation.RexyBottomBar
 
 @Composable
 fun RexyApp() {
@@ -51,51 +52,11 @@ fun RexyApp() {
             }
         }
 
-        // Floating navigation foundation
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(6.dp)
-        ) {
-            RexyTab.entries.forEach { tab ->
-                val isSelected = selectedTab == tab
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surface
-                            }
-                        )
-                        .clickable { selectedTab = tab }
-                        .padding(vertical = 14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = tab.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) {
-                            FontWeight.SemiBold
-                        } else {
-                            FontWeight.Normal
-                        },
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-            }
-        }
+        // Floating navigation
+        RexyBottomBar(
+            selectedTab = selectedTab,
+            onTabSelected = { selectedTab = it },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
     }
 }
