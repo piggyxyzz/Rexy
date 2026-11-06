@@ -16,6 +16,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
 
 @Composable
 fun RexyBottomBar(
@@ -23,7 +31,7 @@ fun RexyBottomBar(
     onTabSelected: (RexyTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    BoxWithConstraints(
         modifier = modifier
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 12.dp)
@@ -32,38 +40,59 @@ fun RexyBottomBar(
             .background(MaterialTheme.colorScheme.surface)
             .padding(6.dp)
     ) {
-        RexyTab.entries.forEach { tab ->
-            val isSelected = selectedTab == tab
+        val tabWidth = maxWidth / RexyTab.entries.size
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        if (isSelected) {
-                            MaterialTheme.colorScheme.primary
+        val indicatorOffset by animateDpAsState(
+            targetValue = tabWidth * selectedTab.ordinal,
+            animationSpec = tween(
+                durationMillis = 280,
+                easing = FastOutSlowInEasing
+            ),
+            label = "Rexy navigation indicator"
+        )
+
+        // One indicator moves between all four tabs.
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(tabWidth)
+                .height(48.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(MaterialTheme.colorScheme.primary)
+        )
+
+        // The labels remain in their original positions.
+        Row(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            RexyTab.entries.forEach { tab ->
+                val isSelected = selectedTab == tab
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable {
+                            onTabSelected(tab)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tab.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) {
+                            FontWeight.SemiBold
                         } else {
-                            MaterialTheme.colorScheme.surface
+                            FontWeight.Normal
+                        },
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
-                    .clickable { onTabSelected(tab) }
-                    .padding(vertical = 14.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = tab.title,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (isSelected) {
-                        FontWeight.SemiBold
-                    } else {
-                        FontWeight.Normal
-                    },
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
+                }
             }
         }
     }
