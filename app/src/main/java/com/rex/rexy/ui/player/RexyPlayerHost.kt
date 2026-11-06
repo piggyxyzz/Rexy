@@ -1,0 +1,431 @@
+package com.rex.rexy.ui.player
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
+import androidx.compose.ui.unit.sp
+import com.rex.rexy.R
+import com.rex.rexy.playback.PlaybackUiState
+
+@Composable
+fun RexyPlayerHost(
+    state: PlaybackUiState,
+    onTogglePlayback: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val song = state.song ?: return
+    val colors = MaterialTheme.colorScheme
+
+    var expanded by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    BackHandler(enabled = expanded) {
+        expanded = false
+    }
+
+    // One animation value drives the entire transformation.
+    val expansion by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = 540,
+            easing = FastOutSlowInEasing
+        ),
+        label = "Rexy player expansion"
+    )
+
+    val progress = if (state.durationMs > 0L) {
+        (state.positionMs.toFloat() / state.durationMs)
+            .coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = tween(300, easing = LinearEasing),
+        label = "Rexy playback progress"
+    )
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val screenWidth = maxWidth
+        val screenHeight = maxHeight
+
+        val topInset = WindowInsets.statusBars
+            .asPaddingValues()
+            .calculateTopPadding()
+
+        val bottomInset = WindowInsets.navigationBars
+            .asPaddingValues()
+            .calculateBottomPadding()
+
+        // Mini-player and full player share one surface.
+        val compactWidth = screenWidth - 28.dp
+
+        val playerWidth = lerpDp(
+            compactWidth,
+            screenWidth,
+            expansion
+        )
+
+        val playerHeight = lerpDp(
+            68.dp,
+            screenHeight,
+            expansion
+        )
+
+        val playerBottom = lerpDp(
+            bottomInset + 96.dp,
+            0.dp,
+            expansion
+        )
+
+        val cornerRadius = lerpDp(
+            30.dp,
+            0.dp,
+            expansion
+        )
+
+        // Responsive full-player geometry.
+        val fullArtworkSize = (screenWidth - 56.dp)
+            .coerceAtMost(screenHeight * 0.38f)
+            .coerceAtLeast(140.dp)
+
+        val fullArtworkTop = topInset + 62.dp
+        val fullTitleTop =
+            fullArtworkTop + fullArtworkSize + 24.dp
+
+        val fullProgressTop = (fullTitleTop + 90.dp)
+            .coerceAtMost(screenHeight - 142.dp)
+
+        val fullButtonTop = (fullProgressTop + 58.dp)
+            .coerceAtMost(
+                screenHeight - bottomInset - 86.dp
+            )
+
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = playerBottom)
+                .width(playerWidth)
+                .height(playerHeight)
+                .clickable(enabled = !expanded) {
+                    expanded = true
+                },
+            shape = RoundedCornerShape(cornerRadius),
+            color = lerpColor(
+                colors.surface,
+                colors.background,
+                expansion
+            ),
+            border = BorderStroke(
+                1.dp,
+                colors.outline.copy(
+                    alpha = 1f - expansion
+                )
+            ),
+            shadowElevation = (14f * (1f - expansion)).dp
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+
+                // The SAME artwork placeholder grows and moves.
+                val artworkSize = lerpDp(
+                    44.dp,
+                    fullArtworkSize,
+                    expansion
+                )
+
+                val artworkX = lerpDp(
+                    8.dp,
+                    (screenWidth - fullArtworkSize) / 2,
+                    expansion
+                )
+
+                val artworkY = lerpDp(
+                    10.dp,
+                    fullArtworkTop,
+                    expansion
+                )
+
+                Box(
+                    modifier = Modifier
+                        .offset(x = artworkX, y = artworkY)
+                        .size(artworkSize)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    colors.surfaceVariant,
+                                    colors.outline
+                                )
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            R.drawable.baseline_library_music_24
+                        ),
+                        contentDescription = null,
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(
+                            lerpDp(
+                                23.dp,
+                                72.dp,
+                                expansion
+                            )
+                        )
+                    )
+                }
+
+                // The SAME song information changes position.
+                val titleX = lerpDp(
+                    62.dp,
+                    28.dp,
+                    expansion
+                )
+
+                val titleY = lerpDp(
+                    14.dp,
+                    fullTitleTop,
+                    expansion
+                )
+
+                val compactTextWidth =
+                    (compactWidth - 126.dp)
+                        .coerceAtLeast(100.dp)
+
+                val titleWidth = lerpDp(
+                    compactTextWidth,
+                    screenWidth - 56.dp,
+                    expansion
+                )
+
+                Column(
+                    modifier = Modifier
+                        .offset(x = titleX, y = titleY)
+                        .width(titleWidth),
+                    verticalArrangement =
+                        Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = song.title,
+                        fontSize = (14f + 8f * expansion).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Text(
+                        text = song.artist,
+                        fontSize = (12f + 2f * expansion).sp,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Play button travels with the transformation.
+                val buttonSize = lerpDp(
+                    44.dp,
+                    64.dp,
+                    expansion
+                )
+
+                val buttonX = lerpDp(
+                    compactWidth - 52.dp,
+                    (screenWidth - 64.dp) / 2,
+                    expansion
+                )
+
+                val buttonY = lerpDp(
+                    12.dp,
+                    fullButtonTop,
+                    expansion
+                )
+
+                val interactionSource = remember {
+                    MutableInteractionSource()
+                }
+
+                val pressed by interactionSource
+                    .collectIsPressedAsState()
+
+                val buttonScale by animateFloatAsState(
+                    targetValue = if (pressed) 0.86f else 1f,
+                    animationSpec = spring(
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "Player button press"
+                )
+
+                IconButton(
+                    onClick = onTogglePlayback,
+                    interactionSource = interactionSource,
+                    modifier = Modifier
+                        .offset(x = buttonX, y = buttonY)
+                        .size(buttonSize)
+                        .graphicsLayer {
+                            scaleX = buttonScale
+                            scaleY = buttonScale
+                        }
+                        .background(
+                            colors.onSurface.copy(
+                                alpha = expansion * 0.12f
+                            ),
+                            CircleShape
+                        )
+                ) {
+                    RexyPlayPauseIcon(state.isPlaying)
+                }
+
+                // One playback progress indicator.
+                val progressX = lerpDp(
+                    24.dp,
+                    28.dp,
+                    expansion
+                )
+
+                val progressY = lerpDp(
+                    65.dp,
+                    fullProgressTop,
+                    expansion
+                )
+
+                val progressWidth = lerpDp(
+                    compactWidth - 48.dp,
+                    screenWidth - 56.dp,
+                    expansion
+                )
+
+                val progressHeight = lerpDp(
+                    2.dp,
+                    4.dp,
+                    expansion
+                )
+
+                Box(
+                    modifier = Modifier
+                        .offset(
+                            x = progressX,
+                            y = progressY
+                        )
+                        .width(progressWidth)
+                        .height(progressHeight)
+                        .clip(CircleShape)
+                        .background(
+                            colors.onSurface.copy(alpha = 0.15f)
+                        )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(animatedProgress)
+                            .fillMaxHeight()
+                            .background(colors.onSurface)
+                    )
+                }
+
+                // Expanded-only timestamps.
+                val detailsAlpha =
+                    ((expansion - 0.6f) / 0.4f)
+                        .coerceIn(0f, 1f)
+
+                if (expansion > 0f) {
+                    Row(
+                        modifier = Modifier
+                            .offset(
+                                x = 28.dp,
+                                y = fullProgressTop + 12.dp
+                            )
+                            .width(screenWidth - 56.dp)
+                            .graphicsLayer {
+                                alpha = detailsAlpha
+                            },
+                        horizontalArrangement =
+                            Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = formatPlaybackTime(
+                                state.positionMs
+                            ),
+                            color = colors.onSurfaceVariant,
+                            style =
+                                MaterialTheme.typography.labelSmall
+                        )
+
+                        Text(
+                            text = formatPlaybackTime(
+                                state.durationMs
+                            ),
+                            color = colors.onSurfaceVariant,
+                            style =
+                                MaterialTheme.typography.labelSmall
+                        )
+                    }
+
+                    TextButton(
+                        onClick = { expanded = false },
+                        enabled = expanded,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = topInset + 5.dp)
+                            .graphicsLayer {
+                                alpha = detailsAlpha
+                            }
+                    ) {
+                        Text(
+                            text = "⌄  Now playing",
+                            color = colors.onSurface
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatPlaybackTime(durationMs: Long): String {
+    val seconds = durationMs.coerceAtLeast(0L) / 1000L
+    val minutes = seconds / 60L
+    val remainder = (seconds % 60L)
+        .toString()
+        .padStart(2, '0')
+
+    return "$minutes:$remainder"
+}

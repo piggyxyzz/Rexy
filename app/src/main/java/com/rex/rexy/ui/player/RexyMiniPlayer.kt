@@ -175,7 +175,7 @@ fun RexyMiniPlayer(
 }
 
 @Composable
-private fun RexyPlayPauseIcon(isPlaying: Boolean) {
+internal fun RexyPlayPauseIcon(isPlaying: Boolean) {
     val color = MaterialTheme.colorScheme.onSurface
 
     Crossfade(
