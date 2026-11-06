@@ -18,7 +18,7 @@ fun HomeScreen() {
             .padding(
                 start = 20.dp,
                 end = 20.dp,
-                bottom = 120.dp
+                bottom = 210.dp
             )
     ) {
         Spacer(modifier = Modifier.height(12.dp))

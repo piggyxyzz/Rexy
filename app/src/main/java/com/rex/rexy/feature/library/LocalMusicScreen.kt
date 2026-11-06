@@ -152,7 +152,7 @@ fun LocalMusicScreen(
 
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 120.dp)
+                    contentPadding = PaddingValues(bottom = 210.dp)
                 ) {
                     items(songs, key = { it.id }) { song ->
                         LocalSongRow(
