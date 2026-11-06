@@ -27,9 +27,25 @@ import com.rex.rexy.feature.discover.DiscoverScreen
 import com.rex.rexy.feature.search.SearchScreen
 import com.rex.rexy.feature.library.LibraryScreen
 import com.rex.rexy.ui.navigation.RexyBottomBar
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import com.rex.rexy.playback.RexyPlaybackController
 
 @Composable
 fun RexyApp() {
+    val context = LocalContext.current
+
+    val playbackController = remember {
+        RexyPlaybackController(context.applicationContext)
+    }
+
+    DisposableEffect(playbackController) {
+        onDispose {
+            playbackController.release()
+        }
+    }
+
     var selectedTab by rememberSaveable {
         mutableStateOf(RexyTab.Home)
     }
@@ -48,7 +64,9 @@ fun RexyApp() {
                 RexyTab.Home -> HomeScreen()
                 RexyTab.Discover -> DiscoverScreen()
                 RexyTab.Search -> SearchScreen()
-                RexyTab.Library -> LibraryScreen()
+                RexyTab.Library -> LibraryScreen(
+                    onSongSelected = playbackController::playOrPause
+                )
             }
         }
 

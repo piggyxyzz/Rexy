@@ -24,10 +24,12 @@ import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.LocalSongReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.clickable
 
 @Composable
 fun LocalMusicScreen(
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onSongSelected: (LocalSong) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -153,7 +155,10 @@ fun LocalMusicScreen(
                     contentPadding = PaddingValues(bottom = 120.dp)
                 ) {
                     items(songs, key = { it.id }) { song ->
-                        LocalSongRow(song)
+                        LocalSongRow(
+                            song = song,
+                            onClick = { onSongSelected(song) }
+                        )
                     }
                 }
             }
@@ -162,10 +167,14 @@ fun LocalMusicScreen(
 }
 
 @Composable
-private fun LocalSongRow(song: LocalSong) {
+private fun LocalSongRow(
+    song: LocalSong,
+    onClick: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .padding(vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)

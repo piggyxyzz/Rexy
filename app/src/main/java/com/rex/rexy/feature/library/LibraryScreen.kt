@@ -6,9 +6,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.rex.rexy.data.local.LocalSong
 
 @Composable
-fun LibraryScreen() {
+fun LibraryScreen(
+    onSongSelected: (LocalSong) -> Unit
+) {
     var showLocalMusic by rememberSaveable {
         mutableStateOf(false)
     }
@@ -21,7 +24,8 @@ fun LibraryScreen() {
         LocalMusicScreen(
             onBack = {
                 showLocalMusic = false
-            }
+            },
+            onSongSelected = onSongSelected
         )
     } else {
         LibraryOverview(
