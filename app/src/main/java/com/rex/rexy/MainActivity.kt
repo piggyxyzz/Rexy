@@ -6,6 +6,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.rex.rexy.ui.app.RexyApp
 import com.rex.rexy.ui.theme.RexyTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
 
 class MainActivity : ComponentActivity() {
 
@@ -15,7 +19,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             RexyTheme {
-                RexyApp()
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    RexyApp()
+                }
             }
         }
     }
