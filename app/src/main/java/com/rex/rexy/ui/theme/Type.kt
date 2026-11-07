@@ -1,34 +1,83 @@
+
 package com.rex.rexy.ui.theme
 
 import androidx.compose.material3.Typography
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
+import com.rex.rexy.R
 
-// Set of Material typography styles to start with
-val Typography = Typography(
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.5.sp
-    )
-    /* Other default text styles to override
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.sp
+val RexyFontFamily = FontFamily(
+    Font(
+        R.font.inter_regular,
+        FontWeight.Normal
     ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp
+    Font(
+        R.font.inter_medium,
+        FontWeight.Medium
+    ),
+    Font(
+        R.font.inter_semibold,
+        FontWeight.SemiBold
+    ),
+    Font(
+        R.font.inter_bold,
+        FontWeight.Bold
     )
-    */
+)
+
+// Preserve Material's established sizes and line heights.
+// Change only the font family.
+private val baseTypography = Typography()
+
+val Typography = Typography(
+    displayLarge = baseTypography.displayLarge.copy(
+        fontFamily = RexyFontFamily
+    ),
+    displayMedium = baseTypography.displayMedium.copy(
+        fontFamily = RexyFontFamily
+    ),
+    displaySmall = baseTypography.displaySmall.copy(
+        fontFamily = RexyFontFamily
+    ),
+
+    headlineLarge = baseTypography.headlineLarge.copy(
+        fontFamily = RexyFontFamily
+    ),
+    headlineMedium = baseTypography.headlineMedium.copy(
+        fontFamily = RexyFontFamily
+    ),
+    headlineSmall = baseTypography.headlineSmall.copy(
+        fontFamily = RexyFontFamily
+    ),
+
+    titleLarge = baseTypography.titleLarge.copy(
+        fontFamily = RexyFontFamily
+    ),
+    titleMedium = baseTypography.titleMedium.copy(
+        fontFamily = RexyFontFamily
+    ),
+    titleSmall = baseTypography.titleSmall.copy(
+        fontFamily = RexyFontFamily
+    ),
+
+    bodyLarge = baseTypography.bodyLarge.copy(
+        fontFamily = RexyFontFamily
+    ),
+    bodyMedium = baseTypography.bodyMedium.copy(
+        fontFamily = RexyFontFamily
+    ),
+    bodySmall = baseTypography.bodySmall.copy(
+        fontFamily = RexyFontFamily
+    ),
+
+    labelLarge = baseTypography.labelLarge.copy(
+        fontFamily = RexyFontFamily
+    ),
+    labelMedium = baseTypography.labelMedium.copy(
+        fontFamily = RexyFontFamily
+    ),
+    labelSmall = baseTypography.labelSmall.copy(
+        fontFamily = RexyFontFamily
+    )
 )

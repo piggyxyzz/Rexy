@@ -55,6 +55,7 @@ import com.rex.rexy.ui.components.LocalSongArtwork
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.unit.lerp as lerpDp
+import com.rex.rexy.ui.theme.RexyFontFamily
 
 @Composable
 fun RexyPlayerHost(
@@ -342,6 +343,7 @@ fun RexyPlayerHost(
                         text = song.title,
                         fontSize = (14f + 8f * expansion).sp,
                         fontWeight = FontWeight.SemiBold,
+                        fontFamily = RexyFontFamily,
                         color = colors.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -350,6 +352,7 @@ fun RexyPlayerHost(
                     Text(
                         text = song.artist,
                         fontSize = (12f + 2f * expansion).sp,
+                        fontFamily = RexyFontFamily,
                         color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
