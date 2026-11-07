@@ -48,6 +48,10 @@ fun RexyApp() {
         mutableStateOf(RexyTab.Home)
     }
 
+    var searchQuery by rememberSaveable {
+        mutableStateOf("")
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -62,6 +66,8 @@ fun RexyApp() {
                 RexyTab.Home -> HomeScreen()
                 RexyTab.Discover -> DiscoverScreen()
                 RexyTab.Search -> SearchScreen(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
                     onSongSelected = playbackController::playOrPause
                 )
                 RexyTab.Library -> LibraryScreen(

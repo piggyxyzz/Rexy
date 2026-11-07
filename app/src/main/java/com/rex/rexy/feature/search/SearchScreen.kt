@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -28,6 +27,8 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun SearchScreen(
+    query: String,
+    onQueryChange: (String) -> Unit,
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit
 ) {
     val context = LocalContext.current
@@ -58,10 +59,6 @@ fun SearchScreen(
 
     var hasError by remember {
         mutableStateOf(false)
-    }
-
-    var query by rememberSaveable {
-        mutableStateOf("")
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -123,7 +120,7 @@ fun SearchScreen(
 
         OutlinedTextField(
             value = query,
-            onValueChange = { query = it },
+            onValueChange = onQueryChange,
             modifier = Modifier.fillMaxWidth(),
             placeholder = {
                 Text("Search songs or artists")
