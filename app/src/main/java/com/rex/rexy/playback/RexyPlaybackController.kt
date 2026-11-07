@@ -15,6 +15,7 @@ import androidx.media3.session.SessionToken
 import com.rex.rexy.data.local.LocalSong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -39,6 +40,9 @@ class RexyPlaybackController(context: Context) {
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+    // Only exists while playback progress needs updating.
+    private var progressJob: Job? = null
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(
@@ -89,17 +93,6 @@ class RexyPlaybackController(context: Context) {
             },
             ContextCompat.getMainExecutor(appContext)
         )
-
-        // Refresh the visible progress only while playing.
-        scope.launch {
-            while (isActive) {
-                if (controller?.isPlaying == true) {
-                    updateState()
-                }
-
-                delay(300L)
-            }
-        }
     }
 
     private fun updateState() {
@@ -149,6 +142,46 @@ class RexyPlaybackController(context: Context) {
                 Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
             ) && player.hasNextMediaItem()
         )
+        syncProgressPolling()
+    }
+
+
+    private fun syncProgressPolling() {
+        val player = controller
+
+        // Stop the progress job whenever playback is inactive.
+        if (player?.isPlaying != true) {
+            progressJob?.cancel()
+            progressJob = null
+            return
+        }
+
+        // Do not create duplicate polling coroutines.
+        if (progressJob?.isActive == true) return
+
+        progressJob = scope.launch {
+            while (isActive) {
+                val activePlayer = controller ?: break
+
+                val current = _state.value
+
+                val position = if (current.song != null) {
+                    activePlayer.currentPosition.coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+
+                // Update only the position in the existing state.
+                // Keep the current song and queue information intact.
+                if (current.positionMs != position) {
+                    _state.value = current.copy(
+                        positionMs = position
+                    )
+                }
+
+                delay(300L)
+            }
+        }
     }
 
     fun playOrPause(
