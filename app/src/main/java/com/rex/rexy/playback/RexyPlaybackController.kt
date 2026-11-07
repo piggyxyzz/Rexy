@@ -1,28 +1,36 @@
+
 package com.rex.rexy.playback
 
+import android.content.ComponentName
+import android.content.ContentUris
 import android.content.Context
+import android.provider.MediaStore
+import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import com.rex.rexy.data.local.LocalSong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class RexyPlaybackController(context: Context) {
 
-    private val player = ExoPlayer.Builder(
-        context.applicationContext
-    ).build()
+    private val appContext = context.applicationContext
 
-    private var currentSong: LocalSong? = null
+    private var controller: MediaController? = null
+    private var released = false
+    private var pendingSong: LocalSong? = null
 
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Main.immediate
@@ -31,7 +39,7 @@ class RexyPlaybackController(context: Context) {
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
-    private val listener = object : Player.Listener {
+    private val playerListener = object : Player.Listener {
         override fun onEvents(
             player: Player,
             events: Player.Events
@@ -40,12 +48,51 @@ class RexyPlaybackController(context: Context) {
         }
     }
 
-    init {
-        player.addListener(listener)
+    private val controllerFuture = MediaController.Builder(
+        appContext,
+        SessionToken(
+            appContext,
+            ComponentName(
+                appContext,
+                RexyPlaybackService::class.java
+            )
+        )
+    ).buildAsync()
 
+    init {
+        // The MediaController connects asynchronously.
+        controllerFuture.addListener(
+            {
+                if (!released) {
+                    try {
+                        val connected = controllerFuture.get()
+
+                        controller = connected
+                        connected.addListener(playerListener)
+
+                        updateState()
+
+                        // Honor a song tap made during connection.
+                        pendingSong?.let { song ->
+                            pendingSong = null
+                            playOrPause(song)
+                        }
+                    } catch (e: Exception) {
+                        Log.e(
+                            "RexyPlayback",
+                            "MediaController connection failed",
+                            e
+                        )
+                    }
+                }
+            },
+            ContextCompat.getMainExecutor(appContext)
+        )
+
+        // Refresh the visible progress only while playing.
         scope.launch {
             while (isActive) {
-                if (currentSong != null && player.isPlaying) {
+                if (controller?.isPlaying == true) {
                     updateState()
                 }
 
@@ -55,33 +102,72 @@ class RexyPlaybackController(context: Context) {
     }
 
     private fun updateState() {
-        val song = currentSong
+        val player = controller ?: return
 
-        val duration = player.duration.takeIf { it > 0 }
-            ?: song?.durationMs
-            ?: 0L
+        val item = player.currentMediaItem
+        val id = item?.mediaId?.toLongOrNull()
+
+        val duration = player.duration
+            .takeIf { it > 0L } ?: 0L
+
+        val song = if (item != null && id != null) {
+            LocalSong(
+                id = id,
+                title = item.mediaMetadata.title
+                    ?.toString()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Unknown title",
+                artist = item.mediaMetadata.artist
+                    ?.toString()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Unknown artist",
+                durationMs = duration,
+                uri = item.localConfiguration?.uri
+                    ?: ContentUris.withAppendedId(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        id
+                    )
+            )
+        } else {
+            null
+        }
 
         _state.value = PlaybackUiState(
             song = song,
             isPlaying = player.isPlaying,
-            positionMs = if (song == null) {
-                0L
-            } else {
+            positionMs = if (song != null) {
                 player.currentPosition.coerceAtLeast(0L)
+            } else {
+                0L
             },
             durationMs = duration
         )
     }
 
     fun playOrPause(song: LocalSong) {
-        if (currentSong?.uri == song.uri) {
+        val player = controller ?: run {
+            pendingSong = song
+            return
+        }
+
+        if (player.currentMediaItem?.mediaId == song.id.toString()) {
             togglePlayback()
             return
         }
 
-        currentSong = song
+        val mediaItem = MediaItem.Builder()
+            .setMediaId(song.id.toString())
+            .setUri(song.uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(song.title)
+                    .setArtist(song.artist)
+                    .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                    .build()
+            )
+            .build()
 
-        player.setMediaItem(MediaItem.fromUri(song.uri))
+        player.setMediaItem(mediaItem)
         player.prepare()
         player.play()
 
@@ -89,13 +175,13 @@ class RexyPlaybackController(context: Context) {
     }
 
     fun togglePlayback() {
-        if (currentSong == null) return
+        val player = controller ?: return
 
         if (player.playWhenReady) {
             player.pause()
         } else {
             if (player.playbackState == Player.STATE_ENDED) {
-                player.seekTo(0)
+                player.seekTo(0L)
             }
 
             player.play()
@@ -105,27 +191,30 @@ class RexyPlaybackController(context: Context) {
     }
 
     fun seekTo(positionMs: Long) {
-        if (currentSong == null) return
+        val player = controller ?: return
 
         if (!player.isCommandAvailable(
                 Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM
             )
         ) return
 
-        val duration = player.duration.takeIf { it > 0L }
-            ?: currentSong?.durationMs
-            ?: return
+        val duration = player.duration
+            .takeIf { it > 0L } ?: return
 
-        player.seekTo(
-            positionMs.coerceIn(0L, duration)
-        )
-
+        player.seekTo(positionMs.coerceIn(0L, duration))
         updateState()
     }
 
     fun release() {
+        released = true
+        pendingSong = null
+
         scope.cancel()
-        player.removeListener(listener)
-        player.release()
+
+        controller?.removeListener(playerListener)
+        controller = null
+
+        // Disconnect the UI, not the service's ExoPlayer.
+        MediaController.releaseFuture(controllerFuture)
     }
 }
