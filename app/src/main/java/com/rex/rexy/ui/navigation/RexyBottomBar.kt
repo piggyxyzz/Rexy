@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +31,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.res.painterResource
 import com.rex.rexy.R
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 
 @Composable
 fun RexyBottomBar(
@@ -39,22 +46,66 @@ fun RexyBottomBar(
     onTabSelected: (RexyTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
+
+    val shellShape = RoundedCornerShape(28.dp)
+
+// A slightly brighter upper surface creates depth.
+    val topGlassColor = if (isDark) {
+        lerp(colors.surface, colors.onSurface, 0.075f)
+    } else {
+        lerp(colors.surface, Color.White, 0.70f)
+    }
+
+    val glassFill = Brush.verticalGradient(
+        colors = listOf(
+            topGlassColor.copy(alpha = 0.94f),
+            colors.surface.copy(
+                alpha = if (isDark) 0.85f else 0.90f
+            )
+        )
+    )
+
+// Fine edge lighting, strongest near the upper edge.
+    val edgeHighlight = Brush.verticalGradient(
+        colors = listOf(
+            colors.onSurface.copy(
+                alpha = if (isDark) 0.22f else 0.12f
+            ),
+            colors.onSurface.copy(alpha = 0.03f),
+            colors.onSurface.copy(
+                alpha = if (isDark) 0.09f else 0.06f
+            )
+        )
+    )
+
     BoxWithConstraints(
         modifier = modifier
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 12.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(MaterialTheme.colorScheme.surface)
+            .shadow(
+                elevation = 14.dp,
+                shape = shellShape,
+                clip = false
+            )
+            .clip(shellShape)
+            .background(brush = glassFill)
+            .border(
+                width = 1.dp,
+                brush = edgeHighlight,
+                shape = shellShape
+            )
             .padding(6.dp)
     ) {
         val tabWidth = maxWidth / RexyTab.entries.size
 
         val indicatorOffset by animateDpAsState(
             targetValue = tabWidth * selectedTab.ordinal,
-            animationSpec = tween(
-                durationMillis = 280,
-                easing = FastOutSlowInEasing
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
             ),
             label = "Rexy navigation indicator"
         )
@@ -66,7 +117,11 @@ fun RexyBottomBar(
                 .width(tabWidth)
                 .height(48.dp)
                 .clip(RoundedCornerShape(22.dp))
-                .background(MaterialTheme.colorScheme.primary)
+                .background(
+                    colors.primary.copy(
+                        alpha = if (isDark) 0.84f else 0.88f
+                    )
+                )
         )
 
         // The labels remain in their original positions.
@@ -89,8 +144,7 @@ fun RexyBottomBar(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     animationSpec = tween(
-                        durationMillis = 280,
-                        easing = FastOutSlowInEasing
+                        durationMillis = 200
                     ),
                     label = "Rexy ${tab.title} foreground"
                 )
