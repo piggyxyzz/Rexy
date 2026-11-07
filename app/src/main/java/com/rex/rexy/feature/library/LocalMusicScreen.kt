@@ -25,6 +25,8 @@ import com.rex.rexy.data.local.LocalSongReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import com.rex.rexy.ui.components.LocalSongArtwork
 
 @Composable
 fun LocalMusicScreen(
@@ -179,23 +181,13 @@ private fun LocalSongRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
+        LocalSongArtwork(
+            song = song,
+            iconSize = 22.dp,
             modifier = Modifier
                 .size(48.dp)
-                .background(
-                    MaterialTheme.colorScheme.surface,
-                    RoundedCornerShape(12.dp)
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                painter = painterResource(
-                    R.drawable.baseline_library_music_24
-                ),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+                .clip(RoundedCornerShape(12.dp))
+        )
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
