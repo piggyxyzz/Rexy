@@ -272,6 +272,13 @@ fun RexyPlayerHost(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
 
+                // Atmosphere stays behind every player element.
+                ArtworkAtmosphere(
+                    song = song,
+                    expansion = expansion,
+                    modifier = Modifier.fillMaxSize()
+                )
+
                 // The SAME artwork placeholder grows and moves.
                 val artworkSize = lerpDp(
                     44.dp,
