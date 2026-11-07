@@ -61,7 +61,9 @@ fun RexyApp() {
             when (selectedTab) {
                 RexyTab.Home -> HomeScreen()
                 RexyTab.Discover -> DiscoverScreen()
-                RexyTab.Search -> SearchScreen()
+                RexyTab.Search -> SearchScreen(
+                    onSongSelected = playbackController::playOrPause
+                )
                 RexyTab.Library -> LibraryScreen(
                     onSongSelected = playbackController::playOrPause
                 )

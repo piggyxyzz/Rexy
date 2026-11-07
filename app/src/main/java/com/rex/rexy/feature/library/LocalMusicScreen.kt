@@ -171,7 +171,7 @@ fun LocalMusicScreen(
 }
 
 @Composable
-private fun LocalSongRow(
+internal fun LocalSongRow(
     song: LocalSong,
     onClick: () -> Unit
 ) {
