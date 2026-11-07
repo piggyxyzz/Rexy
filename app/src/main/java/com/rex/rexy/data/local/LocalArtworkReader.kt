@@ -11,8 +11,28 @@ import kotlinx.coroutines.withContext
 
 object LocalArtworkReader {
 
-    // Keep the eight most recently decoded covers in memory.
-    private val cache = LruCache<String, Bitmap>(8)
+    // Limit artwork caching by actual allocated memory,
+    // rather than by the number of album covers.
+    //
+    // Use roughly 1/32 of the app's maximum Java heap,
+    // with a minimum of 3 MiB and maximum of 12 MiB.
+    private val cacheBudgetBytes = (
+            Runtime.getRuntime().maxMemory() / 32L
+            ).coerceIn(
+            3L * 1024 * 1024,
+            12L * 1024 * 1024
+        ).toInt()
+
+    private val cache = object :
+        LruCache<String, Bitmap>(cacheBudgetBytes) {
+
+        override fun sizeOf(
+            key: String,
+            value: Bitmap
+        ): Int {
+            return value.allocationByteCount.coerceAtLeast(1)
+        }
+    }
 
     suspend fun load(
         context: Context,
