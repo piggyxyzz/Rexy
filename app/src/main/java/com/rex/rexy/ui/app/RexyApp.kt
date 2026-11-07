@@ -85,6 +85,7 @@ fun RexyApp() {
             RexyPlayerHost(
                 state = playbackState,
                 onTogglePlayback = playbackController::togglePlayback,
+                onSeek = playbackController::seekTo,
                 modifier = Modifier.fillMaxSize()
             )
         }

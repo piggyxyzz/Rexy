@@ -104,6 +104,25 @@ class RexyPlaybackController(context: Context) {
         updateState()
     }
 
+    fun seekTo(positionMs: Long) {
+        if (currentSong == null) return
+
+        if (!player.isCommandAvailable(
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM
+            )
+        ) return
+
+        val duration = player.duration.takeIf { it > 0L }
+            ?: currentSong?.durationMs
+            ?: return
+
+        player.seekTo(
+            positionMs.coerceIn(0L, duration)
+        )
+
+        updateState()
+    }
+
     fun release() {
         scope.cancel()
         player.removeListener(listener)

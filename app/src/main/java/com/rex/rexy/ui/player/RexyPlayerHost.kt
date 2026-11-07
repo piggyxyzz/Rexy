@@ -2,11 +2,9 @@ package com.rex.rexy.ui.player
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,9 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
@@ -64,6 +60,7 @@ import androidx.compose.ui.unit.lerp as lerpDp
 fun RexyPlayerHost(
     state: PlaybackUiState,
     onTogglePlayback: () -> Unit,
+    onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val song = state.song ?: return
@@ -137,11 +134,9 @@ fun RexyPlayerHost(
         0f
     }
 
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress,
-        animationSpec = tween(300, easing = LinearEasing),
-        label = "Rexy playback progress"
-    )
+    var previewPositionMs by remember(song.uri) {
+        mutableStateOf<Long?>(null)
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val screenWidth = maxWidth
@@ -432,32 +427,23 @@ fun RexyPlayerHost(
                     expansion
                 )
 
-                val progressHeight = lerpDp(
-                    2.dp,
-                    4.dp,
-                    expansion
-                )
-
-                Box(
+                RexySeekBar(
+                    progress = progress,
+                    durationMs = state.durationMs,
+                    expansion = expansion,
+                    onSeek = onSeek,
+                    onScrubPreview = { previewPositionMs = it },
                     modifier = Modifier
                         .offset(
                             x = progressX,
-                            y = progressY
+                            y = progressY - lerpDp(
+                                0.dp,
+                                18.dp,
+                                expansion
+                            )
                         )
                         .width(progressWidth)
-                        .height(progressHeight)
-                        .clip(CircleShape)
-                        .background(
-                            colors.onSurface.copy(alpha = 0.15f)
-                        )
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(animatedProgress)
-                            .fillMaxHeight()
-                            .background(colors.onSurface)
-                    )
-                }
+                )
 
                 // Expanded-only timestamps.
                 val detailsAlpha =
@@ -480,7 +466,7 @@ fun RexyPlayerHost(
                     ) {
                         Text(
                             text = formatPlaybackTime(
-                                state.positionMs
+                                previewPositionMs ?: state.positionMs
                             ),
                             color = colors.onSurfaceVariant,
                             style =
