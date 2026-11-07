@@ -61,6 +61,8 @@ fun RexyPlayerHost(
     state: PlaybackUiState,
     onTogglePlayback: () -> Unit,
     onSeek: (Long) -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val song = state.song ?: return
@@ -406,6 +408,43 @@ fun RexyPlayerHost(
                         )
                 ) {
                     RexyPlayPauseIcon(state.isPlaying)
+                }
+
+                // Previous/Next fade in around the shared play button.
+                val skipAlpha = (
+                        (expansion - 0.72f) / 0.28f
+                        ).coerceIn(0f, 1f)
+
+                if (expansion > 0f) {
+                    RexySkipButton(
+                        isNext = false,
+                        enabled = expansion >= 0.98f && state.hasPrevious,
+                        onClick = onSkipPrevious,
+                        modifier = Modifier
+                            .offset(
+                                x = (screenWidth - 48.dp) / 2 - 83.dp,
+                                y = fullButtonTop + 8.dp
+                            )
+                            .size(48.dp)
+                            .graphicsLayer {
+                                alpha = skipAlpha
+                            }
+                    )
+
+                    RexySkipButton(
+                        isNext = true,
+                        enabled = expansion >= 0.98f && state.hasNext,
+                        onClick = onSkipNext,
+                        modifier = Modifier
+                            .offset(
+                                x = (screenWidth - 48.dp) / 2 + 83.dp,
+                                y = fullButtonTop + 8.dp
+                            )
+                            .size(48.dp)
+                            .graphicsLayer {
+                                alpha = skipAlpha
+                            }
+                    )
                 }
 
                 // One playback progress indicator.

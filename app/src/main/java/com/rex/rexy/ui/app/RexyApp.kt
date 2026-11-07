@@ -86,6 +86,8 @@ fun RexyApp() {
                 state = playbackState,
                 onTogglePlayback = playbackController::togglePlayback,
                 onSeek = playbackController::seekTo,
+                onSkipPrevious = playbackController::skipPrevious,
+                onSkipNext = playbackController::skipNext,
                 modifier = Modifier.fillMaxSize()
             )
         }

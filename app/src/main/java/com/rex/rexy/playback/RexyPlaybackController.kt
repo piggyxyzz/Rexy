@@ -141,7 +141,13 @@ class RexyPlaybackController(context: Context) {
             } else {
                 0L
             },
-            durationMs = duration
+            durationMs = duration,
+            hasPrevious = player.isCommandAvailable(
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+            ) && player.hasPreviousMediaItem(),
+            hasNext = player.isCommandAvailable(
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+            ) && player.hasNextMediaItem()
         )
     }
 
@@ -228,6 +234,30 @@ class RexyPlaybackController(context: Context) {
             .takeIf { it > 0L } ?: return
 
         player.seekTo(positionMs.coerceIn(0L, duration))
+        updateState()
+    }
+
+    fun skipPrevious() {
+        val player = controller ?: return
+
+        if (!player.isCommandAvailable(
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+            ) || !player.hasPreviousMediaItem()
+        ) return
+
+        player.seekToPreviousMediaItem()
+        updateState()
+    }
+
+    fun skipNext() {
+        val player = controller ?: return
+
+        if (!player.isCommandAvailable(
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+            ) || !player.hasNextMediaItem()
+        ) return
+
+        player.seekToNextMediaItem()
         updateState()
     }
 
