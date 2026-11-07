@@ -31,7 +31,7 @@ import com.rex.rexy.ui.components.LocalSongArtwork
 @Composable
 fun LocalMusicScreen(
     onBack: () -> Unit,
-    onSongSelected: (LocalSong) -> Unit
+    onSongSelected: (LocalSong, List<LocalSong>) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -159,7 +159,9 @@ fun LocalMusicScreen(
                     items(songs, key = { it.id }) { song ->
                         LocalSongRow(
                             song = song,
-                            onClick = { onSongSelected(song) }
+                            onClick = {
+                                onSongSelected(song, songs)
+                            }
                         )
                     }
                 }

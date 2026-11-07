@@ -10,7 +10,7 @@ import com.rex.rexy.data.local.LocalSong
 
 @Composable
 fun LibraryScreen(
-    onSongSelected: (LocalSong) -> Unit
+    onSongSelected: (LocalSong, List<LocalSong>) -> Unit
 ) {
     var showLocalMusic by rememberSaveable {
         mutableStateOf(false)

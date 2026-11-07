@@ -30,7 +30,8 @@ class RexyPlaybackController(context: Context) {
 
     private var controller: MediaController? = null
     private var released = false
-    private var pendingSong: LocalSong? = null
+    private var pendingSelection:
+            Pair<LocalSong, List<LocalSong>>? = null
 
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Main.immediate
@@ -73,9 +74,9 @@ class RexyPlaybackController(context: Context) {
                         updateState()
 
                         // Honor a song tap made during connection.
-                        pendingSong?.let { song ->
-                            pendingSong = null
-                            playOrPause(song)
+                        pendingSelection?.let { (song, queue) ->
+                            pendingSelection = null
+                            playOrPause(song, queue)
                         }
                     } catch (e: Exception) {
                         Log.e(
@@ -144,30 +145,55 @@ class RexyPlaybackController(context: Context) {
         )
     }
 
-    fun playOrPause(song: LocalSong) {
+    fun playOrPause(
+        song: LocalSong,
+        queue: List<LocalSong>
+    ) {
         val player = controller ?: run {
-            pendingSong = song
+            pendingSelection = song to queue
             return
         }
 
+        // Tapping the current song still toggles playback.
         if (player.currentMediaItem?.mediaId == song.id.toString()) {
             togglePlayback()
             return
         }
 
-        val mediaItem = MediaItem.Builder()
-            .setMediaId(song.id.toString())
-            .setUri(song.uri)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(song.title)
-                    .setArtist(song.artist)
-                    .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                    .build()
-            )
-            .build()
+        // Guarantee that the selected song is in the playlist.
+        val orderedSongs = if (queue.any { it.uri == song.uri }) {
+            queue
+        } else {
+            listOf(song)
+        }
 
-        player.setMediaItem(mediaItem)
+        val startIndex = orderedSongs.indexOfFirst {
+            it.uri == song.uri
+        }
+
+        val mediaItems = orderedSongs.map { track ->
+            MediaItem.Builder()
+                .setMediaId(track.id.toString())
+                .setUri(track.uri)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(track.title)
+                        .setArtist(track.artist)
+                        .setMediaType(
+                            MediaMetadata.MEDIA_TYPE_MUSIC
+                        )
+                        .build()
+                )
+                .build()
+        }
+
+        // Load the entire queue, starting with the tapped song.
+        player.setMediaItems(
+            mediaItems,
+            startIndex,
+            0L
+        )
+
         player.prepare()
         player.play()
 
@@ -207,7 +233,7 @@ class RexyPlaybackController(context: Context) {
 
     fun release() {
         released = true
-        pendingSong = null
+        pendingSelection = null
 
         scope.cancel()
 
