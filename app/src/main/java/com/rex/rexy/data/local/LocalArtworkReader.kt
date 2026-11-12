@@ -34,6 +34,10 @@ object LocalArtworkReader {
         }
     }
 
+    fun cached(uri: Uri): Bitmap? {
+        return cache.get(uri.toString())
+    }
+
     suspend fun load(
         context: Context,
         uri: Uri

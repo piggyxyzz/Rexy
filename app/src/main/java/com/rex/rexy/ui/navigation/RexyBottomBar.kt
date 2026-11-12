@@ -49,13 +49,13 @@ fun RexyBottomBar(
     val colors = MaterialTheme.colorScheme
     val isDark = colors.background.luminance() < 0.5f
 
-    val shellShape = RoundedCornerShape(28.dp)
+    val shellShape = RoundedCornerShape(30.dp)
 
 // A slightly brighter upper surface creates depth.
     val topGlassColor = if (isDark) {
-        lerp(colors.surface, colors.onSurface, 0.075f)
+        lerp(colors.surface, colors.onSurface, 0.025f)
     } else {
-        lerp(colors.surface, Color.White, 0.70f)
+        lerp(colors.surface, Color.White, 0.20f)
     }
 
     val glassFill = Brush.verticalGradient(
@@ -71,7 +71,7 @@ fun RexyBottomBar(
     val edgeHighlight = Brush.verticalGradient(
         colors = listOf(
             colors.onSurface.copy(
-                alpha = if (isDark) 0.22f else 0.12f
+                alpha = if (isDark) 0.10f else 0.08f
             ),
             colors.onSurface.copy(alpha = 0.03f),
             colors.onSurface.copy(
@@ -86,7 +86,7 @@ fun RexyBottomBar(
             .padding(horizontal = 20.dp, vertical = 12.dp)
             .fillMaxWidth()
             .shadow(
-                elevation = 14.dp,
+                elevation = 8.dp,
                 shape = shellShape,
                 clip = false
             )
@@ -116,10 +116,10 @@ fun RexyBottomBar(
                 .offset(x = indicatorOffset)
                 .width(tabWidth)
                 .height(48.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(24.dp))
                 .background(
-                    colors.primary.copy(
-                        alpha = if (isDark) 0.84f else 0.88f
+                    colors.onSurface.copy(
+                        alpha = if (isDark) 0.09f else 0.07f
                     )
                 )
         )
@@ -139,7 +139,7 @@ fun RexyBottomBar(
 
                 val foregroundColor by animateColorAsState(
                     targetValue = if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimary
+                        MaterialTheme.colorScheme.onSurface
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -153,7 +153,7 @@ fun RexyBottomBar(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(24.dp))
                         .clickable {
                             onTabSelected(tab)
                         },

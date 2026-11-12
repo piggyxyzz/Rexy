@@ -27,6 +27,7 @@ import com.rex.rexy.playback.RexyPlaybackController
 import com.rex.rexy.ui.navigation.RexyBottomBar
 import com.rex.rexy.ui.navigation.RexyTab
 import com.rex.rexy.ui.player.RexyPlayerHost
+import androidx.compose.runtime.mutableIntStateOf
 
 @Composable
 fun RexyApp() {
@@ -52,6 +53,10 @@ fun RexyApp() {
         mutableStateOf("")
     }
 
+    var playerOpenRequest by remember {
+        mutableIntStateOf(0)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -63,7 +68,22 @@ fun RexyApp() {
             contentAlignment = Alignment.Center
         ) {
             when (selectedTab) {
-                RexyTab.Home -> HomeScreen()
+                RexyTab.Home -> HomeScreen(
+                    song = playbackState.song,
+                    isPlaying = playbackState.isPlaying,
+                    positionMs = playbackState.positionMs,
+                    durationMs = playbackState.durationMs,
+                    onTogglePlayback = playbackController::togglePlayback,
+                    onOpenLibrary = {
+                        selectedTab = RexyTab.Library
+                    },
+                    onOpenPlayer = {
+                        if (playbackState.song != null) {
+                            playerOpenRequest++
+                        }
+                    },
+                    onSongSelected = playbackController::playOrPause
+                )
                 RexyTab.Discover -> DiscoverScreen()
                 RexyTab.Search -> SearchScreen(
                     query = searchQuery,
@@ -92,6 +112,7 @@ fun RexyApp() {
         ) {
             RexyPlayerHost(
                 state = playbackState,
+                openRequest = playerOpenRequest,
                 onTogglePlayback = playbackController::togglePlayback,
                 onSeek = playbackController::seekTo,
                 onSkipPrevious = playbackController::skipPrevious,

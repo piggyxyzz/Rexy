@@ -29,28 +29,27 @@ import com.rex.rexy.data.local.LocalSong
 fun LocalSongArtwork(
     song: LocalSong,
     iconSize: Dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animateArtwork: Boolean = true
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
 
     val artwork by produceState<Bitmap?>(
-        initialValue = null,
+        initialValue = LocalArtworkReader.cached(song.uri),
         key1 = song.uri
     ) {
-        value = null
-        value = LocalArtworkReader.load(
-            context.applicationContext,
-            song.uri
-        )
+        value = LocalArtworkReader.cached(song.uri)
+
+        if (value == null) {
+            value = LocalArtworkReader.load(
+                context.applicationContext,
+                song.uri
+            )
+        }
     }
 
-    Crossfade(
-        targetState = artwork,
-        modifier = modifier,
-        animationSpec = tween(durationMillis = 280),
-        label = "Local song artwork"
-    ) { bitmap ->
+    val artworkContent: @Composable (Bitmap?) -> Unit = { bitmap ->
 
         if (bitmap != null) {
             Image(
@@ -84,4 +83,19 @@ fun LocalSongArtwork(
             }
         }
     }
+
+if (animateArtwork) {
+    Crossfade(
+        targetState = artwork,
+        modifier = modifier,
+        animationSpec = tween(durationMillis = 280),
+        label = "Local song artwork"
+    ) { bitmap ->
+        artworkContent(bitmap)
+    }
+} else {
+    Box(modifier = modifier) {
+        artworkContent(artwork)
+    }
+}
 }

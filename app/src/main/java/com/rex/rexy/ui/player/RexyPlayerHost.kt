@@ -1,6 +1,13 @@
 package com.rex.rexy.ui.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -33,6 +40,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,13 +62,24 @@ import androidx.compose.ui.unit.sp
 import com.rex.rexy.playback.PlaybackUiState
 import com.rex.rexy.ui.components.LocalSongArtwork
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.unit.lerp as lerpDp
 import com.rex.rexy.ui.theme.RexyFontFamily
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import kotlin.math.abs
 
 @Composable
 fun RexyPlayerHost(
     state: PlaybackUiState,
+    openRequest: Int,
     onTogglePlayback: () -> Unit,
     onSeek: (Long) -> Unit,
     onSkipPrevious: () -> Unit,
@@ -75,6 +95,14 @@ fun RexyPlayerHost(
 
     val scope = rememberCoroutineScope()
 
+    // +1: next track enters from right. -1: previous enters from left.
+    var trackDirection by remember { mutableIntStateOf(1) }
+
+    LaunchedEffect(song.uri) {
+        delay(320L)
+        trackDirection = 1 // Automatic track changes normally move forward.
+    }
+
     val expansionAnimation = remember {
         Animatable(if (expanded) 1f else 0f).apply {
             updateBounds(0f, 1f)
@@ -88,6 +116,28 @@ fun RexyPlayerHost(
     var draggedExpansion by remember {
         mutableFloatStateOf(0f)
     }
+
+    var horizontalDrag by remember {
+        mutableFloatStateOf(0f)
+    }
+
+    var fingerX by remember {
+        mutableFloatStateOf(0f)
+    }
+
+    var isHorizontalDragging by remember {
+        mutableStateOf(false)
+    }
+
+    val animatedHorizontalDrag by animateFloatAsState(
+        targetValue = horizontalDrag,
+        animationSpec = if (isHorizontalDragging) {
+            snap()
+        } else {
+            tween(durationMillis = 180)
+        },
+        label = "Mini-player horizontal settle"
+    )
 
     val expansion = if (isDragging) {
         draggedExpansion
@@ -108,6 +158,12 @@ fun RexyPlayerHost(
                 targetValue = if (target) 1f else 0f,
                 animationSpec = expansionSpring
             )
+        }
+    }
+
+    LaunchedEffect(openRequest) {
+        if (openRequest > 0) {
+            animateExpansion(true)
         }
     }
 
@@ -165,8 +221,20 @@ fun RexyPlayerHost(
             80.dp.toPx()
         }
 
+        val horizontalThresholdPx = with(density) {
+            68.dp.toPx()
+        }
+
+        val maxHorizontalDragPx = with(density) {
+            105.dp.toPx()
+        }
+
+        val trackTravelPx = with(density) {
+            lerpDp(18.dp, 56.dp, expansion).roundToPx()
+        }
+
         // Mini-player and full player share one surface.
-        val compactWidth = screenWidth - 28.dp
+        val compactWidth = screenWidth - 48.dp
 
         val playerWidth = lerpDp(
             compactWidth,
@@ -187,7 +255,7 @@ fun RexyPlayerHost(
         )
 
         val cornerRadius = lerpDp(
-            30.dp,
+            34.dp,
             0.dp,
             expansion
         )
@@ -251,6 +319,65 @@ fun RexyPlayerHost(
                         }
                     )
                 }
+                .then(
+                    if (!expanded) {
+                        Modifier.pointerInput(
+                            state.hasNext,
+                            state.hasPrevious,
+                            onSkipNext,
+                            onSkipPrevious
+                        ) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { position ->
+                                    horizontalDrag = 0f
+                                    fingerX = position.x
+                                    isHorizontalDragging = true
+                                },
+
+                                onHorizontalDrag = { change, amount ->
+                                    change.consume()
+
+                                    horizontalDrag = (
+                                            horizontalDrag + amount
+                                            ).coerceIn(
+                                            -maxHorizontalDragPx,
+                                            maxHorizontalDragPx
+                                        )
+
+                                    fingerX = change.position.x
+                                },
+
+                                onDragEnd = {
+                                    val swipe = horizontalDrag
+
+                                    isHorizontalDragging = false
+                                    horizontalDrag = 0f
+
+                                    when {
+                                        swipe <= -horizontalThresholdPx &&
+                                                state.hasNext -> {
+                                            trackDirection = 1
+                                            onSkipNext()
+                                        }
+
+                                        swipe >= horizontalThresholdPx &&
+                                                state.hasPrevious -> {
+                                            trackDirection = -1
+                                            onSkipPrevious()
+                                        }
+                                    }
+                                },
+
+                                onDragCancel = {
+                                    isHorizontalDragging = false
+                                    horizontalDrag = 0f
+                                }
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
                 .clickable(enabled = !expanded) {
                     animateExpansion(true)
                 },
@@ -277,6 +404,33 @@ fun RexyPlayerHost(
                     modifier = Modifier.fillMaxSize()
                 )
 
+                // A restrained glow follows horizontal swipes.
+                val swipeGlowStrength = (
+                        abs(animatedHorizontalDrag) / maxHorizontalDragPx
+                        ).coerceIn(0f, 1f)
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            if (swipeGlowStrength > 0f) {
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        0f to colors.onSurface.copy(
+                                            alpha = 0.11f * swipeGlowStrength
+                                        ),
+                                        1f to Color.Transparent,
+                                        center = Offset(
+                                            x = fingerX.coerceIn(0f, size.width),
+                                            y = size.height / 2f
+                                        ),
+                                        radius = 120.dp.toPx()
+                                    )
+                                )
+                            }
+                        }
+                )
+
                 // The SAME artwork placeholder grows and moves.
                 val artworkSize = lerpDp(
                     44.dp,
@@ -285,45 +439,63 @@ fun RexyPlayerHost(
                 )
 
                 val artworkX = lerpDp(
-                    8.dp,
+                    12.dp,
                     (screenWidth - fullArtworkSize) / 2,
                     expansion
                 )
 
                 val artworkY = lerpDp(
-                    10.dp,
+                    12.dp,
                     fullArtworkTop,
                     expansion
                 )
 
-                LocalSongArtwork(
-                    song = song,
-                    iconSize = lerpDp(
-                        23.dp,
-                        72.dp,
-                        expansion
-                    ),
+                Box(
                     modifier = Modifier
                         .offset(x = artworkX, y = artworkY)
                         .size(artworkSize)
-                        .clip(RoundedCornerShape(22.dp))
-                )
+                        .clip(
+                            RoundedCornerShape(
+                                lerpDp(10.dp, 22.dp, expansion)
+                            )
+                        )
+                        .graphicsLayer {
+                            translationX = animatedHorizontalDrag * 0.10f
+                        }
+                ) {
+                    AnimatedContent(
+                        targetState = song,
+                        contentKey = { it.uri },
+                        transitionSpec = {
+                            trackSlide(trackDirection, trackTravelPx)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        label = "Track artwork transition"
+                    ) { displayedSong ->
+                        LocalSongArtwork(
+                            song = displayedSong,
+                            iconSize = lerpDp(23.dp, 72.dp, expansion),
+                            modifier = Modifier.fillMaxSize(),
+                            animateArtwork = false
+                        )
+                    }
+                }
 
                 // The SAME song information changes position.
                 val titleX = lerpDp(
-                    62.dp,
+                    68.dp,
                     28.dp,
                     expansion
                 )
 
                 val titleY = lerpDp(
-                    14.dp,
+                    16.dp,
                     fullTitleTop,
                     expansion
                 )
 
                 val compactTextWidth =
-                    (compactWidth - 126.dp)
+                    (compactWidth - 136.dp)
                         .coerceAtLeast(100.dp)
 
                 val titleWidth = lerpDp(
@@ -332,31 +504,44 @@ fun RexyPlayerHost(
                     expansion
                 )
 
-                Column(
+                AnimatedContent(
+                    targetState = song,
+                    contentKey = { it.uri },
+                    transitionSpec = {
+                        trackSlide(trackDirection, trackTravelPx)
+                    },
                     modifier = Modifier
                         .offset(x = titleX, y = titleY)
-                        .width(titleWidth),
-                    verticalArrangement =
-                        Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        text = song.title,
-                        fontSize = (14f + 8f * expansion).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = RexyFontFamily,
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        .width(titleWidth)
+                        .graphicsLayer {
+                            translationX = animatedHorizontalDrag * 0.10f
+                        },
+                    label = "Track title transition"
+                ) { displayedSong ->
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = displayedSong.title,
+                            fontSize = (14f + 8f * expansion).sp,
+                            lineHeight = (18f + 6f * expansion).sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = RexyFontFamily,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
 
-                    Text(
-                        text = song.artist,
-                        fontSize = (12f + 2f * expansion).sp,
-                        fontFamily = RexyFontFamily,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        Text(
+                            text = displayedSong.artist,
+                            fontSize = (12f + 2f * expansion).sp,
+                            lineHeight = (16f + 8f * expansion).sp,
+                            fontFamily = RexyFontFamily,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 // Play button travels with the transformation.
@@ -367,7 +552,7 @@ fun RexyPlayerHost(
                 )
 
                 val buttonX = lerpDp(
-                    compactWidth - 52.dp,
+                    compactWidth - 56.dp,
                     (screenWidth - 64.dp) / 2,
                     expansion
                 )
@@ -422,7 +607,10 @@ fun RexyPlayerHost(
                     RexySkipButton(
                         isNext = false,
                         enabled = expansion >= 0.98f && state.hasPrevious,
-                        onClick = onSkipPrevious,
+                        onClick = {
+                            trackDirection = -1
+                            onSkipPrevious()
+                        },
                         modifier = Modifier
                             .offset(
                                 x = (screenWidth - 48.dp) / 2 - 83.dp,
@@ -437,7 +625,10 @@ fun RexyPlayerHost(
                     RexySkipButton(
                         isNext = true,
                         enabled = expansion >= 0.98f && state.hasNext,
-                        onClick = onSkipNext,
+                        onClick = {
+                            trackDirection = 1
+                            onSkipNext()
+                        },
                         modifier = Modifier
                             .offset(
                                 x = (screenWidth - 48.dp) / 2 + 83.dp,
@@ -469,7 +660,8 @@ fun RexyPlayerHost(
                     expansion
                 )
 
-                RexySeekBar(
+                key(song.uri) {
+                    RexySeekBar(
                     progress = progress,
                     durationMs = state.durationMs,
                     expansion = expansion,
@@ -485,7 +677,8 @@ fun RexyPlayerHost(
                             )
                         )
                         .width(progressWidth)
-                )
+                    )
+                }
 
                 // Expanded-only timestamps.
                 val detailsAlpha =
@@ -525,22 +718,36 @@ fun RexyPlayerHost(
                         )
                     }
 
-                    Text(
-                        text = "NOW PLAYING",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurfaceVariant,
+                    Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = topInset + 18.dp)
+                            .size(width = 40.dp, height = 5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                colors.onSurfaceVariant.copy(alpha = 0.65f)
+                            )
                             .graphicsLayer {
                                 alpha = detailsAlpha
                             }
                     )
+
                 }
             }
         }
     }
+}
+
+// Same direction and timing for album art and song metadata.
+private fun trackSlide(direction: Int, distancePx: Int): ContentTransform {
+    return (slideInHorizontally(
+        animationSpec = tween(260),
+        initialOffsetX = { direction * distancePx }
+    ) + fadeIn(animationSpec = tween(240))) togetherWith
+            (slideOutHorizontally(
+                animationSpec = tween(230),
+                targetOffsetX = { -direction * distancePx }
+            ) + fadeOut(animationSpec = tween(190)))
 }
 
 private fun formatPlaybackTime(durationMs: Long): String {
