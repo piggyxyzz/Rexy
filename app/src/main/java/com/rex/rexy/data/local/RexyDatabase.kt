@@ -1,4 +1,3 @@
-
 package com.rex.rexy.data.local
 
 import android.content.Context
@@ -13,6 +12,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Entity(
     tableName = "music_collections",
@@ -133,25 +134,101 @@ interface MusicCollectionDao {
     fun markImported(entry: LegacyImport)
 }
 
+@Entity(tableName = "playback_queue")
+data class PlaybackQueueEntry(
+    @PrimaryKey val queueIndex: Int,
+    val mediaId: String,
+    val uri: String,
+    val title: String,
+    val artist: String
+)
+
+@Entity(tableName = "playback_checkpoint")
+data class PlaybackCheckpoint(
+    @PrimaryKey val id: Int = 1,
+    val currentIndex: Int,
+    val positionMs: Long
+)
+
+@Dao
+interface PlaybackPersistenceDao {
+    @Query("SELECT * FROM playback_queue ORDER BY queueIndex ASC")
+    fun readQueue(): List<PlaybackQueueEntry>
+
+    @Query("DELETE FROM playback_queue")
+    fun clearQueue()
+
+    @Query("DELETE FROM playback_queue WHERE queueIndex >= :size")
+    fun removeTail(size: Int)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun putQueue(entries: List<PlaybackQueueEntry>)
+
+    @Query("SELECT * FROM playback_checkpoint WHERE id = 1")
+    fun readCheckpoint(): PlaybackCheckpoint?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun putCheckpoint(checkpoint: PlaybackCheckpoint)
+}
+
 @Database(
     entities = [
         MusicCollectionEntry::class,
-        LegacyImport::class
+        LegacyImport::class,
+        PlaybackQueueEntry::class,
+        PlaybackCheckpoint::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class RexyDatabase : RoomDatabase() {
 
     abstract fun collections(): MusicCollectionDao
 
+    abstract fun playback(): PlaybackPersistenceDao
+
     companion object {
+        @Volatile
+        private var instance: RexyDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `playback_queue` (
+                        `queueIndex` INTEGER NOT NULL,
+                        `mediaId` TEXT NOT NULL,
+                        `uri` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        PRIMARY KEY(`queueIndex`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `playback_checkpoint` (
+                        `id` INTEGER NOT NULL,
+                        `currentIndex` INTEGER NOT NULL,
+                        `positionMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun create(context: Context): RexyDatabase {
-            return Room.databaseBuilder(
-                context.applicationContext,
-                RexyDatabase::class.java,
-                "rexy.db"
-            ).build()
+            return instance ?: synchronized(this) {
+                instance ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    RexyDatabase::class.java,
+                    "rexy.db"
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
+            }
         }
     }
 }

@@ -1,4 +1,3 @@
-
 package com.rex.rexy.data.local
 
 import android.content.Context
@@ -59,41 +58,35 @@ internal object MusicCollections {
 
         val db = RexyDatabase.create(context)
 
-        try {
-            importLegacy(
-                context = context,
-                db = db,
-                collection = FAVORITES,
-                preferencesName = "rexy_favorites",
-                key = "saved_songs"
-            )
+        importLegacy(
+            context = context,
+            db = db,
+            collection = FAVORITES,
+            preferencesName = "rexy_favorites",
+            key = "saved_songs"
+        )
 
-            importLegacy(
-                context = context,
-                db = db,
-                collection = HISTORY,
-                preferencesName = "rexy_listening_history",
-                key = "recent_songs",
-                limit = MAX_HISTORY
-            )
+        importLegacy(
+            context = context,
+            db = db,
+            collection = HISTORY,
+            preferencesName = "rexy_listening_history",
+            key = "recent_songs",
+            limit = MAX_HISTORY
+        )
 
-            val dao = db.collections()
+        val dao = db.collections()
 
-            _favorites.value = dao
-                .readCollection(FAVORITES)
-                .map { it.toLocalSong() }
+        _favorites.value = dao
+            .readCollection(FAVORITES)
+            .map { it.toLocalSong() }
 
-            _history.value = dao
-                .readCollection(HISTORY)
-                .map { it.toLocalSong() }
+        _history.value = dao
+            .readCollection(HISTORY)
+            .map { it.toLocalSong() }
 
-            database = db
-            return db
-
-        } catch (e: Exception) {
-            db.close()
-            throw e
-        }
+        database = db
+        return db
     }
 
     private fun importLegacy(
