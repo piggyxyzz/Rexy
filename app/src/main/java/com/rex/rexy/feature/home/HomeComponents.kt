@@ -32,16 +32,13 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import com.rex.rexy.data.local.LocalArtworkReader
+import com.rex.rexy.data.local.ArtworkColorRepository
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.graphicsLayer
-import com.rex.rexy.ui.player.extractAlbumColor
 import androidx.compose.ui.graphics.lerp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 fun HomeHeader(
@@ -143,16 +140,10 @@ fun ContinueListeningCard(
         if (song == null) {
             value = Pair(null, null)
         } else {
-            val artwork = LocalArtworkReader.load(
+            value = ArtworkColorRepository.load(
                 context,
                 song.uri
             )
-
-            val accent = withContext(Dispatchers.Default) {
-                extractAlbumColor(artwork)
-            }
-
-            value = Pair(artwork, accent)
         }
     }
 
@@ -493,3 +484,4 @@ fun HomeCollectionShortcut(
         }
     }
 }
+
