@@ -24,12 +24,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -80,9 +75,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -483,386 +475,104 @@ fun RexyPlayerHost(
                 screenHeight - bottomInset - 190.dp
             )
 
+        val gestureConfig = with(density) {
+            val width = screenWidth.toPx()
+            val inset = topInset.toPx()
+            val artworkSize = fullArtworkSize.toPx()
+            val artworkLeft = (width - artworkSize) / 2f
+            val artworkTop = fullArtworkTop.toPx()
+            PlayerGestureConfig(
+                queueActive = queueActive,
+                expanded = expanded,
+                lyricsOpen = showLyrics,
+                songIdentity = song.uri.toString(),
+                artworkBounds = Rect(artworkLeft, artworkTop,
+                    artworkLeft + artworkSize, artworkTop + artworkSize),
+                grabberBounds = Rect(width / 2f - 52.dp.toPx(), inset,
+                    width / 2f + 52.dp.toPx(), inset + 43.dp.toPx()),
+                expansionTravel = dragDistancePx,
+                expansionThreshold = swipeThresholdPx,
+                trackThreshold = horizontalThresholdPx,
+                trackLimit = maxHorizontalDragPx,
+                lyricsTravel = 144.dp.toPx(),
+                lyricsThreshold = 72.dp.toPx()
+            )
+        }
+
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = playerBottom)
                 .width(playerWidth)
                 .height(playerHeight)
-                .pointerInput(
-                    dragDistancePx,
-                    swipeThresholdPx,
-                    horizontalThresholdPx,
-                    maxHorizontalDragPx,
-                    queueActive,
-                    showLyrics,
-                    expanded,
-                    screenWidth,
-                    topInset,
-                    fullArtworkSize,
-                    fullArtworkTop,
-                    state.hasNext,
-                    state.hasPrevious,
-                    song.uri,
-                    onSkipNext,
-                    onSkipPrevious,
-                    haptic
-                ) {
-                    if (queueActive) {
-                        return@pointerInput
-                    }
-
-                    // Preserve the original mini-player expansion gesture.
-                    if (!expanded) {
-                        var totalDrag = 0f
-
-                        detectVerticalDragGestures(
-                            onDragStart = {
-                                totalDrag = 0f
-                                draggedExpansion = expansionAnimation.value
-                                isDragging = true
-                            },
-                            onVerticalDrag = { change, amount ->
-                                change.consume()
-
-                                totalDrag += amount
-
-                                draggedExpansion = (
-                                        draggedExpansion -
-                                                amount / dragDistancePx
-                                        ).coerceIn(0f, 1f)
-                            },
-                            onDragEnd = {
-                                val target = when {
-                                    totalDrag < -swipeThresholdPx -> true
-                                    totalDrag > swipeThresholdPx -> false
-                                    else -> draggedExpansion >= 0.5f
-                                }
-
-                                settleDrag(target)
-                            },
-                            onDragCancel = {
-                                settleDrag(expanded)
-                            }
-                        )
-
-                        return@pointerInput
-                    }
-
-                    val lyricsTravelPx = 144.dp.toPx()
-                    val lyricsThresholdPx = 72.dp.toPx()
-
-                    awaitEachGesture {
-                        val down = awaitFirstDown(
-                            requireUnconsumed = false
-                        )
-
-                        if (expansionAnimation.value < 0.98f) {
-                            return@awaitEachGesture
-                        }
-
-                        val lyricsWasOpen = showLyrics
-
-                        // Don't start another gesture midway through settling.
-                        if (
-                            (lyricsWasOpen && animatedLyricsProgress < 0.98f) ||
-                            (!lyricsWasOpen && animatedLyricsProgress > 0.02f)
-                        ) {
-                            return@awaitEachGesture
-                        }
-
-                        val touch = down.position
-                        val widthPx = screenWidth.toPx()
-                        val insetPx = topInset.toPx()
-
-                        val artworkSizePx = fullArtworkSize.toPx()
-                        val artworkLeftPx = (widthPx - artworkSizePx) / 2f
-                        val artworkTopPx = fullArtworkTop.toPx()
-
-                        val onArtwork =
-                            !lyricsWasOpen &&
-                                    touch.x >= artworkLeftPx &&
-                                    touch.x <= artworkLeftPx + artworkSizePx &&
-                                    touch.y >= artworkTopPx &&
-                                    touch.y <= artworkTopPx + artworkSizePx
-
-                        val onGrabber =
-                            abs(touch.x - widthPx / 2f) <= 52.dp.toPx() &&
-                                    touch.y >= insetPx &&
-                                    touch.y <= insetPx + 43.dp.toPx()
-
-                        // Only the grabber handles player dismissal in lyrics mode.
-                        if (lyricsWasOpen && !onGrabber) {
-                            return@awaitEachGesture
-                        }
-
-                        var firstDelta = Offset.Zero
-
-                        val dragStart = awaitTouchSlopOrCancellation(
-                            down.id
-                        ) { change, overSlop ->
-
-                            val horizontal =
-                                abs(overSlop.x) > abs(overSlop.y)
-
-                            if (onArtwork || !horizontal) {
-                                firstDelta = overSlop
-                                change.consume()
-                            }
-                        } ?: return@awaitEachGesture
-
-                        val horizontal =
-                            abs(firstDelta.x) > abs(firstDelta.y)
-
-                        // Lock the gesture direction until the finger is released.
-                        //
-                        // 1 = Track switching
-                        // 2 = Lyrics transition
-                        // 3 = Player minimization
-                        val gestureMode = when {
-                            lyricsWasOpen ->
-                                if (!horizontal && firstDelta.y > 0f) 3 else 0
-
-                            onArtwork && horizontal -> 1
-
-                            onArtwork && firstDelta.y < 0f -> 2
-
-                            !horizontal -> 3
-
-                            else -> 0
-                        }
-
-                        if (gestureMode == 0) {
-                            return@awaitEachGesture
-                        }
-
-                        var totalY = 0f
-                        var completed = false
-
-                        val lyricsVelocityTracker = if (gestureMode == 2) {
-                            VelocityTracker().apply {
-                                addPosition(down.uptimeMillis, down.position)
-                                addPosition(
-                                    dragStart.uptimeMillis,
-                                    dragStart.position
-                                )
-                            }
-                        } else {
-                            null
-                        }
-
-                        var lastLyricsSampleTime = dragStart.uptimeMillis
-
-                        when (gestureMode) {
-                            1 -> {
+                .playerGestures(
+                    config = gestureConfig,
+                    callbacks = PlayerGestureCallbacks(
+                        readyForExpandedGesture = {
+                            expansionAnimation.value >= 0.98f &&
+                                    (if (showLyrics) animatedLyricsProgress >= 0.98f
+                                    else animatedLyricsProgress <= 0.02f)
+                        },
+                        onExpansionStart = {
+                            draggedExpansion = expansionAnimation.value
+                            isDragging = true
+                            draggedExpansion
+                        },
+                        onExpansionChange = { draggedExpansion = it },
+                        onExpansionEnd = { target, completed ->
+                            settleDrag(if (completed) target else expanded)
+                        },
+                        onTrackStart = { full, x ->
+                            if (full) {
                                 artworkDrag = 0f
                                 isArtworkDragging = true
+                            } else {
+                                horizontalDrag = 0f
+                                fingerX = x
+                                isHorizontalDragging = true
                             }
-
-                            2 -> {
-                                lyricsDragProgress =
-                                    if (lyricsWasOpen) 1f else 0f
+                        },
+                        onTrackChange = { full, distance, x ->
+                            if (full) {
+                                artworkDrag = distance
+                            } else {
+                                horizontalDrag = distance
+                                fingerX = x
                             }
-
-                            3 -> {
-                                draggedExpansion = expansionAnimation.value
-                                isDragging = true
+                        },
+                        onTrackEnd = { full, direction ->
+                            if (full) {
+                                artworkDrag = 0f
+                                isArtworkDragging = false
+                            } else {
+                                isHorizontalDragging = false
+                                horizontalDrag = 0f
                             }
+                            when (direction) {
+                                PlayerTrackDirection.Next -> if (state.hasNext) {
+                                    trackDirection = 1
+                                    if (full) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSkipNext()
+                                }
+                                PlayerTrackDirection.Previous -> if (state.hasPrevious) {
+                                    trackDirection = -1
+                                    if (full) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSkipPrevious()
+                                }
+                                null -> Unit
+                            }
+                            Unit
+                        },
+                        onLyricsStart = { lyricsDragProgress = it },
+                        onLyricsChange = { lyricsDragProgress = it },
+                        onLyricsEnd = { open, velocity ->
+                            lyricsReleaseVelocity = velocity
+                            if (open) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showLyrics = open
+                            lyricsSettleRequest++
                         }
-
-                        fun applyDelta(delta: Offset) {
-                            totalY += delta.y
-
-                            when (gestureMode) {
-                                1 -> {
-                                    artworkDrag = (
-                                            artworkDrag + delta.x
-                                            ).coerceIn(
-                                            -maxHorizontalDragPx,
-                                            maxHorizontalDragPx
-                                        )
-                                }
-
-                                2 -> {
-                                    val startProgress =
-                                        if (lyricsWasOpen) 1f else 0f
-
-                                    lyricsDragProgress = (
-                                            startProgress -
-                                                    totalY / lyricsTravelPx
-                                            ).coerceIn(0f, 1f)
-                                }
-
-                                3 -> {
-                                    draggedExpansion = (
-                                            draggedExpansion -
-                                                    delta.y / dragDistancePx
-                                            ).coerceIn(0f, 1f)
-                                }
-                            }
-                        }
-
-                        try {
-                            applyDelta(firstDelta)
-
-                            completed = drag(dragStart.id) { change ->
-                                lyricsVelocityTracker?.addPosition(
-                                    change.uptimeMillis,
-                                    change.position
-                                )
-
-                                lastLyricsSampleTime = change.uptimeMillis
-
-                                val delta = change.positionChange()
-                                change.consume()
-                                applyDelta(delta)
-                            }
-                        } finally {
-                            when (gestureMode) {
-                                1 -> {
-                                    val swipe = artworkDrag
-
-                                    artworkDrag = 0f
-                                    isArtworkDragging = false
-
-                                    if (completed) {
-                                        when {
-                                            swipe <= -horizontalThresholdPx &&
-                                                    state.hasNext -> {
-                                                trackDirection = 1
-
-                                                haptic.performHapticFeedback(
-                                                    HapticFeedbackType.TextHandleMove
-                                                )
-
-                                                onSkipNext()
-                                            }
-
-                                            swipe >= horizontalThresholdPx &&
-                                                    state.hasPrevious -> {
-                                                trackDirection = -1
-
-                                                haptic.performHapticFeedback(
-                                                    HapticFeedbackType.TextHandleMove
-                                                )
-
-                                                onSkipPrevious()
-                                            }
-                                        }
-                                    }
-                                }
-
-                                2 -> {
-                                    val shouldOpen =
-                                        completed && totalY <= -lyricsThresholdPx
-
-                                    val recentlyMoving =
-                                        android.os.SystemClock.uptimeMillis() -
-                                                lastLyricsSampleTime <= 100L
-
-                                    val releaseVelocity = if (
-                                        completed && recentlyMoving
-                                    ) {
-                                        -(lyricsVelocityTracker
-                                            ?.calculateVelocity()?.y ?: 0f) /
-                                                lyricsTravelPx
-                                    } else {
-                                        0f
-                                    }
-
-                                    lyricsReleaseVelocity = if (shouldOpen) {
-                                        releaseVelocity.coerceIn(0f, 4f)
-                                    } else {
-                                        releaseVelocity.coerceIn(-8f, 0f)
-                                    }
-
-                                    if (shouldOpen) {
-                                        haptic.performHapticFeedback(
-                                            HapticFeedbackType.TextHandleMove
-                                        )
-                                    }
-
-                                    showLyrics = shouldOpen
-                                    lyricsSettleRequest++
-                                }
-
-                                3 -> {
-                                    val target = if (!completed) {
-                                        true
-                                    } else {
-                                        when {
-                                            totalY > swipeThresholdPx -> false
-                                            totalY < -swipeThresholdPx -> true
-                                            else -> draggedExpansion >= 0.5f
-                                        }
-                                    }
-
-                                    settleDrag(target)
-                                }
-                            }
-                        }
-                    }
-                }
-                .then(
-                    if (!expanded) {
-                        Modifier.pointerInput(
-                            state.hasNext,
-                            state.hasPrevious,
-                            onSkipNext,
-                            onSkipPrevious
-                        ) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { position ->
-                                    horizontalDrag = 0f
-                                    fingerX = position.x
-                                    isHorizontalDragging = true
-                                },
-
-                                onHorizontalDrag = { change, amount ->
-                                    change.consume()
-
-                                    horizontalDrag = (
-                                            horizontalDrag + amount
-                                            ).coerceIn(
-                                            -maxHorizontalDragPx,
-                                            maxHorizontalDragPx
-                                        )
-
-                                    fingerX = change.position.x
-                                },
-
-                                onDragEnd = {
-                                    val swipe = horizontalDrag
-
-                                    isHorizontalDragging = false
-                                    horizontalDrag = 0f
-
-                                    when {
-                                        swipe <= -horizontalThresholdPx &&
-                                                state.hasNext -> {
-                                            trackDirection = 1
-                                            onSkipNext()
-                                        }
-
-                                        swipe >= horizontalThresholdPx &&
-                                                state.hasPrevious -> {
-                                            trackDirection = -1
-                                            onSkipPrevious()
-                                        }
-                                    }
-                                },
-
-                                onDragCancel = {
-                                    isHorizontalDragging = false
-                                    horizontalDrag = 0f
-                                }
-                            )
-                        }
-                    } else {
-                        Modifier
-                    }
-                )
-            ,
+                    )
+                ),
             shape = RoundedCornerShape(cornerRadius),
             color = lerpColor(
                 colors.surface,
