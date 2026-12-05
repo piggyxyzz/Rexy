@@ -38,10 +38,15 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.graphicsLayer
-
+import com.rex.rexy.ui.player.extractAlbumColor
+import androidx.compose.ui.graphics.lerp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
-fun HomeHeader() {
+fun HomeHeader(
+    onOpenSettings: () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -67,6 +72,7 @@ fun HomeHeader() {
                         )
                     )
                 )
+                .clickable(onClick = onOpenSettings)
         )
     }
 }
@@ -130,17 +136,23 @@ fun ContinueListeningCard(
 
     val context = LocalContext.current.applicationContext
 
-    val coverArt by produceState<Bitmap?>(
-        initialValue = null,
+    val heroVisual by produceState<Pair<Bitmap?, Color?>>(
+        initialValue = Pair(null, null),
         key1 = song?.uri
     ) {
-        value = null
-
-        if (song != null) {
-            value = LocalArtworkReader.load(
+        if (song == null) {
+            value = Pair(null, null)
+        } else {
+            val artwork = LocalArtworkReader.load(
                 context,
                 song.uri
             )
+
+            val accent = withContext(Dispatchers.Default) {
+                extractAlbumColor(artwork)
+            }
+
+            value = Pair(artwork, accent)
         }
     }
 
@@ -160,15 +172,7 @@ fun ContinueListeningCard(
                 scaleY = heroScale
             }
             .clip(RoundedCornerShape(24.dp))
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0xFF4D76E5),
-                        Color(0xFF3F4099),
-                        Color(0xFF1C1832)
-                    )
-                )
-            )
+            .background(Color(0xFF151515))
             .clickable(
                 enabled = song != null,
                 interactionSource = heroInteraction,
@@ -176,36 +180,55 @@ fun ContinueListeningCard(
                 onClick = onOpenPlayer
             )
     ) {
-        // Album artwork fills the entire hero.
+        // Crossfade artwork and its atmosphere together.
         Crossfade(
-            targetState = coverArt,
+            targetState = heroVisual,
             modifier = Modifier.fillMaxSize(),
             animationSpec = tween(durationMillis = 600),
-            label = "Home hero cover transition"
-        ) { artwork ->
-            if (artwork != null) {
-                Image(
-                    bitmap = artwork.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
+            label = "Home hero atmosphere transition"
+        ) { (artwork, accent) ->
 
-        // Darken the lower portion for readable text.
-        if (coverArt != null) {
+            val baseColor = Color(0xFF0A0A0A)
+
+            val atmosphere = lerp(
+                baseColor,
+                accent ?: Color(0xFF353535),
+                0.48f
+            )
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0f to Color(0x33243070),
-                            0.36f to Color(0x8020193D),
-                            1f to Color(0xF2080916)
+                            0f to atmosphere,
+                            1f to baseColor
                         )
                     )
-            )
+            ) {
+                // Keep the original artwork recognizable.
+                if (artwork != null) {
+                    Image(
+                        bitmap = artwork.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // Artwork-adaptive shading for readable controls.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to atmosphere.copy(alpha = 0.18f),
+                                0.36f to atmosphere.copy(alpha = 0.45f),
+                                1f to baseColor.copy(alpha = 0.94f)
+                            )
+                        )
+                )
+            }
         }
 
         if (heroHighlight > 0f) {
@@ -424,7 +447,8 @@ fun HomeCollectionShortcut(
     title: String,
     subtitle: String,
     symbol: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
     val shape = RoundedCornerShape(17.dp)
 
@@ -439,6 +463,7 @@ fun HomeCollectionShortcut(
                     .copy(alpha = 0.65f),
                 shape = shape
             )
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {

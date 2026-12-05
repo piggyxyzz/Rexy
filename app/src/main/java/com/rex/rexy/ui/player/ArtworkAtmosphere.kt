@@ -14,7 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -24,6 +24,7 @@ import com.rex.rexy.data.local.LocalArtworkReader
 import com.rex.rexy.data.local.LocalSong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.geometry.Offset
 
 @Composable
 fun ArtworkAtmosphere(
@@ -52,9 +53,9 @@ fun ArtworkAtmosphere(
 
     // Keep the atmosphere subtle in both themes.
     val strength = if (background.luminance() < 0.5f) {
-        0.30f
+        0.48f
     } else {
-        0.18f
+        0.30f
     }
 
     val targetColor = lerp(
@@ -72,21 +73,51 @@ fun ArtworkAtmosphere(
     val middleColor = lerp(
         background,
         animatedColor,
-        0.42f
+        0.68f
     )
 
     Box(
-        modifier = modifier.drawBehind {
+        modifier = modifier.drawWithCache {
+            // Cache brush/shader objects until the drawing size or palette changes.
+            // Expansion only changes their draw alpha.
             val gradient = Brush.verticalGradient(
                 0f to animatedColor,
-                0.55f to middleColor,
-                1f to background
+                0.72f to middleColor,
+                1f to lerp(background, animatedColor, 0.10f)
             )
 
-            drawRect(
-                brush = gradient,
-                alpha = expansion.coerceIn(0f, 1f)
+            val glowTint = lerp(
+                animatedColor,
+                Color.White,
+                if (background.luminance() < 0.5f) 0.25f else 0.08f
             )
+            val glowAlpha = if (background.luminance() < 0.5f) {
+                0.26f
+            } else {
+                0.12f
+            }
+            val glow = Brush.radialGradient(
+                0f to glowTint.copy(alpha = glowAlpha),
+                0.55f to glowTint.copy(alpha = glowAlpha * 0.25f),
+                1f to Color.Transparent,
+                center = Offset(
+                    x = size.width * 0.30f,
+                    y = size.height * 0.18f
+                ),
+                radius = size.width * 1.05f
+            )
+            val sheen = Brush.verticalGradient(
+                0f to Color.White.copy(alpha = 0.055f),
+                0.32f to Color.Transparent,
+                1f to Color.Transparent
+            )
+
+            onDrawBehind {
+                val opacity = expansion.coerceIn(0f, 1f)
+                drawRect(brush = gradient, alpha = opacity)
+                drawRect(brush = glow, alpha = opacity)
+                drawRect(brush = sheen, alpha = opacity)
+            }
         }
     )
 }
@@ -95,7 +126,7 @@ fun ArtworkAtmosphere(
  * Samples the artwork and selects a colorful hue.
  * White, black and near-gray pixels are ignored.
  */
-private fun extractAlbumColor(bitmap: Bitmap?): Color? {
+internal fun extractAlbumColor(bitmap: Bitmap?): Color? {
     if (bitmap == null) return null
     if (bitmap.width <= 0 || bitmap.height <= 0) return null
 

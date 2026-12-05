@@ -34,6 +34,14 @@ object LocalArtworkReader {
         }
     }
 
+    fun cacheSizeBytes(): Long {
+        return cache.size().toLong()
+    }
+
+    fun cacheLimitBytes(): Long {
+        return cache.maxSize().toLong()
+    }
+
     fun cached(uri: Uri): Bitmap? {
         return cache.get(uri.toString())
     }

@@ -103,7 +103,7 @@ fun LocalMusicScreen(
         Spacer(Modifier.height(8.dp))
 
         Text(
-            text = "local music",
+            text = "Local Files",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )

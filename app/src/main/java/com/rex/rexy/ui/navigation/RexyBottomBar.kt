@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.height
@@ -39,6 +38,30 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.geometry.Offset
+import kotlinx.coroutines.delay
 
 @Composable
 fun RexyBottomBar(
@@ -99,16 +122,73 @@ fun RexyBottomBar(
             )
             .padding(6.dp)
     ) {
-        val tabWidth = maxWidth / RexyTab.entries.size
+        val tabs = RexyTab.entries
+        val tabWidth = maxWidth / tabs.size
 
-        val indicatorOffset by animateDpAsState(
-            targetValue = tabWidth * selectedTab.ordinal,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            ),
-            label = "Rexy navigation indicator"
-        )
+        val tabWidthPx = with(LocalDensity.current) {
+            tabWidth.toPx()
+        }
+
+        val scope = rememberCoroutineScope()
+
+        val latestSelectedTab by rememberUpdatedState(selectedTab)
+        val latestOnTabSelected by rememberUpdatedState(onTabSelected)
+
+        var indicatorPosition by remember {
+            mutableFloatStateOf(selectedTab.ordinal.toFloat())
+        }
+
+        var isDragging by remember {
+            mutableStateOf(false)
+        }
+
+        var settleJob by remember {
+            mutableStateOf<Job?>(null)
+        }
+
+        fun settleTo(
+            tab: RexyTab,
+            notify: Boolean = true
+        ) {
+            settleJob?.cancel()
+            isDragging = false
+
+            settleJob = scope.launch {
+                animate(
+                    initialValue = indicatorPosition,
+                    targetValue = tab.ordinal.toFloat(),
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                ) { value, _ ->
+                    indicatorPosition = value.coerceIn(
+                        0f,
+                        tabs.lastIndex.toFloat()
+                    )
+                }
+
+                indicatorPosition = tab.ordinal.toFloat()
+
+                // Change the screen only after settling.
+                if (notify && tab != latestSelectedTab) {
+                    latestOnTabSelected(tab)
+                }
+            }
+        }
+
+        LaunchedEffect(selectedTab) {
+            if (indicatorPosition != selectedTab.ordinal.toFloat()) {
+                settleTo(selectedTab, notify = false)
+            }
+        }
+
+        val indicatorOffset = tabWidth * indicatorPosition
+
+        val highlightedTab = tabs[
+            indicatorPosition.roundToInt()
+                .coerceIn(0, tabs.lastIndex)
+        ]
 
         // One indicator moves between all four tabs.
         Box(
@@ -126,10 +206,95 @@ fun RexyBottomBar(
 
         // The labels remain in their original positions.
         Row(
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(tabWidthPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(
+                            requireUnconsumed = false
+                        )
+
+                        val pillLeft =
+                            indicatorPosition * tabWidthPx
+
+                        val pillRight =
+                            pillLeft + tabWidthPx
+
+                        // Only begin dragging from the indicator.
+                        if (
+                            down.position.x < pillLeft ||
+                            down.position.x > pillRight
+                        ) {
+                            return@awaitEachGesture
+                        }
+
+                        val dragStart =
+                            awaitHorizontalTouchSlopOrCancellation(
+                                down.id
+                            ) { change, overSlop ->
+
+                                settleJob?.cancel()
+                                isDragging = true
+
+                                indicatorPosition = (
+                                        indicatorPosition +
+                                                overSlop / tabWidthPx
+                                        ).coerceIn(
+                                        0f,
+                                        tabs.lastIndex.toFloat()
+                                    )
+
+                                change.consume()
+                            }
+
+                        if (dragStart == null) {
+                            return@awaitEachGesture
+                        }
+
+                        val completed = horizontalDrag(
+                            dragStart.id
+                        ) { change ->
+
+                            indicatorPosition = (
+                                    indicatorPosition +
+                                            change.positionChange().x /
+                                            tabWidthPx
+                                    ).coerceIn(
+                                    0f,
+                                    tabs.lastIndex.toFloat()
+                                )
+
+                            change.consume()
+                        }
+
+                        val destination = if (completed) {
+                            tabs[
+                                indicatorPosition.roundToInt()
+                                    .coerceIn(0, tabs.lastIndex)
+                            ]
+                        } else {
+                            latestSelectedTab
+                        }
+
+                        settleTo(destination)
+                    }
+                }
         ) {
             RexyTab.entries.forEach { tab ->
-                val isSelected = selectedTab == tab
+                val tapFeedback = remember {
+                    MutableInteractionSource()
+                }
+
+                val tapIndication = LocalIndication.current
+
+                val tapCenter = Offset(
+                    x = tabWidthPx / 2f,
+                    y = with(LocalDensity.current) {
+                        24.dp.toPx()
+                    }
+                )
+
+                val isSelected = highlightedTab == tab
                 val iconRes = when (tab) {
                     RexyTab.Home -> R.drawable.baseline_home_24
                     RexyTab.Discover -> R.drawable.baseline_explore_24
@@ -154,8 +319,25 @@ fun RexyBottomBar(
                         .weight(1f)
                         .height(48.dp)
                         .clip(RoundedCornerShape(24.dp))
-                        .clickable {
-                            onTabSelected(tab)
+                        .indication(
+                            interactionSource = tapFeedback,
+                            indication = tapIndication
+                        )
+                        .clickable(
+                            interactionSource = null,
+                            indication = null
+                        ) {
+                            scope.launch {
+                                val press = PressInteraction.Press(tapCenter)
+
+                                tapFeedback.emit(press)
+                                delay(80L)
+                                tapFeedback.emit(
+                                    PressInteraction.Release(press)
+                                )
+                            }
+
+                            settleTo(tab)
                         },
                     contentAlignment = Alignment.Center
                 ) {

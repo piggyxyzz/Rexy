@@ -7,5 +7,7 @@ data class LocalSong(
     val title: String,
     val artist: String,
     val durationMs: Long,
-    val uri: Uri
+    val uri: Uri,
+    val album: String = "Unknown album",
+    val albumId: Long = 0L
 )

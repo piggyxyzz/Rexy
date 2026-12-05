@@ -16,7 +16,9 @@ object LocalSongReader {
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.DURATION
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.ALBUM_ID
         )
 
         context.contentResolver.query(
@@ -38,6 +40,14 @@ object LocalSongReader {
             )
             val durationColumn = cursor.getColumnIndexOrThrow(
                 MediaStore.Audio.Media.DURATION
+            )
+
+            val albumColumn = cursor.getColumnIndexOrThrow(
+                MediaStore.Audio.Media.ALBUM
+            )
+
+            val albumIdColumn = cursor.getColumnIndexOrThrow(
+                MediaStore.Audio.Media.ALBUM_ID
             )
 
             while (cursor.moveToNext()) {
@@ -68,7 +78,11 @@ object LocalSongReader {
                         title = title,
                         artist = artist,
                         durationMs = duration,
-                        uri = uri
+                        uri = uri,
+                        album = cursor.getString(albumColumn)
+                            ?.takeIf { it.isNotBlank() && it != "<unknown>" }
+                            ?: "Unknown album",
+                        albumId = cursor.getLong(albumIdColumn)
                     )
                 )
             }

@@ -19,6 +19,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as lerpDp
+import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 
 @Composable
 fun RexySeekBar(
@@ -39,16 +43,53 @@ fun RexySeekBar(
         mutableFloatStateOf(0f)
     }
 
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = tween(300),
-        label = "Playback progress"
+    var pendingSeekMs by remember {
+        mutableStateOf<Long?>(null)
+    }
+
+    val latestProgress by rememberUpdatedState(
+        progress.coerceIn(0f, 1f)
     )
 
-    val displayedFraction = if (isScrubbing) {
+    val latestScrubPreview by rememberUpdatedState(
+        onScrubPreview
+    )
+
+    val animatedProgress = remember {
+        Animatable(progress.coerceIn(0f, 1f))
+    }
+
+    LaunchedEffect(progress, isScrubbing, pendingSeekMs) {
+        if (!isScrubbing && pendingSeekMs == null) {
+            animatedProgress.animateTo(
+                targetValue = progress.coerceIn(0f, 1f),
+                animationSpec = tween(300)
+            )
+        }
+    }
+
+    LaunchedEffect(pendingSeekMs, durationMs) {
+        val target = pendingSeekMs
+            ?: return@LaunchedEffect
+
+        animatedProgress.snapTo(scrubFraction)
+
+        withTimeoutOrNull(1200L) {
+            snapshotFlow { latestProgress }.first {
+                abs(it.toDouble() * durationMs - target) <= 500.0
+            }
+        }
+
+        pendingSeekMs = null
+        latestScrubPreview(null)
+    }
+
+    val displayedFraction = if (
+        isScrubbing || pendingSeekMs != null
+    ) {
         scrubFraction
     } else {
-        animatedProgress
+        animatedProgress.value
     }
 
     val thumbScale by animateFloatAsState(
@@ -77,6 +118,9 @@ fun RexySeekBar(
             .pointerInput(durationMs) {
                 detectTapGestures(
                     onTap = { position ->
+                        pendingSeekMs = null
+                        onScrubPreview(null)
+
                         val fraction = fractionAt(
                             position.x,
                             size.width
@@ -92,6 +136,7 @@ fun RexySeekBar(
                 detectHorizontalDragGestures(
                     onDragStart = { position ->
                         isScrubbing = true
+                        pendingSeekMs = null
 
                         scrubFraction = fractionAt(
                             position.x,
@@ -117,12 +162,12 @@ fun RexySeekBar(
                     },
 
                     onDragEnd = {
-                        onSeek(
+                        val target =
                             (scrubFraction * durationMs.toFloat()).toLong()
-                        )
 
+                        pendingSeekMs = target
+                        onSeek(target)
                         isScrubbing = false
-                        onScrubPreview(null)
                     },
 
                     onDragCancel = {
