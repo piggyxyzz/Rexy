@@ -1,6 +1,8 @@
 package com.rex.rexy.feature.home
 
-import androidx.compose.foundation.Canvas
+import com.rex.rexy.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -144,22 +146,12 @@ fun FavoritesScreen(
                                 )
                             }
                             if (current && isPlaying) {
-                                Canvas(modifier = Modifier.size(24.dp)) {
-                                    val barWidth = 3.dp.toPx()
-                                    val heights = listOf(0.35f, 0.78f, 0.50f)
-                                    heights.forEachIndexed { index, heightFraction ->
-                                        val barHeight = size.height * heightFraction
-                                        drawRoundRect(
-                                            color = colors.onSurface,
-                                            topLeft = androidx.compose.ui.geometry.Offset(
-                                                x = size.width * (0.20f + index * 0.26f),
-                                                y = (size.height - barHeight) / 2f
-                                            ),
-                                            size = androidx.compose.ui.geometry.Size(barWidth, barHeight),
-                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f)
-                                        )
-                                    }
-                                }
+                                Icon(
+                                    painter = painterResource(R.drawable.rexy_favorites_playing),
+                                    contentDescription = null,
+                                    tint = colors.onSurface,
+                                    modifier = Modifier.size(24.dp)
+                                )
                             }
                         }
                     }

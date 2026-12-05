@@ -1,20 +1,17 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
 import android.content.Context
 import android.media.AudioManager
 import android.os.Build
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -317,70 +314,14 @@ private fun VolumeSpeakerIcon(
 ) {
     val tint = MaterialTheme.colorScheme.onSurfaceVariant
 
-    Canvas(modifier = Modifier.size(20.dp)) {
-        val w = size.width
-        val h = size.height
-        val stroke = 1.6.dp.toPx()
-
-        val speaker = Path().apply {
-            moveTo(w * 0.08f, h * 0.36f)
-            lineTo(w * 0.27f, h * 0.36f)
-            lineTo(w * 0.49f, h * 0.17f)
-            lineTo(w * 0.49f, h * 0.83f)
-            lineTo(w * 0.27f, h * 0.64f)
-            lineTo(w * 0.08f, h * 0.64f)
-            close()
-        }
-
-        drawPath(
-            path = speaker,
-            color = tint
-        )
-
-        if (muted) {
-            drawLine(
-                color = tint,
-                start = Offset(w * 0.65f, h * 0.36f),
-                end = Offset(w * 0.89f, h * 0.64f),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round
-            )
-
-            drawLine(
-                color = tint,
-                start = Offset(w * 0.89f, h * 0.36f),
-                end = Offset(w * 0.65f, h * 0.64f),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round
-            )
-        } else {
-            drawArc(
-                color = tint,
-                startAngle = -48f,
-                sweepAngle = 96f,
-                useCenter = false,
-                topLeft = Offset(w * 0.29f, h * 0.27f),
-                size = Size(w * 0.46f, h * 0.46f),
-                style = Stroke(
-                    width = stroke,
-                    cap = StrokeCap.Round
-                )
-            )
-
-            if (loud) {
-                drawArc(
-                    color = tint,
-                    startAngle = -48f,
-                    sweepAngle = 96f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.12f, h * 0.10f),
-                    size = Size(w * 0.80f, h * 0.80f),
-                    style = Stroke(
-                        width = stroke,
-                        cap = StrokeCap.Round
-                    )
-                )
-            }
-        }
-    }
+    Icon(
+        painter = painterResource(when {
+            muted -> R.drawable.rexy_volume_muted
+            loud -> R.drawable.rexy_volume_high
+            else -> R.drawable.rexy_volume_low
+        }),
+        contentDescription = null,
+        tint = tint,
+        modifier = Modifier.size(20.dp)
+    )
 }

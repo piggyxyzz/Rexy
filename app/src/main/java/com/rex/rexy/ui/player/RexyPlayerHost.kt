@@ -1,5 +1,8 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
@@ -73,7 +76,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -1479,48 +1481,12 @@ fun RexyPlayerHost(
                                     }
                                 }
                         ) {
-                            Canvas(modifier = Modifier.size(24.dp)) {
-                                val tint = lerpColor(
-                                    colors.onSurfaceVariant,
-                                    colors.onSurface,
-                                    lyricsProgress
-                                )
-                                val stroke = 2.dp.toPx()
-
-                                // chat bubble outline
-                                drawRoundRect(
-                                    color = tint,
-                                    topLeft = Offset(size.width * 0.12f, size.height * 0.18f),
-                                    size = Size(size.width * 0.62f, size.height * 0.54f),
-                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6.dp.toPx()),
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
-                                )
-
-                                // small tail
-                                val tail = Path().apply {
-                                    moveTo(size.width * 0.28f, size.height * 0.72f)
-                                    lineTo(size.width * 0.25f, size.height * 0.88f)
-                                    lineTo(size.width * 0.40f, size.height * 0.74f)
-                                    close()
-                                }
-                                drawPath(tail, tint)
-
-                                // quote marks
-                                drawLine(
-                                    color = tint,
-                                    start = Offset(size.width * 0.28f, size.height * 0.34f),
-                                    end = Offset(size.width * 0.28f, size.height * 0.50f),
-                                    strokeWidth = stroke,
-                                    cap = StrokeCap.Round
-                                )
-                                drawLine(
-                                    color = tint,
-                                    start = Offset(size.width * 0.42f, size.height * 0.34f),
-                                    end = Offset(size.width * 0.42f, size.height * 0.50f),
-                                    strokeWidth = stroke,
-                                    cap = StrokeCap.Round
-                                )
-                            }
+                            Icon(
+                                painter = painterResource(R.drawable.rexy_lyrics),
+                                contentDescription = null,
+                                tint = lerpColor(colors.onSurfaceVariant, colors.onSurface, lyricsProgress),
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
 
                         // Output placeholder
@@ -1532,46 +1498,12 @@ fun RexyPlayerHost(
                                     contentDescription = "Output"
                                 }
                         ) {
-                            Canvas(modifier = Modifier.size(24.dp)) {
-                                val tint = colors.onSurfaceVariant
-                                val stroke = 2.dp.toPx()
-
-                                // base triangle
-                                val triangle = Path().apply {
-                                    moveTo(size.width * 0.50f, size.height * 0.72f)
-                                    lineTo(size.width * 0.34f, size.height * 0.90f)
-                                    lineTo(size.width * 0.66f, size.height * 0.90f)
-                                    close()
-                                }
-                                drawPath(triangle, tint)
-
-                                // broadcast arcs
-                                drawArc(
-                                    color = tint,
-                                    startAngle = 205f,
-                                    sweepAngle = 130f,
-                                    useCenter = false,
-                                    topLeft = Offset(size.width * 0.16f, size.height * 0.30f),
-                                    size = Size(size.width * 0.68f, size.height * 0.68f),
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
-                                )
-
-                                drawArc(
-                                    color = tint,
-                                    startAngle = 215f,
-                                    sweepAngle = 110f,
-                                    useCenter = false,
-                                    topLeft = Offset(size.width * 0.26f, size.height * 0.40f),
-                                    size = Size(size.width * 0.48f, size.height * 0.48f),
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
-                                )
-
-                                drawCircle(
-                                    color = tint,
-                                    radius = 2.2.dp.toPx(),
-                                    center = Offset(size.width * 0.50f, size.height * 0.60f)
-                                )
-                            }
+                            Icon(
+                                painter = painterResource(R.drawable.rexy_output),
+                                contentDescription = null,
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
 
                         // Queue button
@@ -1584,31 +1516,18 @@ fun RexyPlayerHost(
                                     contentDescription = "Open Up Next queue"
                                 }
                         ) {
-                            Canvas(modifier = Modifier.size(24.dp)) {
-                                val tint = colors.onSurface
-                                val secondary = colors.onSurfaceVariant
-                                val stroke = 2.dp.toPx()
-
-                                listOf(0.26f, 0.50f, 0.74f).forEach { y ->
-                                    drawLine(
-                                        color = secondary,
-                                        start = Offset(size.width * 0.14f, size.height * y),
-                                        end = Offset(size.width * 0.58f, size.height * y),
-                                        strokeWidth = stroke,
-                                        cap = StrokeCap.Round
-                                    )
-                                }
-
-                                val playTriangle = Path().apply {
-                                    moveTo(size.width * 0.69f, size.height * 0.28f)
-                                    lineTo(size.width * 0.90f, size.height * 0.50f)
-                                    lineTo(size.width * 0.69f, size.height * 0.72f)
-                                    close()
-                                }
-
-                                drawPath(
-                                    path = playTriangle,
-                                    color = tint
+                            Box(modifier = Modifier.size(24.dp)) {
+                                Icon(
+                                    painter = painterResource(R.drawable.rexy_queue_lines),
+                                    contentDescription = null,
+                                    tint = colors.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Icon(
+                                    painter = painterResource(R.drawable.rexy_queue_triangle),
+                                    contentDescription = null,
+                                    tint = colors.onSurface,
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
                         }

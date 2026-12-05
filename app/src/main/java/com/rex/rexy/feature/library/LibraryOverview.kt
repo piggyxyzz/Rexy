@@ -1,7 +1,8 @@
-
 package com.rex.rexy.feature.library
 
-import androidx.compose.foundation.Canvas
+import com.rex.rexy.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,17 +13,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -227,62 +221,24 @@ internal fun LibraryGlyph(
     tint: Color,
     modifier: Modifier = Modifier.size(24.dp)
 ) {
-    val pathData = when (name) {
-        "playlist" ->
-            "M9 6 H21 M9 12 H21 M9 18 H21 " +
-                    "M3 6 H4 M3 12 H4 M3 18 H4"
-
-        "heart" ->
-            "M20.8 4.8 C18.5 2.5 15 3 12 6 " +
-                    "C9 3 5.5 2.5 3.2 4.8 " +
-                    "C0.8 7.2 1.5 10.5 4 13 " +
-                    "L12 21 L20 13 C22.5 10.5 23.2 7.2 20.8 4.8 Z"
-
-        "album" ->
-            "M22 12 A10 10 0 1 1 2 12 " +
-                    "A10 10 0 1 1 22 12 Z " +
-                    "M15 12 A3 3 0 1 1 9 12 " +
-                    "A3 3 0 1 1 15 12 Z"
-
-        "artist" ->
-            "M16 7 A4 4 0 1 1 8 7 " +
-                    "A4 4 0 1 1 16 7 Z " +
-                    "M5 21 V18 C5 13 19 13 19 18 V21"
-
-        "folder" ->
-            "M3 5 H9 L12 8 H21 V20 H3 Z"
-
-        "history" ->
-            "M22 12 A10 10 0 1 1 2 12 " +
-                    "A10 10 0 1 1 22 12 Z M12 6 V12 L16 14"
-
-        "chevron" ->
-            "M9 6 L15 12 L9 18"
-
-        else -> ""
+    val resource = when (name) {
+        "playlist" -> R.drawable.rexy_library_playlist
+        "heart" -> R.drawable.rexy_library_heart
+        "album" -> R.drawable.rexy_library_album
+        "artist" -> R.drawable.rexy_library_artist
+        "folder" -> R.drawable.rexy_library_folder
+        "history" -> R.drawable.rexy_library_history
+        "chevron" -> R.drawable.rexy_library_chevron
+        else -> null
     }
-
-    val path = remember(pathData) {
-        PathParser()
-            .parsePathString(pathData)
-            .toPath()
-    }
-
-    Canvas(modifier = modifier) {
-        scale(
-            scaleX = size.width / 24f,
-            scaleY = size.height / 24f,
-            pivot = Offset.Zero
-        ) {
-            drawPath(
-                path = path,
-                color = tint,
-                style = Stroke(
-                    width = 1.8f,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
-            )
-        }
+    if (resource == null) {
+        Spacer(modifier = modifier)
+    } else {
+        Icon(
+            painter = painterResource(resource),
+            contentDescription = null,
+            tint = tint,
+            modifier = modifier
+        )
     }
 }

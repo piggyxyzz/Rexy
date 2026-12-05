@@ -1,6 +1,8 @@
-
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -798,30 +800,12 @@ internal fun RexyQueueSheet(
                                         contentAlignment =
                                             Alignment.Center
                                     ) {
-                                        Canvas(
+                                        Icon(
+                                            painter = painterResource(R.drawable.rexy_queue_drag_handle),
+                                            contentDescription = null,
+                                            tint = colors.onSurfaceVariant.copy(alpha = 0.65f),
                                             modifier = Modifier.size(20.dp)
-                                        ) {
-                                            val tint =
-                                                colors.onSurfaceVariant
-                                                    .copy(alpha = 0.65f)
-
-                                            listOf(0.35f, 0.65f)
-                                                .forEach { y ->
-                                                    drawLine(
-                                                        color = tint,
-                                                        start = Offset(
-                                                            size.width * 0.15f,
-                                                            size.height * y
-                                                        ),
-                                                        end = Offset(
-                                                            size.width * 0.85f,
-                                                            size.height * y
-                                                        ),
-                                                        strokeWidth = 1.8.dp.toPx(),
-                                                        cap = StrokeCap.Round
-                                                    )
-                                                }
-                                        }
+                                        )
                                     }
                                 } else {
                                     Box(

@@ -1,5 +1,8 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -862,45 +865,12 @@ private fun SyncedLyrics(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(
+                    Icon(
+                        painter = painterResource(R.drawable.rexy_lyrics_return),
+                        contentDescription = null,
+                        tint = Color.White,
                         modifier = Modifier.size(20.dp)
-                    ) {
-                        val stroke = 1.8.dp.toPx()
-                        val middle = center
-
-                        drawCircle(
-                            color = Color.White,
-                            radius = size.width * 0.32f,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = stroke
-                            )
-                        )
-
-                        drawCircle(
-                            color = Color.White,
-                            radius = size.width * 0.10f
-                        )
-
-                        repeat(4) { index ->
-                            val angle = index * Math.PI / 2
-                            val x = kotlin.math.cos(angle).toFloat()
-                            val y = kotlin.math.sin(angle).toFloat()
-
-                            drawLine(
-                                color = Color.White,
-                                start = Offset(
-                                    middle.x + x * size.width * 0.34f,
-                                    middle.y + y * size.height * 0.34f
-                                ),
-                                end = Offset(
-                                    middle.x + x * size.width * 0.46f,
-                                    middle.y + y * size.height * 0.46f
-                                ),
-                                strokeWidth = stroke,
-                                cap = StrokeCap.Round
-                            )
-                        }
-                    }
+                    )
                 }
             }
         }
