@@ -63,5 +63,9 @@ internal object PlayerGesturePolicy {
         completed && totalY <= -threshold
 
     fun lyricsVelocity(velocity: Float, opening: Boolean): Float =
-        if (opening) velocity.coerceIn(0f, 4f) else velocity.coerceIn(-8f, 0f)
+        if (opening) {
+            velocity.coerceIn(0f, 1.8f)
+        } else {
+            velocity.coerceIn(-1.8f, 0f)
+        }
 }

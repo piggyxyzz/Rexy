@@ -1,32 +1,154 @@
-
 package com.rex.rexy.feature.search
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
+import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.rex.rexy.R
 import com.rex.rexy.data.local.LocalSong
-import com.rex.rexy.data.local.LocalSongReader
 import com.rex.rexy.feature.library.LocalSongRow
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.rex.rexy.ui.components.LocalSongArtwork
+
+private const val PREFS = "rexy_search"
+private const val KEY_RECENT = "recent"
+private const val MAX_RECENT = 8
+private const val UNKNOWN_ARTIST = "Unknown artist"
+private const val UNKNOWN_ALBUM = "Unknown album"
+
+private data class ArtistEntry(
+    val name: String,
+    val songCount: Int,
+    val cover: LocalSong
+)
+
+private data class AlbumEntry(
+    val title: String,
+    val artist: String,
+    val cover: LocalSong
+)
+
+private data class SearchContentState(
+    val page: String,
+    val term: String,
+    val matches: List<LocalSong>,
+    val artistMatches: List<ArtistEntry>
+)
+
+private fun loadRecent(context: Context): List<String> =
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .getString(KEY_RECENT, "")
+        .orEmpty()
+        .split('\n')
+        .filter { it.isNotBlank() }
+
+private fun saveRecent(context: Context, items: List<String>) {
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_RECENT, items.joinToString("\n"))
+        .apply()
+}
+
+// Lower is better. Null means no match.
+private fun scoreOf(song: LocalSong, term: String): Int? {
+    val title = song.title.lowercase()
+    val artist = song.artist.lowercase()
+    val album = song.album.lowercase()
+
+    return when {
+        title.startsWith(term) -> 0
+        artist.startsWith(term) -> 1
+        title.contains(term) -> 2
+        artist.contains(term) -> 3
+        album.contains(term) -> 4
+        else -> null
+    }
+}
+
+private fun artistEntries(songs: List<LocalSong>): List<ArtistEntry> =
+    songs
+        .filter { it.artist != UNKNOWN_ARTIST }
+        .groupBy { it.artist }
+        .map { (name, list) ->
+            ArtistEntry(name, list.size, list.first())
+        }
+        .sortedByDescending { it.songCount }
+
+private fun albumEntries(songs: List<LocalSong>): List<AlbumEntry> =
+    songs
+        .filter { it.album != UNKNOWN_ALBUM }
+        .groupBy { it.albumId.takeIf { id -> id != 0L } ?: it.album }
+        .values
+        .map { list ->
+            AlbumEntry(
+                title = list.first().album,
+                artist = list.first().artist,
+                cover = list.first()
+            )
+        }
+        .sortedBy { it.title.lowercase() }
+
+private fun songCountLabel(count: Int) =
+    if (count == 1) "1 song" else "$count songs"
 
 @Composable
 fun SearchScreen(
+    songs: List<LocalSong>,
+    permissionGranted: Boolean,
+    isLoading: Boolean,
+    hasError: Boolean,
+    onRequestMusicPermission: () -> Unit,
     query: String,
     onQueryChange: (String) -> Unit,
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit
@@ -34,179 +156,582 @@ fun SearchScreen(
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
 
-    val permission = if (
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    ) {
-        Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
+    var recent by remember {
+        mutableStateOf(loadRecent(context))
     }
 
-    var permissionGranted by remember {
-        mutableStateOf(
-            context.checkSelfPermission(permission) ==
-                    PackageManager.PERMISSION_GRANTED
-        )
-    }
+    val commitSearch: (String) -> Unit = { raw ->
+        val term = raw.trim()
 
-    var songs by remember {
-        mutableStateOf<List<LocalSong>>(emptyList())
-    }
+        if (term.length >= 2) {
+            recent = (
+                    listOf(term) +
+                            recent.filterNot { it.equals(term, true) }
+                    ).take(MAX_RECENT)
 
-    var isLoading by remember {
-        mutableStateOf(permissionGranted)
-    }
-
-    var hasError by remember {
-        mutableStateOf(false)
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        permissionGranted = granted
-    }
-
-    LaunchedEffect(permissionGranted) {
-        if (permissionGranted) {
-            isLoading = true
-
-            try {
-                songs = withContext(Dispatchers.IO) {
-                    LocalSongReader.read(context.applicationContext)
-                }
-                hasError = false
-            } catch (e: Exception) {
-                hasError = true
-            }
-
-            isLoading = false
-        } else {
-            songs = emptyList()
-            isLoading = false
+            saveRecent(context, recent)
         }
     }
 
-    // Filter the existing local library, not the storage
-    // database on every keystroke.
-    val matches = remember(songs, query) {
-        val term = query.trim()
+    val term = query.trim()
 
+    val matches = remember(songs, term) {
         if (term.isEmpty()) {
             emptyList()
         } else {
-            songs.filter { song ->
-                song.title.contains(term, ignoreCase = true) ||
-                        song.artist.contains(term, ignoreCase = true)
-            }
+            val lower = term.lowercase()
+
+            songs
+                .mapNotNull { song ->
+                    scoreOf(song, lower)?.let { song to it }
+                }
+                .sortedWith(
+                    compareBy(
+                        { it.second },
+                        { it.first.title.lowercase() }
+                    )
+                )
+                .map { it.first }
         }
+    }
+
+    val artistMatches = remember(songs, term) {
+        if (term.isEmpty()) {
+            emptyList()
+        } else {
+            artistEntries(
+                songs.filter {
+                    it.artist.contains(term, ignoreCase = true)
+                }
+            ).filterNot {
+                // Redundant once the query is exactly this artist.
+                it.name.equals(term, ignoreCase = true)
+            }.take(10)
+        }
+    }
+
+    val allArtists = remember(songs) {
+        artistEntries(songs).take(12)
+    }
+
+    val allAlbums = remember(songs) {
+        albumEntries(songs).take(12)
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .padding(horizontal = 20.dp)
     ) {
         Spacer(Modifier.height(12.dp))
 
-        Text(
-            text = "search",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
-        )
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            Text(
+                text = "Search",
+                style = MaterialTheme.typography.headlineSmall,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
 
-        Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
 
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = {
-                Text("Search songs or artists")
-            },
-            leadingIcon = {
-                Icon(
-                    painter = painterResource(
-                        R.drawable.baseline_search_24
-                    ),
-                    contentDescription = null
-                )
-            },
-            shape = RoundedCornerShape(20.dp),
-            singleLine = true
-        )
-
-        Spacer(Modifier.height(20.dp))
-
-        when {
-            !permissionGranted -> {
-                Text(
-                    text = "Allow access to search music stored on your phone.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(Modifier.height(16.dp))
-
-                Button(
-                    onClick = {
-                        permissionLauncher.launch(permission)
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = {
+                    Text("Songs, artists, or albums")
+                },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(
+                            R.drawable.baseline_search_24
+                        ),
+                        contentDescription = null
+                    )
+                },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { onQueryChange("") }
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = "✕",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            )
+                        }
                     }
-                ) {
-                    Text("Allow music access")
+                } else {
+                    null
+                },
+                shape = RoundedCornerShape(20.dp),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    imeAction = ImeAction.Search
+                ),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        commitSearch(query)
+                        keyboard?.hide()
+                    }
+                ),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor =
+                        MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor =
+                        MaterialTheme.colorScheme.surface,
+                    focusedBorderColor = MaterialTheme.colorScheme
+                        .onSurface.copy(alpha = 0.35f),
+                    unfocusedBorderColor =
+                        MaterialTheme.colorScheme.outline
+                )
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        val page = when {
+            !permissionGranted -> "permission"
+            isLoading -> "loading"
+            hasError -> "error"
+            songs.isEmpty() -> "empty"
+            term.isEmpty() -> "browse"
+            matches.isEmpty() -> "noResults"
+            else -> "results"
+        }
+
+        AnimatedContent(
+            targetState = SearchContentState(
+                page = page,
+                term = term,
+                matches = matches,
+                artistMatches = artistMatches
+            ),
+            contentKey = {
+                if (it.page == "noResults") "results" else it.page
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            transitionSpec = {
+                val fromBrowse = initialState.page == "browse"
+                val toBrowse = targetState.page == "browse"
+                val fromResults = initialState.page in listOf("results", "noResults")
+                val toResults = targetState.page in listOf("results", "noResults")
+
+                if ((fromBrowse && toResults) || (fromResults && toBrowse)) {
+                    val direction = if (toBrowse) -1 else 1
+                    (slideInHorizontally(
+                        initialOffsetX = { direction * it / 5 },
+                        animationSpec = tween(260)
+                    ) + fadeIn(tween(230))) togetherWith
+                            (slideOutHorizontally(
+                                targetOffsetX = { -direction * it / 5 },
+                                animationSpec = tween(220)
+                            ) + fadeOut(tween(190)))
+                } else {
+                    fadeIn(tween(230)) togetherWith fadeOut(tween(190))
+                }
+            },
+            label = "Search content transition"
+        ) { displayed ->
+            val term = displayed.term
+            val matches = displayed.matches
+            val artistMatches = displayed.artistMatches
+
+            when (displayed.page) {
+                "permission" -> {
+                    Column(Modifier.padding(horizontal = 20.dp)) {
+                        Text(
+                            text = "Allow access to search music stored on your phone.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Spacer(Modifier.height(16.dp))
+
+                        Button(
+                            onClick = {
+                                onRequestMusicPermission()
+                            }
+                        ) {
+                            Text("Allow music access")
+                        }
+                    }
+                }
+
+                "loading" -> {
+                    Column(Modifier.padding(horizontal = 20.dp)) {
+                        CircularProgressIndicator()
+                    }
+                }
+
+                "error" -> {
+                    Text(
+                        text = "Unable to read your music library.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
+
+                "empty" -> {
+                    Text(
+                        text = "No local music found.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
+
+                "browse" -> {
+                    BrowseContent(
+                        recent = recent,
+                        artists = allArtists,
+                        albums = allAlbums,
+                        onRecentSelected = onQueryChange,
+                        onRecentRemoved = { item ->
+                            recent = recent.filterNot { it == item }
+                            saveRecent(context, recent)
+                        },
+                        onClearRecent = {
+                            recent = emptyList()
+                            saveRecent(context, recent)
+                        },
+                        onArtistSelected = {
+                            onQueryChange(it)
+                            commitSearch(it)
+                        },
+                        onAlbumSelected = {
+                            onQueryChange(it)
+                            commitSearch(it)
+                        }
+                    )
+                }
+
+                "noResults" -> {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "No results for “$term”",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+
+                        Text(
+                            text = "Try a song, artist, or album name.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 20.dp,
+                            end = 20.dp,
+                            bottom = 210.dp
+                        )
+                    ) {
+                        if (artistMatches.isNotEmpty()) {
+                            item(key = "artists-header") {
+                                SectionTitle("Artists")
+                                Spacer(Modifier.height(12.dp))
+                            }
+
+                            item(key = "artists-row") {
+                                LazyRow(
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(14.dp)
+                                ) {
+                                    items(
+                                        artistMatches,
+                                        key = { it.name }
+                                    ) { artist ->
+                                        ArtistBubble(
+                                            artist = artist,
+                                            onClick = {
+                                                onQueryChange(artist.name)
+                                                commitSearch(artist.name)
+                                            }
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(24.dp))
+                            }
+                        }
+
+                        item(key = "songs-header") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement =
+                                    Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SectionTitle(
+                                    "Songs · ${matches.size}"
+                                )
+
+                                Text(
+                                    text = "Play all",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            MaterialTheme.colorScheme
+                                                .onSurface.copy(alpha = 0.045f)
+                                        )
+                                        .clickable {
+                                            keyboard?.hide()
+                                            commitSearch(displayed.term)
+                                            onSongSelected(
+                                                matches.first(),
+                                                matches
+                                            )
+                                        }
+                                        .padding(
+                                            horizontal = 12.dp,
+                                            vertical = 8.dp
+                                        )
+                                )
+                            }
+
+                            Spacer(Modifier.height(4.dp))
+                        }
+
+                        items(matches, key = { it.id }) { song ->
+                            LocalSongRow(
+                                song = song,
+                                onClick = {
+                                    keyboard?.hide()
+                                    commitSearch(displayed.term)
+                                    onSongSelected(song, matches)
+                                }
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+}
 
-            isLoading -> {
-                CircularProgressIndicator()
-            }
+@Composable
+private fun BrowseContent(
+    recent: List<String>,
+    artists: List<ArtistEntry>,
+    albums: List<AlbumEntry>,
+    onRecentSelected: (String) -> Unit,
+    onRecentRemoved: (String) -> Unit,
+    onClearRecent: () -> Unit,
+    onArtistSelected: (String) -> Unit,
+    onAlbumSelected: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 210.dp)
+    ) {
+        if (recent.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionTitle("Recent searches")
 
-            hasError -> {
-                Text("Unable to read your music library.")
-            }
-
-            songs.isEmpty() -> {
-                Text("No local music found.")
-            }
-
-            query.isBlank() -> {
                 Text(
-                    text = "Find a song in your local library.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            matches.isEmpty() -> {
-                Text(
-                    text = "No matching songs.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            else -> {
-                Text(
-                    text = "${matches.size} matching songs",
+                    text = "Clear",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onClearRecent)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
+            }
 
-                Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(4.dp))
 
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 210.dp)
+            recent.forEach { item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onRecentSelected(item) }
+                        .padding(start = 20.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(matches, key = { it.id }) { song ->
-                        LocalSongRow(
-                            song = song,
-                            onClick = {
-                                keyboard?.hide()
-                                onSongSelected(song, matches)
-                            }
+                    Text(
+                        text = item,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 12.dp)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onRecentRemoved(item) }
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = "✕",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant
                         )
                     }
                 }
             }
+
+            Spacer(Modifier.height(24.dp))
+        }
+
+        if (artists.isNotEmpty()) {
+            Box(Modifier.padding(horizontal = 20.dp)) {
+                SectionTitle("Browse artists")
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(artists, key = { it.name }) { artist ->
+                    ArtistBubble(
+                        artist = artist,
+                        onClick = { onArtistSelected(artist.name) }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(28.dp))
+        }
+
+        if (albums.isNotEmpty()) {
+            Box(Modifier.padding(horizontal = 20.dp)) {
+                SectionTitle("Browse albums")
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(albums, key = { it.cover.uri.toString() }) { album ->
+                    AlbumTile(
+                        album = album,
+                        onClick = { onAlbumSelected(album.title) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+}
+
+@Composable
+private fun ArtistBubble(
+    artist: ArtistEntry,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(84.dp)
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        LocalSongArtwork(
+            song = artist.cover,
+            iconSize = 28.dp,
+            modifier = Modifier
+                .size(76.dp)
+                .clip(CircleShape)
+        )
+
+        Text(
+            text = artist.name,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Text(
+            text = songCountLabel(artist.songCount),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun AlbumTile(
+    album: AlbumEntry,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(128.dp)
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        LocalSongArtwork(
+            song = album.cover,
+            iconSize = 36.dp,
+            modifier = Modifier
+                .size(128.dp)
+                .clip(RoundedCornerShape(14.dp))
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = album.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Text(
+                text = album.artist,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

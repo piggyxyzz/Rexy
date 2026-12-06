@@ -1,13 +1,11 @@
-
 package com.rex.rexy.feature.home
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,23 +23,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import com.rex.rexy.data.local.FavoritesStore
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.ui.components.LocalSongArtwork
+import androidx.compose.animation.core.tween
 
 @Composable
 fun HomeScreen(
@@ -67,21 +64,10 @@ fun HomeScreen(
     val recentSongs by ListeningHistoryStore.songs.collectAsState()
     val favorites by FavoritesStore.songs.collectAsState()
 
-    var showAllHistory by rememberSaveable {
-        mutableStateOf(false)
+    val visibleSongs = remember(recentSongs, song?.uri) {
+        recentSongs.filterNot { it.uri == song?.uri }
     }
 
-    val previewSongs = remember(recentSongs, song?.uri) {
-        recentSongs
-            .filterNot { it.uri == song?.uri }
-            .take(3)
-    }
-
-    val visibleSongs = if (showAllHistory) {
-        recentSongs
-    } else {
-        previewSongs
-    }
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -95,7 +81,7 @@ fun HomeScreen(
             maxHeight - bottomInset - 164.dp
 
         val spacingReduction = if (
-            song != null && previewSongs.size >= 3
+            song != null && visibleSongs.size >= 3
         ) {
             (656.dp - availableHomeHeight)
                 .coerceIn(0.dp, 32.dp)
@@ -141,52 +127,7 @@ fun HomeScreen(
                 )
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                HomeSectionTitle("Recently Played")
-
-
-                if (recentSongs.size > previewSongs.size) {
-                    val pillShape = RoundedCornerShape(50)
-
-                    val interactionSource = remember {
-                        MutableInteractionSource()
-                    }
-
-                    Text(
-                        text = if (showAllHistory) {
-                            "Show Less ⌃"
-                        } else {
-                            "See All ›"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .clip(pillShape)
-                            .background(
-                                MaterialTheme.colorScheme.onSurface
-                                    .copy(alpha = 0.045f)
-                            )
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = ripple(
-                                    bounded = true,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            ) {
-                                showAllHistory = !showAllHistory
-                            }
-                            .padding(
-                                horizontal = 12.dp,
-                                vertical = 8.dp
-                            )
-                    )
-                }
-
-            }
+            HomeSectionTitle("Recently Played")
 
             Spacer(
                 Modifier.height(
@@ -194,44 +135,43 @@ fun HomeScreen(
                 )
             )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(
-                        animationSpec = tween(durationMillis = 280)
-                    )
-            ) {
-                if (visibleSongs.isEmpty()) {
-                    Text(
-                        text = if (recentSongs.isEmpty()) {
-                            "Your recently played songs will appear here."
-                        } else {
-                            "Previously played songs will appear here."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    visibleSongs.forEachIndexed { index, recent ->
-                        androidx.compose.runtime.key(recent.uri) {
-                            HomeHistoryRow(
+            if (visibleSongs.isEmpty()) {
+                Text(
+                    text = if (recentSongs.isEmpty()) {
+                        "Your recently played songs will appear here."
+                    } else {
+                        "Previously played songs will appear here."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    // Three full covers and a small peek of the fourth.
+                    val tileWidth = ((maxWidth - 36.dp) / 3.2f)
+                        .coerceAtLeast(1.dp)
+
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(
+                            items = visibleSongs,
+                            key = { it.uri.toString() }
+                        ) { recent ->
+                            RecentSongTile(
                                 song = recent,
+                                modifier = Modifier
+                                    .width(tileWidth)
+                                    .animateItem(
+                                        fadeInSpec = tween(220),
+                                        fadeOutSpec = tween(200),
+                                        placementSpec = tween(280)
+                                    ),
                                 onClick = {
                                     onSongSelected(recent, recentSongs)
                                 }
                             )
-
-                            if (index < visibleSongs.lastIndex) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(1.dp)
-                                        .background(
-                                            MaterialTheme.colorScheme.outline
-                                                .copy(alpha = 0.65f)
-                                        )
-                                )
-                            }
                         }
                     }
                 }
@@ -264,5 +204,47 @@ fun HomeScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun RecentSongTile(
+    song: LocalSong,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clickable(onClick = onClick)
+    ) {
+        LocalSongArtwork(
+            song = song,
+            iconSize = 28.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(12.dp))
+        )
+
+        Spacer(Modifier.height(7.dp))
+
+        Text(
+            text = song.title,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(Modifier.height(2.dp))
+
+        Text(
+            text = song.artist,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

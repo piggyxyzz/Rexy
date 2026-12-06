@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rex.rexy.data.local.FavoritesStore
 import com.rex.rexy.playback.PlaybackUiState
+import com.rex.rexy.playback.RexySleepTimer
 import com.rex.rexy.ui.components.LocalSongArtwork
 import com.rex.rexy.ui.theme.RexyFontFamily
 import kotlinx.coroutines.Job
@@ -96,6 +97,9 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
 
 @Composable
 fun RexyPlayerHost(
@@ -119,6 +123,9 @@ fun RexyPlayerHost(
     var expanded by rememberSaveable {
         mutableStateOf(false)
     }
+
+    val sleepTimer by RexySleepTimer.state.collectAsState()
+    var showSleepTimer by remember { mutableStateOf(false) }
 
     var showQueue by rememberSaveable {
         mutableStateOf(false)
@@ -329,6 +336,7 @@ fun RexyPlayerHost(
 
     fun animateExpansion(target: Boolean) {
         if (!target) {
+            showSleepTimer = false
             showQueue = false
             showLyrics = false
         }
@@ -367,7 +375,7 @@ fun RexyPlayerHost(
         }
     }
 
-    BackHandler(enabled = expanded) {
+    BackHandler(enabled = expanded && !showSleepTimer) {
         when {
             queueActive -> animateQueue(false)
             showLyrics -> showLyrics = false
@@ -482,7 +490,7 @@ fun RexyPlayerHost(
             val artworkLeft = (width - artworkSize) / 2f
             val artworkTop = fullArtworkTop.toPx()
             PlayerGestureConfig(
-                queueActive = queueActive,
+                queueActive = queueActive || showSleepTimer,
                 expanded = expanded,
                 lyricsOpen = showLyrics,
                 songIdentity = song.uri.toString(),
@@ -494,8 +502,8 @@ fun RexyPlayerHost(
                 expansionThreshold = swipeThresholdPx,
                 trackThreshold = horizontalThresholdPx,
                 trackLimit = maxHorizontalDragPx,
-                lyricsTravel = 144.dp.toPx(),
-                lyricsThreshold = 72.dp.toPx()
+                lyricsTravel = 260.dp.toPx(),
+                lyricsThreshold = 110.dp.toPx()
             )
         }
 
@@ -678,16 +686,22 @@ fun RexyPlayerHost(
                 val artworkScale = 1f +
                         (playingArtworkScale - 1f) * expansion * visiblePlayerDetail
 
-                val artworkShape = RoundedCornerShape(
+                val artworkGeometryScale =
+                    (artworkSize / fullArtworkSize)
+                        .coerceAtLeast(0.01f)
+
+                val artworkCornerRadius = lerpDp(
                     lerpDp(
-                        lerpDp(
-                            lerpDp(10.dp, 22.dp, expansion),
-                            10.dp,
-                            lyricsProgress
-                        ),
+                        lerpDp(10.dp, 22.dp, expansion),
                         10.dp,
-                        queueProgress
-                    )
+                        lyricsProgress
+                    ),
+                    10.dp,
+                    queueProgress
+                )
+
+                val artworkShape = RoundedCornerShape(
+                    artworkCornerRadius / artworkGeometryScale
                 )
 
                 Box(
@@ -718,36 +732,77 @@ fun RexyPlayerHost(
                                 Modifier
                             }
                         )
+                        .layout { measurable, constraints ->
+                            val baseSize = fullArtworkSize
+                                .roundToPx()
+                                .coerceAtLeast(1)
+
+                            val placeable = measurable.measure(
+                                Constraints.fixed(baseSize, baseSize)
+                            )
+
+                            val width = artworkSize.roundToPx()
+                                .coerceIn(
+                                    constraints.minWidth,
+                                    constraints.maxWidth
+                                )
+
+                            val height = artworkSize.roundToPx()
+                                .coerceIn(
+                                    constraints.minHeight,
+                                    constraints.maxHeight
+                                )
+
+                            layout(width, height) {
+                                placeable.place(0, 0)
+                            }
+                        }
                         .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0f)
+
+                            val visualScale =
+                                artworkGeometryScale * artworkScale
+
+                            val centerCorrection =
+                                artworkSize.toPx() *
+                                        (1f - artworkScale) / 2f
+
                             translationX =
                                 animatedHorizontalDrag * 0.10f +
-                                        animatedArtworkDrag * 0.55f
+                                        animatedArtworkDrag * 0.55f +
+                                        centerCorrection
 
-                            scaleX = artworkScale
-                            scaleY = artworkScale
+                            translationY = centerCorrection
+
+                            scaleX = visualScale
+                            scaleY = visualScale
+
+                            shape = artworkShape
+                            clip = true
+
+                            shadowElevation = 18.dp.toPx()
+                            ambientShadowColor =
+                                Color.Black.copy(alpha = 0.42f)
+                            spotShadowColor =
+                                Color.Black.copy(alpha = 0.56f)
                         }
-                        .shadow(
-                            // Fixed elevation: no per-frame animated shadow geometry.
-                            elevation = 18.dp,
-                            shape = artworkShape,
-                            clip = false,
-                            ambientColor = Color.Black.copy(alpha = 0.42f),
-                            spotColor = Color.Black.copy(alpha = 0.56f)
-                        )
-                        .clip(artworkShape)
                 ) {
                     AnimatedContent(
                         targetState = song,
                         contentKey = { it.uri },
                         transitionSpec = {
-                            trackSlide(trackDirection, trackTravelPx)
+                            trackSlide(
+                                trackDirection,
+                                (trackTravelPx / artworkGeometryScale).roundToInt()
+                            )
                         },
                         modifier = Modifier.fillMaxSize(),
                         label = "Track artwork transition"
                     ) { displayedSong ->
                         LocalSongArtwork(
                             song = displayedSong,
-                            iconSize = lerpDp(23.dp, 72.dp, expansion),
+                            iconSize = lerpDp(23.dp, 72.dp, expansion) /
+                                    artworkGeometryScale,
                             modifier = Modifier.fillMaxSize(),
                             animateArtwork = false
                         )
@@ -1142,10 +1197,17 @@ fun RexyPlayerHost(
 
                 }
 
-                // Media volume: expanded player only.
-                if (expansion >= 0.98f) {
+                val utilityAlpha =
+                    ((expansion - 0.86f) / 0.14f)
+                        .coerceIn(0f, 1f) * visiblePlayerDetail
+
+                val utilitiesInteractive =
+                    expanded && expansion >= 0.98f && !queueActive
+
+                // Prepare controls before they become visible.
+                if (expanded || expansion > 0f) {
                     RexyVolumeControl(
-                        enabled = !queueActive,
+                        enabled = utilitiesInteractive,
                         modifier = Modifier
                             .offset(
                                 x = 28.dp,
@@ -1153,19 +1215,19 @@ fun RexyPlayerHost(
                             )
                             .width(screenWidth - 56.dp)
                             .graphicsLayer {
-                                alpha = visiblePlayerDetail
+                                alpha = utilityAlpha
                             }
                     )
                 }
 
-                // Bottom utility row: Lyrics / Output / Queue
-                if (expansion >= 0.98f) {
+                // Bottom utility row: Lyrics / Sleep timer / Queue
+                if (expanded || expansion > 0f) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = bottomInset + 28.dp)
                             .width(screenWidth - 96.dp)
-                            .graphicsLayer { alpha = visiblePlayerDetail },
+                            .graphicsLayer { alpha = utilityAlpha },
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1174,7 +1236,7 @@ fun RexyPlayerHost(
                             onClick = {
                                 showLyrics = !showLyrics
                             },
-                            enabled = !queueActive,
+                            enabled = utilitiesInteractive,
                             modifier = Modifier
                                 .size(44.dp)
                                 .background(
@@ -1199,19 +1261,31 @@ fun RexyPlayerHost(
                             )
                         }
 
-                        // Output placeholder
+                        // Sleep timer (replaces the unused output placeholder).
+                        val timerHighlight by animateFloatAsState(
+                            targetValue = if (sleepTimer.active) 1f else 0f,
+                            animationSpec = tween(220),
+                            label = "Sleep timer indicator"
+                        )
                         IconButton(
-                            onClick = { },
+                            onClick = { showSleepTimer = true },
+                            enabled = !queueActive && sleepTimer.available,
                             modifier = Modifier
                                 .size(44.dp)
+                                .background(
+                                    colors.onSurface.copy(alpha = timerHighlight * 0.16f),
+                                    CircleShape
+                                )
                                 .semantics {
-                                    contentDescription = "Output"
+                                    contentDescription = if (sleepTimer.active) {
+                                        "Sleep timer active"
+                                    } else "Open sleep timer"
                                 }
                         ) {
                             Icon(
-                                painter = painterResource(R.drawable.rexy_output),
+                                painter = painterResource(R.drawable.rexy_sleep_timer),
                                 contentDescription = null,
-                                tint = colors.onSurfaceVariant,
+                                tint = lerpColor(colors.onSurfaceVariant, colors.onSurface, timerHighlight),
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -1268,6 +1342,16 @@ fun RexyPlayerHost(
                     )
                 }
             }
+        }
+        if (showSleepTimer && expanded) {
+            RexySleepTimerSheet(
+                timer = sleepTimer,
+                playback = state,
+                maxHeight =
+                    (screenHeight - (fullArtworkTop + fullArtworkSize) - 10.dp)
+                        .coerceAtLeast(0.dp),
+                onDismiss = { showSleepTimer = false }
+            )
         }
     }
 }

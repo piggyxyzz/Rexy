@@ -1,6 +1,25 @@
 package com.rex.rexy.ui.app
 
+import android.Manifest
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.LocalSongReader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
@@ -42,6 +61,90 @@ import com.rex.rexy.feature.settings.CacheStorageScreen
 @Composable
 fun RexyApp() {
     val context = LocalContext.current
+
+    // Keep one library snapshot alive across tab changes.
+    val musicPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    var musicPermissionGranted by remember(context, musicPermission) {
+        mutableStateOf(context.checkSelfPermission(musicPermission) == PackageManager.PERMISSION_GRANTED)
+    }
+    var musicSongs by remember(context) { mutableStateOf<List<LocalSong>?>(null) }
+    var musicReadFailed by remember(context) { mutableStateOf(false) }
+    var musicRevision by remember(context) { mutableIntStateOf(0) }
+
+    fun refreshMusicPermission(refresh: Boolean = false) {
+        val granted = context.checkSelfPermission(musicPermission) == PackageManager.PERMISSION_GRANTED
+        if (granted != musicPermissionGranted) {
+            musicPermissionGranted = granted
+            musicSongs = null
+            musicReadFailed = false
+        }
+        if (granted && refresh) musicRevision++
+    }
+
+    val musicPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        refreshMusicPermission(refresh = true)
+    }
+
+    // Refresh after returning from Settings, permission dialogs, or other apps.
+    DisposableEffect(context, musicPermission) {
+        val lifecycle = findLifecycleOwner(context)?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshMusicPermission(refresh = true)
+            }
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
+
+    // Refresh on local music additions, deletions, and metadata changes.
+    DisposableEffect(context, musicPermissionGranted) {
+        if (musicPermissionGranted) {
+            val resolver = context.contentResolver
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    refreshMusicPermission(refresh = true)
+                }
+            }
+            val registered = try {
+                resolver.registerContentObserver(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer
+                )
+                true
+            } catch (_: SecurityException) {
+                refreshMusicPermission()
+                false
+            }
+            onDispose { if (registered) resolver.unregisterContentObserver(observer) }
+        } else {
+            onDispose { }
+        }
+    }
+
+    LaunchedEffect(context, musicPermissionGranted, musicRevision) {
+        if (!musicPermissionGranted) return@LaunchedEffect
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                LocalSongReader.read(context.applicationContext)
+            }
+            musicSongs = loaded
+            musicReadFailed = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            refreshMusicPermission()
+            // Keep the previous usable list on transient refresh failures.
+            musicReadFailed = musicPermissionGranted && musicSongs == null
+        }
+    }
+
+    val musicLoading = musicPermissionGranted && musicSongs == null && !musicReadFailed
 
     val playbackController = remember {
         RexyPlaybackController(context.applicationContext)
@@ -164,10 +267,10 @@ fun RexyApp() {
                             initialOffsetX = { direction * it / 5 },
                             animationSpec = tween(260)
                         ) + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(
-                                targetOffsetX = { -direction * it / 5 },
-                                animationSpec = tween(220)
-                            ) + fadeOut(tween(190)))
+                                (slideOutHorizontally(
+                                    targetOffsetX = { -direction * it / 5 },
+                                    animationSpec = tween(220)
+                                ) + fadeOut(tween(190)))
                     },
                     label = "Favorites navigation"
                 ) { destination ->
@@ -215,8 +318,21 @@ fun RexyApp() {
                         )
                     }
                 }
-                RexyTab.Discover -> DiscoverScreen()
+                RexyTab.Discover -> DiscoverScreen(
+                    library = musicSongs.orEmpty(),
+                    permissionGranted = musicPermissionGranted,
+                    isLoading = musicLoading,
+                    hasError = musicReadFailed,
+                    onRequestMusicPermission = { musicPermissionLauncher.launch(musicPermission) },
+                    onSongSelected = playbackController::playOrPause,
+                    onPlayCollection = playbackController::playCollection
+                )
                 RexyTab.Search -> SearchScreen(
+                    songs = musicSongs.orEmpty(),
+                    permissionGranted = musicPermissionGranted,
+                    isLoading = musicLoading,
+                    hasError = musicReadFailed,
+                    onRequestMusicPermission = { musicPermissionLauncher.launch(musicPermission) },
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
                     onSongSelected = playbackController::playOrPause
@@ -237,6 +353,7 @@ fun RexyApp() {
             RexyBottomBar(
                 selectedTab = selectedTab,
                 onTabSelected = {
+                    refreshMusicPermission(refresh = musicReadFailed)
                     selectedTab = it
                     showFavorites = false
                     libraryPage = "overview"
@@ -266,4 +383,11 @@ fun RexyApp() {
             )
         }
     }
+}
+
+private tailrec fun findLifecycleOwner(context: Context): LifecycleOwner? = when {
+    context is LifecycleOwner -> context
+    context is ContextWrapper && context.baseContext !== context ->
+        findLifecycleOwner(context.baseContext)
+    else -> null
 }

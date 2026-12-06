@@ -168,7 +168,9 @@ class RexyPlaybackController(context: Context) {
 
         _state.value = PlaybackUiState(
             song = song,
-            isPlaying = player.isPlaying,
+            isPlaying = player.isPlaying ||
+                    (player.playWhenReady &&
+                            player.playbackState == Player.STATE_BUFFERING),
             positionMs = if (song != null) {
                 player.currentPosition.coerceAtLeast(0L)
             } else {

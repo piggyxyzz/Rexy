@@ -5,33 +5,57 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.rex.rexy.R
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.LocalSongReader
+import com.rex.rexy.ui.components.LocalSongArtwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.clip
-import com.rex.rexy.ui.components.LocalSongArtwork
 
 @Composable
 fun LocalMusicScreen(
     onBack: () -> Unit,
-    onSongSelected: (LocalSong, List<LocalSong>) -> Unit
+    onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
+    currentSong: LocalSong? = null
 ) {
     val context = LocalContext.current
 
@@ -85,6 +109,11 @@ fun LocalMusicScreen(
         }
     }
 
+    // Songs arrive sorted by title, so grouping keeps A to Z order.
+    val sections = remember(songs) {
+        songs.groupBy { initialOf(it.title) }.toList()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -104,11 +133,12 @@ fun LocalMusicScreen(
 
         Text(
             text = "Local Files",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
         )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(8.dp))
 
         when {
             !permissionGranted -> {
@@ -120,9 +150,7 @@ fun LocalMusicScreen(
                 Spacer(Modifier.height(16.dp))
 
                 Button(
-                    onClick = {
-                        permissionLauncher.launch(permission)
-                    }
+                    onClick = { permissionLauncher.launch(permission) }
                 ) {
                     Text("Allow music access")
                 }
@@ -150,19 +178,53 @@ fun LocalMusicScreen(
                     style = MaterialTheme.typography.bodySmall
                 )
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(16.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionPill(
+                        text = "Play all",
+                        filled = true,
+                        onClick = { onSongSelected(songs.first(), songs) }
+                    )
+
+                    ActionPill(
+                        text = "Shuffle",
+                        filled = false,
+                        onClick = {
+                            val mixed = songs.shuffled()
+                            onSongSelected(mixed.first(), mixed)
+                        }
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
 
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(bottom = 210.dp)
                 ) {
-                    items(songs, key = { it.id }) { song ->
-                        LocalSongRow(
-                            song = song,
-                            onClick = {
-                                onSongSelected(song, songs)
-                            }
-                        )
+                    sections.forEach { (letter, group) ->
+                        item(key = "header-$letter") {
+                            Text(
+                                text = letter,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                modifier = Modifier.padding(
+                                    top = 18.dp,
+                                    bottom = 4.dp
+                                )
+                            )
+                        }
+
+                        items(group, key = { it.uri.toString() }) { song ->
+                            LocalSongRow(
+                                song = song,
+                                isCurrent = song.uri == currentSong?.uri,
+                                onClick = { onSongSelected(song, songs) }
+                            )
+                        }
                     }
                 }
             }
@@ -170,16 +232,64 @@ fun LocalMusicScreen(
     }
 }
 
+private fun initialOf(title: String): String {
+    val first = title.trim().firstOrNull()?.uppercaseChar()
+        ?: return "#"
+
+    return if (first.isLetter()) first.toString() else "#"
+}
+
+@Composable
+private fun ActionPill(
+    text: String,
+    filled: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(50)
+
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = if (filled) colors.background else colors.onSurface,
+        modifier = Modifier
+            .clip(shape)
+            .then(
+                if (filled) {
+                    Modifier.background(colors.onSurface)
+                } else {
+                    Modifier.border(
+                        width = 1.dp,
+                        color = colors.outline,
+                        shape = shape
+                    )
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 9.dp)
+    )
+}
+
 @Composable
 internal fun LocalSongRow(
     song: LocalSong,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    isCurrent: Boolean = false
 ) {
+    val colors = MaterialTheme.colorScheme
+
+    val subtitle = if (song.album != "Unknown album") {
+        "${song.artist} · ${song.album}"
+    } else {
+        song.artist
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 9.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -187,33 +297,67 @@ internal fun LocalSongRow(
             song = song,
             iconSize = 22.dp,
             modifier = Modifier
-                .size(48.dp)
+                .size(52.dp)
                 .clip(RoundedCornerShape(12.dp))
         )
 
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Text(
                 text = song.title,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (isCurrent) {
+                    FontWeight.Bold
+                } else {
+                    FontWeight.SemiBold
+                },
+                color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 
             Text(
-                text = song.artist,
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
 
-        Text(
-            text = formatDuration(song.durationMs),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        if (isCurrent) {
+            NowPlayingBars(color = colors.onSurface)
+        } else {
+            Text(
+                text = formatDuration(song.durationMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingBars(color: Color) {
+    Canvas(Modifier.size(width = 14.dp, height = 14.dp)) {
+        val barWidth = size.width / 5f
+        val heights = listOf(0.55f, 1f, 0.75f)
+
+        heights.forEachIndexed { index, fraction ->
+            val barHeight = size.height * fraction
+
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(
+                    x = index * barWidth * 2f,
+                    y = size.height - barHeight
+                ),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barWidth / 2f)
+            )
+        }
     }
 }
 

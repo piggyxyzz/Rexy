@@ -4,17 +4,21 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.util.EventLogger
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.PlaybackQueueEntry
 
+@androidx.annotation.OptIn(UnstableApi::class)
 class RexyPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private val saveHandler = Handler(Looper.getMainLooper())
@@ -188,6 +192,11 @@ class RexyPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val player = ExoPlayer.Builder(this).build()
+
+        player.addAnalyticsListener(EventLogger())
+        // Keep the CPU available during active screen-off playback.
+        player.setWakeMode(C.WAKE_MODE_LOCAL)
+        RexySleepTimer.attach(player)
         player.addListener(historyListener)
         player.addListener(persistenceListener)
         mediaSession = MediaSession.Builder(this, player).build()
@@ -214,6 +223,7 @@ class RexyPlaybackService : MediaSessionService() {
                 captureQueue(player)
                 savePosition(player)
             }
+            (player as? ExoPlayer)?.let { RexySleepTimer.detach(it) }
             player.removeListener(historyListener)
             player.removeListener(persistenceListener)
             player.release()
@@ -223,3 +233,4 @@ class RexyPlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 }
+
