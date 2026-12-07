@@ -1,6 +1,6 @@
-
 package com.rex.rexy.feature.library
 
+import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.data.local.FavoritesStore
+import com.rex.rexy.data.local.PlaylistStore
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.LocalSongReader
@@ -44,6 +45,8 @@ fun LibraryScreen(
 
     val favorites by FavoritesStore.songs.collectAsState()
     val history by ListeningHistoryStore.songs.collectAsState()
+    val playlistFlow = remember(context) { PlaylistStore.observe(context.applicationContext) }
+    val playlists by playlistFlow.collectAsState(initial = emptyList())
 
     var selectedGroup by rememberSaveable {
         mutableStateOf("")
@@ -135,6 +138,7 @@ fun LibraryScreen(
             when (page) {
                 "albumTracks" -> "albums"
                 "artistTracks" -> "artists"
+                "playlistTracks" -> "playlists"
                 else -> "overview"
             }
         )
@@ -171,10 +175,30 @@ fun LibraryScreen(
             "overview" -> LibraryOverview(
                 songCount = localSongs?.size,
                 favoriteCount = favorites.size,
+                playlistCount = playlists.size,
                 albumCount = localSongs?.let { albums.size },
                 artistCount = localSongs?.let { artists.size },
                 localStatus = localStatus,
                 onOpen = onPageChange
+            )
+
+            "playlists" -> PlaylistsPage(
+                playlists = playlists,
+                onBack = { onPageChange("overview") },
+                onOpen = { id ->
+                    selectedGroup = id
+                    onPageChange("playlistTracks")
+                }
+            )
+
+            "playlistTracks" -> PlaylistTracksPage(
+                playlist = playlists.firstOrNull { it.id == selectedGroup },
+                playlistId = selectedGroup,
+                library = localSongs.orEmpty(),
+                libraryStatus = if (localSongs == null) localStatus else null,
+                onBack = { onPageChange("playlists") },
+                onSongSelected = onSongSelected,
+                onPlayCollection = onPlayCollection
             )
 
             "local" -> LocalMusicScreen(
@@ -255,7 +279,7 @@ fun LibraryScreen(
 private fun libraryDepth(page: String): Int {
     return when (page) {
         "overview" -> 0
-        "albumTracks", "artistTracks" -> 2
+        "albumTracks", "artistTracks", "playlistTracks" -> 2
         else -> 1
     }
 }
@@ -333,7 +357,7 @@ private fun LibraryCollectionScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 210.dp)
+                contentPadding = PaddingValues(bottom = LocalRexyBottomClearance.current)
             ) {
                 if (groups != null) {
                     items(groups, key = { it.key }) { group ->

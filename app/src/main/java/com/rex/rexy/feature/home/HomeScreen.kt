@@ -1,5 +1,7 @@
 package com.rex.rexy.feature.home
 
+import com.rex.rexy.ui.navigation.RexyBottomChrome
+import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -78,7 +80,7 @@ fun HomeScreen(
             .calculateBottomPadding()
 
         val availableHomeHeight =
-            maxHeight - bottomInset - 164.dp
+            maxHeight - bottomInset - RexyBottomChrome.miniPlayerOffset(true) - RexyBottomChrome.miniPlayerHeight
 
         val spacingReduction = if (
             song != null && visibleSongs.size >= 3
@@ -96,7 +98,7 @@ fun HomeScreen(
                 .padding(
                     start = 20.dp,
                     end = 20.dp,
-                    bottom = 210.dp
+                    bottom = LocalRexyBottomClearance.current
                 )
         ) {
             Spacer(Modifier.height(12.dp))

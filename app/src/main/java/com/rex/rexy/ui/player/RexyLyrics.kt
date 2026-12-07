@@ -1,6 +1,10 @@
 package com.rex.rexy.ui.player
 
 import com.rex.rexy.R
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.rex.rexy.data.lyrics.LyricsSyncDraft
+import com.rex.rexy.data.lyrics.LyricsFileExporter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
 import android.content.Context
@@ -87,6 +91,12 @@ import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.lyrics.LyricLine
 import com.rex.rexy.data.lyrics.LyricsRepository
 import com.rex.rexy.data.lyrics.LyricsResult
+import com.rex.rexy.data.lyrics.LyricsTimingStore
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.rex.rexy.ui.theme.RexyFontFamily
 import java.util.Locale
 import kotlin.math.abs
@@ -102,6 +112,9 @@ internal fun RexyLyrics(
     positionMs: Long,
     durationMs: Long,
     onSeek: (Long) -> Unit,
+    isPlaying: Boolean,
+    onTogglePlayback: () -> Unit,
+    readPosition: () -> Long?,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -124,20 +137,22 @@ internal fun RexyLyrics(
         }
     }
 
-    val timingPrefs = remember(context) {
-        context.getSharedPreferences(
-            "rexy_lyrics_timing",
-            Context.MODE_PRIVATE
-        )
-    }
-
     val timingKey = song.uri.toString()
+    val timingScope = rememberCoroutineScope()
+    var savedOffsetMs by remember(timingKey) { mutableIntStateOf(0) }
+    var timingReady by remember(timingKey) { mutableStateOf(false) }
+    var timingSaving by remember(timingKey) { mutableStateOf(false) }
 
-    var savedOffsetMs by remember(timingKey) {
-        mutableIntStateOf(
-            timingPrefs.getInt(timingKey, 0)
-                .coerceIn(-5000, 5000)
-        )
+    LaunchedEffect(timingKey) {
+        try {
+            savedOffsetMs = LyricsTimingStore.load(context.applicationContext, song)
+            timingReady = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("RexyLyricsTiming", "Could not load timing", e)
+            Toast.makeText(context, "Couldn't load saved timing.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     var draftOffsetMs by remember(timingKey) {
@@ -161,6 +176,30 @@ internal fun RexyLyrics(
 
     var isRefreshing by remember(song.uri, durationMs) {
         mutableStateOf(false)
+    }
+
+    var editorDraft by remember(timingKey) { mutableStateOf<LyricsSyncDraft?>(null) }
+    var editorBusy by remember(timingKey) { mutableStateOf(false) }
+    var hasSyncDraft by remember(timingKey) { mutableStateOf(false) }
+    LaunchedEffect(timingKey) {
+        try { hasSyncDraft = LyricsRepository.readSyncDraft(context.applicationContext, song) != null }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Opening the editor will report invalid drafts. */ }
+    }
+    var exportBusy by remember { mutableStateOf(false) }
+    var exportDocument by remember { mutableStateOf<LyricsFileExporter.Document?>(null) }
+    val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val document = exportDocument
+        exportDocument = null
+        if (uri == null || document == null) { exportBusy = false }
+        else timingScope.launch {
+            try {
+                LyricsFileExporter.write(context.applicationContext, uri, document)
+                Toast.makeText(context, "Lyrics exported", Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { Toast.makeText(context, e.message ?: "Couldn't export lyrics.", Toast.LENGTH_LONG).show() }
+            finally { exportBusy = false }
+        }
     }
 
     LaunchedEffect(song.uri, durationMs, retry) {
@@ -497,12 +536,55 @@ internal fun RexyLyrics(
                             )
                         }
                     },
-                    enabled = result is LyricsResult.Synced,
+                    enabled = result is LyricsResult.Synced && timingReady && !timingSaving,
                     onClick = {
                         menuOpen = false
                         draftOffsetMs = savedOffsetMs
                     }
                 )
+
+                if (result is LyricsResult.Plain || result is LyricsResult.Synced || hasSyncDraft) {
+                    DropdownMenuItem(
+                        text = { Text(if (hasSyncDraft) "Resume synchronization" else if (result is LyricsResult.Plain) "Tap to synchronize" else "Edit synchronization", color = Color.White, fontFamily = RexyFontFamily) },
+                        enabled = !editorBusy && !isRefreshing && timingReady && !timingSaving && durationMs > 0L,
+                        onClick = {
+                            menuOpen = false
+                            val current = result
+                            editorBusy = true
+                            timingScope.launch {
+                                try {
+                                    editorDraft = LyricsRepository.readSyncDraft(context.applicationContext, song)
+                                        ?: LyricsSyncDraft.from(current, savedOffsetMs)
+                                } catch (e: CancellationException) { throw e }
+                                catch (e: Exception) { Toast.makeText(context, e.message ?: "Couldn't open synchronization editor.", Toast.LENGTH_LONG).show() }
+                                finally { editorBusy = false }
+                            }
+                        }
+                    )
+                }
+                if (result is LyricsResult.Synced) {
+                    DropdownMenuItem(
+                        text = { Text("Export LRC", color = Color.White, fontFamily = RexyFontFamily) },
+                        enabled = !exportBusy && !editorBusy && timingReady && !timingSaving && !isRefreshing,
+                        onClick = {
+                            menuOpen = false
+                            val current = result as? LyricsResult.Synced ?: return@DropdownMenuItem
+                            exportBusy = true
+                            timingScope.launch {
+                                try {
+                                    val document = LyricsFileExporter.prepare(context.applicationContext, song, current.lines, savedOffsetMs)
+                                    exportDocument = document
+                                    exportPicker.launch(document.name)
+                                } catch (e: CancellationException) { throw e }
+                                catch (e: Exception) {
+                                    exportDocument = null
+                                    exportBusy = false
+                                    Toast.makeText(context, e.message ?: "Couldn't export lyrics.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    )
+                }
 
                 DropdownMenuItem(
                     text = {
@@ -531,6 +613,57 @@ internal fun RexyLyrics(
         }
     }
 
+    editorDraft?.let { draft ->
+        key(timingKey) {
+            LyricsSyncEditor(
+                initial = draft,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                isPlaying = isPlaying,
+                readPosition = readPosition,
+                onTogglePlayback = onTogglePlayback,
+                onSeek = onSeek,
+                saving = editorBusy,
+                onSave = { completed ->
+                    if (!editorBusy) {
+                        editorBusy = true
+                        timingScope.launch {
+                            try {
+                                val synced = withContext(NonCancellable) {
+                                    LyricsRepository.saveUserSync(context.applicationContext, song, completed)
+                                }
+                                savedOffsetMs = 0
+                                draftOffsetMs = null
+                                result = synced
+                                hasSyncDraft = false
+                                editorDraft = null
+                                Toast.makeText(context, "Synchronized lyrics saved", Toast.LENGTH_SHORT).show()
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { Toast.makeText(context, e.message ?: "Couldn't save lyrics.", Toast.LENGTH_LONG).show() }
+                            finally { editorBusy = false }
+                        }
+                    }
+                },
+                onKeep = { pending ->
+                    if (!editorBusy) {
+                        editorBusy = true
+                        timingScope.launch {
+                            try {
+                                withContext(NonCancellable) { LyricsRepository.keepSyncDraft(context.applicationContext, song, pending) }
+                                hasSyncDraft = true
+                                editorDraft = null
+                                Toast.makeText(context, "Draft saved", Toast.LENGTH_SHORT).show()
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { Toast.makeText(context, e.message ?: "Couldn't save draft.", Toast.LENGTH_LONG).show() }
+                            finally { editorBusy = false }
+                        }
+                    }
+                },
+                onDismiss = { editorDraft = null }
+            )
+        }
+    }
+
     draftOffsetMs?.let { offset ->
         LyricsTimingDialog(
             offsetMs = offset,
@@ -542,13 +675,26 @@ internal fun RexyLyrics(
                 draftOffsetMs = null
             },
             onSave = {
+                val previous = savedOffsetMs
                 savedOffsetMs = offset
-
-                timingPrefs.edit()
-                    .putInt(timingKey, offset)
-                    .apply()
-
                 draftOffsetMs = null
+                timingSaving = true
+                timingScope.launch {
+                    try {
+                        // An explicitly saved adjustment should survive closing lyrics.
+                        withContext(NonCancellable) {
+                            LyricsTimingStore.save(context.applicationContext, song, offset)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        savedOffsetMs = previous
+                        android.util.Log.e("RexyLyricsTiming", "Could not save timing", e)
+                        Toast.makeText(context, "Couldn't save timing.", Toast.LENGTH_SHORT).show()
+                    } finally {
+                        timingSaving = false
+                    }
+                }
             }
         )
     }

@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.navigation.RexyBottomChrome
 import com.rex.rexy.R
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
@@ -48,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -85,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rex.rexy.data.local.FavoritesStore
+import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.playback.PlaybackUiState
 import com.rex.rexy.playback.RexySleepTimer
 import com.rex.rexy.ui.components.LocalSongArtwork
@@ -107,18 +110,20 @@ fun RexyPlayerHost(
     openRequest: Int,
     onTogglePlayback: () -> Unit,
     onSeek: (Long) -> Unit,
+    readLyricPosition: (LocalSong) -> Long?,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
     onQueueTrackSelected: (Int) -> Unit,
     onQueueTrackMoved: (Int, Int) -> Boolean,
+    onDetailedProgressChanged: (Boolean) -> Unit,
     bottomBarVisible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val song = state.song ?: return
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val favorites by FavoritesStore.songs.collectAsState()
-    val isFavorite = favorites.any { it.uri == song.uri }
+    val favoriteUris by FavoritesStore.favoriteUris.collectAsState()
+    val isFavorite = song.uri in favoriteUris
 
     var expanded by rememberSaveable {
         mutableStateOf(false)
@@ -253,6 +258,17 @@ fun RexyPlayerHost(
         draggedExpansion
     } else {
         expansionAnimation.value
+    }
+
+    // Keep fast progress during expansion, collapse, and the lyrics view.
+    val needsDetailedProgress = expanded || expansion > 0f
+
+    LaunchedEffect(needsDetailedProgress, onDetailedProgressChanged) {
+        onDetailedProgressChanged(needsDetailedProgress)
+    }
+
+    DisposableEffect(onDetailedProgressChanged) {
+        onDispose { onDetailedProgressChanged(false) }
     }
 
     val lyricsProgress = animatedLyricsProgress * expansion
@@ -409,7 +425,7 @@ fun RexyPlayerHost(
         val density = LocalDensity.current
 
         val dragDistancePx = with(density) {
-            (screenHeight - bottomInset - 164.dp)
+            (screenHeight - bottomInset - RexyBottomChrome.miniPlayerOffset(true) - RexyBottomChrome.miniPlayerHeight)
                 .coerceAtLeast(200.dp)
                 .toPx()
         }
@@ -440,13 +456,13 @@ fun RexyPlayerHost(
         )
 
         val playerHeight = lerpDp(
-            68.dp,
+            RexyBottomChrome.miniPlayerHeight,
             screenHeight,
             expansion
         )
 
         val miniBottom by animateDpAsState(
-            targetValue = bottomInset + if (bottomBarVisible) 96.dp else 16.dp,
+            targetValue = bottomInset + RexyBottomChrome.miniPlayerOffset(bottomBarVisible),
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMediumLow
@@ -931,6 +947,9 @@ fun RexyPlayerHost(
                         positionMs = state.positionMs,
                         durationMs = state.durationMs,
                         onSeek = onSeek,
+                        isPlaying = state.isPlaying,
+                        onTogglePlayback = onTogglePlayback,
+                        readPosition = { readLyricPosition(song) },
                         modifier = Modifier
                             .offset(
                                 x = 28.dp,

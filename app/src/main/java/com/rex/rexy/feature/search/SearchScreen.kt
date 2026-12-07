@@ -1,7 +1,9 @@
 package com.rex.rexy.feature.search
 
+import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -60,10 +65,12 @@ import com.rex.rexy.R
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.feature.library.LocalSongRow
 import com.rex.rexy.ui.components.LocalSongArtwork
+import kotlinx.coroutines.delay
 
 private const val PREFS = "rexy_search"
 private const val KEY_RECENT = "recent"
 private const val MAX_RECENT = 8
+private const val DEVELOPER_COMMAND = "/developer"
 private const val UNKNOWN_ARTIST = "Unknown artist"
 private const val UNKNOWN_ALBUM = "Unknown album"
 
@@ -160,6 +167,13 @@ fun SearchScreen(
         mutableStateOf(loadRecent(context))
     }
 
+    // The note is a transient search state, never a saved search or an unlock.
+    var developerNoteRequested by remember { mutableStateOf(false) }
+    val changeQuery: (String) -> Unit = { value ->
+        developerNoteRequested = false
+        onQueryChange(value)
+    }
+
     val commitSearch: (String) -> Unit = { raw ->
         val term = raw.trim()
 
@@ -210,6 +224,10 @@ fun SearchScreen(
         }
     }
 
+    // Real library results always take precedence, including unusual song titles.
+    val showDeveloperNote = developerNoteRequested && term == DEVELOPER_COMMAND &&
+        matches.isEmpty() && artistMatches.isEmpty()
+
     val allArtists = remember(songs) {
         artistEntries(songs).take(12)
     }
@@ -238,7 +256,7 @@ fun SearchScreen(
 
             OutlinedTextField(
                 value = query,
-                onValueChange = onQueryChange,
+                onValueChange = changeQuery,
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = {
                     Text("Songs, artists, or albums")
@@ -256,7 +274,7 @@ fun SearchScreen(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .clickable { onQueryChange("") }
+                                .clickable { changeQuery("") }
                                 .padding(12.dp)
                         ) {
                             Text(
@@ -277,7 +295,12 @@ fun SearchScreen(
                 ),
                 keyboardActions = KeyboardActions(
                     onSearch = {
-                        commitSearch(query)
+                        if (term == DEVELOPER_COMMAND && matches.isEmpty() && artistMatches.isEmpty()) {
+                            developerNoteRequested = true
+                        } else {
+                            developerNoteRequested = false
+                            commitSearch(query)
+                        }
                         keyboard?.hide()
                     }
                 ),
@@ -297,6 +320,7 @@ fun SearchScreen(
         Spacer(Modifier.height(20.dp))
 
         val page = when {
+            showDeveloperNote -> "developerNote"
             !permissionGranted -> "permission"
             isLoading -> "loading"
             hasError -> "error"
@@ -344,6 +368,8 @@ fun SearchScreen(
             val artistMatches = displayed.artistMatches
 
             when (displayed.page) {
+                "developerNote" -> DeveloperNote()
+
                 "permission" -> {
                     Column(Modifier.padding(horizontal = 20.dp)) {
                         Text(
@@ -390,7 +416,7 @@ fun SearchScreen(
                         recent = recent,
                         artists = allArtists,
                         albums = allAlbums,
-                        onRecentSelected = onQueryChange,
+                        onRecentSelected = changeQuery,
                         onRecentRemoved = { item ->
                             recent = recent.filterNot { it == item }
                             saveRecent(context, recent)
@@ -400,11 +426,11 @@ fun SearchScreen(
                             saveRecent(context, recent)
                         },
                         onArtistSelected = {
-                            onQueryChange(it)
+                            changeQuery(it)
                             commitSearch(it)
                         },
                         onAlbumSelected = {
-                            onQueryChange(it)
+                            changeQuery(it)
                             commitSearch(it)
                         }
                     )
@@ -436,7 +462,7 @@ fun SearchScreen(
                         contentPadding = PaddingValues(
                             start = 20.dp,
                             end = 20.dp,
-                            bottom = 210.dp
+                            bottom = LocalRexyBottomClearance.current
                         )
                     ) {
                         if (artistMatches.isNotEmpty()) {
@@ -457,7 +483,7 @@ fun SearchScreen(
                                         ArtistBubble(
                                             artist = artist,
                                             onClick = {
-                                                onQueryChange(artist.name)
+                                                changeQuery(artist.name)
                                                 commitSearch(artist.name)
                                             }
                                         )
@@ -526,6 +552,68 @@ fun SearchScreen(
 }
 
 @Composable
+private fun DeveloperNote() {
+    val colors = MaterialTheme.colorScheme
+    var showReply by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        delay(420L)
+        showReply = true
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 8.dp, bottom = LocalRexyBottomClearance.current),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "FROM THE DEVELOPER",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = colors.onSurfaceVariant
+        )
+        Text(
+            text = "Hey, you actually found this. I started building Rexy because I couldn't find an offline music player that felt clean, fast, and ad-free. Somewhere along the way, things escalated.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurface
+        )
+        Text(
+            text = "No corporate meetings. Just one guy, a laptop, and an unreasonable amount of stubbornness.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurface
+        )
+        Text(
+            text = "Thanks for giving my little project a chance.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurface
+        )
+
+        AnimatedVisibility(
+            visible = showReply,
+            enter = fadeIn(animationSpec = tween(260))
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "REXY",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = lerp(colors.onSurfaceVariant, Color(0xFFB7AEC9), 0.25f)
+                )
+                Text(
+                    text = "Little project? Have you seen the source code?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurface
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun BrowseContent(
     recent: List<String>,
     artists: List<ArtistEntry>,
@@ -540,7 +628,7 @@ private fun BrowseContent(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 210.dp)
+            .padding(bottom = LocalRexyBottomClearance.current)
     ) {
         if (recent.isNotEmpty()) {
             Row(

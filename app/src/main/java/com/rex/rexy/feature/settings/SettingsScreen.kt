@@ -37,7 +37,8 @@ import androidx.compose.foundation.clickable
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
-    onOpenStorage: () -> Unit
+    onOpenStorage: () -> Unit,
+    onOpenBackup: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -65,94 +66,36 @@ fun SettingsScreen(
             fontWeight = FontWeight.Bold
         )
 
-        Spacer(Modifier.height(8.dp))
-
-        Text(
-            text = "Placeholders first. Real controls come next.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
         Spacer(Modifier.height(24.dp))
 
-        SettingsSection(
-            title = "Appearance",
-            items = listOf(
-                "Theme and colors",
-                "Now Playing layout",
-                "Animations"
-            )
-        )
+        SettingsSection(title = "Lyrics") {
+            KeepScreenAwakeSetting()
+            SettingsDivider()
+            LyricsFetchingSetting()
+        }
 
         Spacer(Modifier.height(16.dp))
 
-        SettingsSection(
-            title = "Playback",
-            items = listOf(
-                "Audio behavior",
-                "Mini-player",
-                "Queue options"
+        SettingsSection(title = "Library & Data") {
+            SettingsLinkRow(
+                title = "Cache & Storage",
+                subtitle = "View storage usage and manage saved lyrics.",
+                onClick = onOpenStorage
             )
-        )
-
-        Spacer(Modifier.height(16.dp))
-
-        SettingsSection(
-            title = "Lyrics",
-            items = listOf(
-                "Timing defaults"
-            ),
-            trailingContent = {
-                KeepScreenAwakeSetting()
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .padding(horizontal = 16.dp)
-                        .background(
-                            MaterialTheme.colorScheme.outline
-                                .copy(alpha = 0.45f)
-                        )
-                )
-
-                LyricsFetchingSetting()
-            }
-        )
-
-        Spacer(Modifier.height(16.dp))
-
-        SettingsSection(
-            title = "Library & Data",
-            items = listOf(
-                "Scanning and sorting",
-                "Cache & Storage",
-                "Backup and restore"
-            ),
-            actions = mapOf(
-                "Cache & Storage" to onOpenStorage
+            SettingsDivider()
+            SettingsLinkRow(
+                title = "Backup & Restore",
+                subtitle = "Save and recover your personal music data.",
+                onClick = onOpenBackup
             )
-        )
-
-        Spacer(Modifier.height(16.dp))
-
-        SettingsSection(
-            title = "About Rexy",
-            items = listOf(
-                "Version",
-                "Credits",
-                "Feedback"
-            )
-        )
+        }
     }
 }
 
 @Composable
 private fun SettingsSection(
     title: String,
-    items: List<String>,
-    actions: Map<String, () -> Unit> = emptyMap(),
-    trailingContent: (@Composable () -> Unit)? = null
+    content: @Composable () -> Unit
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -178,92 +121,64 @@ private fun SettingsSection(
                 )
             )
 
-            items.forEachIndexed { index, item ->
-                SettingsPlaceholderRow(
-                    title = item,
-                    showDivider = index < items.lastIndex ||
-                            trailingContent != null,
-                    onClick = actions[item]
-                )
-            }
-
-            trailingContent?.invoke()
+            content()
         }
     }
 }
 
 @Composable
-private fun SettingsPlaceholderRow(
-    title: String,
-    showDivider: Boolean,
-    onClick: (() -> Unit)? = null
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth()
+private fun SettingsDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .height(1.dp)
+            .background(
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            )
+    )
+}
+
+@Composable
+private fun SettingsLinkRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (onClick != null) {
-                        Modifier.clickable(onClick = onClick)
-                    } else {
-                        Modifier
-                    }
-                )
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium
-                )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium
+            )
 
-                Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(4.dp))
 
-                Text(
-                    text = if (title == "Cache & Storage") {
-                        "View storage usage and manage downloads."
-                    } else {
-                        "Coming soon"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(Modifier.width(12.dp))
-
-            Box(
-                modifier = Modifier
-                    .background(
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
-                        CircleShape
-                    )
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = "›",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
-        if (showDivider) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .padding(horizontal = 16.dp)
-                    .background(
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                    )
+        Spacer(Modifier.width(12.dp))
+
+        Box(
+            modifier = Modifier
+                .background(
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+                    CircleShape
+                )
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = "›",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

@@ -3,6 +3,7 @@ package com.rex.rexy.data.local
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
@@ -27,10 +28,75 @@ internal object MusicCollections {
 
     val favorites = _favorites.asStateFlow()
 
+    private val _favoriteUris = MutableStateFlow<Set<Uri>>(emptySet())
+    val favoriteUris = _favoriteUris.asStateFlow()
+
+    // These indexes belong to the same worker as the database.
+    private var libraryByUri: Map<Uri, LocalSong> = emptyMap()
+    private var libraryByKey: Map<String, List<LocalSong>> = emptyMap()
+
+    fun updateLibrary(context: Context, songs: List<LocalSong>) {
+        submit(context) { db ->
+            libraryByUri = songs.associateBy { it.uri }
+            libraryByKey = songs.groupBy { it.stableKey }
+            reconcileFavorites(db)
+            publishHistory(db)
+        }
+    }
+
     private val _history =
         MutableStateFlow<List<LocalSong>>(emptyList())
 
     val history = _history.asStateFlow()
+
+    // A backup must wait for previously queued writes and legacy imports.
+    suspend fun prepareForBackup(context: Context) {
+        val appContext = context.applicationContext
+        val ready = CompletableDeferred<Unit>()
+        worker.execute {
+            try {
+                getDatabase(appContext)
+                ready.complete(Unit)
+            } catch (e: Exception) {
+                ready.completeExceptionally(e)
+            }
+        }
+        ready.await()
+    }
+
+    suspend fun refreshAfterRestore(context: Context) {
+        val appContext = context.applicationContext
+        val ready = CompletableDeferred<Unit>()
+        worker.execute {
+            try {
+                val db = getDatabase(appContext)
+                reconcileFavorites(db)
+                publishHistory(db)
+                ready.complete(Unit)
+            } catch (e: Exception) {
+                ready.completeExceptionally(e)
+            }
+        }
+        ready.await()
+    }
+
+    private fun resolveHistory(entry: MusicCollectionEntry): LocalSong? {
+        val stored = entry.toLocalSong()
+        val exact = libraryByKey[stored.stableKey]?.firstOrNull()
+        if (entry.uri.startsWith("rexy://song/")) return exact
+        val byUri = libraryByUri[stored.uri]?.takeIf {
+            SongKey.normalize(it.title) == SongKey.normalize(stored.title) &&
+                SongKey.normalize(it.artist) == SongKey.normalize(stored.artist) &&
+                (stored.durationMs <= 0L || kotlin.math.abs(it.durationMs - stored.durationMs) <= 1000L)
+        }
+        return byUri ?: exact
+    }
+
+    private fun publishHistory(db: RexyDatabase) {
+        // Never expose synthetic references or stale MediaStore URIs to playback.
+        _history.value = db.collections().readCollection(HISTORY)
+            .mapNotNull(::resolveHistory).distinctBy { it.stableKey }
+    }
 
     fun initialize(context: Context) {
         submit(context) { }
@@ -77,13 +143,23 @@ internal object MusicCollections {
 
         val dao = db.collections()
 
-        _favorites.value = dao
-            .readCollection(FAVORITES)
-            .map { it.toLocalSong() }
+        // Copy old URI-based entries once, including entries whose files are
+        // currently unavailable. Keep the old table as a recovery source.
+        val favoriteDao = db.favorites()
+        val migrationName = "favorites:stable-key-v1"
+        db.runInTransaction(Runnable {
+            if (dao.importCount(migrationName) == 0) {
+                dao.readCollection(FAVORITES).forEach { entry ->
+                    favoriteDao.insert(FavoriteEntry.fromSong(
+                        entry.toLocalSong(), entry.sortOrder, legacy = true
+                    ))
+                }
+                dao.markImported(LegacyImport(migrationName))
+            }
+        })
+        publishFavorites(db)
 
-        _history.value = dao
-            .readCollection(HISTORY)
-            .map { it.toLocalSong() }
+        publishHistory(db)
 
         database = db
         return db
@@ -172,38 +248,75 @@ internal object MusicCollections {
         // Deliberately retain the old preferences as a backup.
     }
 
-    fun toggleFavorite(
-        context: Context,
-        song: LocalSong
-    ) {
-        submit(context) { db ->
-            val dao = db.collections()
-            val current = _favorites.value
+    private fun isUnknownAlbum(album: String): Boolean =
+        SongKey.normalize(album) in setOf("", "unknown album", "<unknown>")
 
-            if (current.any { it.uri == song.uri }) {
-
-                dao.remove(
-                    FAVORITES,
-                    song.uri.toString()
-                )
-
-                _favorites.value = current.filterNot {
-                    it.uri == song.uri
-                }
-
-            } else {
-
-                dao.put(
-                    MusicCollectionEntry.fromSong(
-                        collection = FAVORITES,
-                        song = song,
-                        sortOrder =
-                            dao.highestOrder(FAVORITES) + 1L
-                    )
-                )
-
-                _favorites.value = listOf(song) + current
+    // Old Now Playing objects omitted album metadata. Repair those entries only
+    // when the library contains exactly one matching identity. Never trust a
+    // recycled MediaStore ID or pick between ambiguous versions of a song.
+    private fun resolveLegacy(entry: FavoriteEntry): LocalSong? {
+        val candidates = libraryByKey.values.mapNotNull { it.firstOrNull() }
+            .filter { song ->
+                SongKey.normalize(song.title) == SongKey.normalize(entry.title) &&
+                    SongKey.normalize(song.artist) == SongKey.normalize(entry.artist) &&
+                    (isUnknownAlbum(entry.album) ||
+                        SongKey.normalize(song.album) == SongKey.normalize(entry.album)) &&
+                    (entry.durationMs <= 0L ||
+                        (song.durationMs + 500L) / 1000L ==
+                        (entry.durationMs + 500L) / 1000L)
             }
+        return candidates.singleOrNull()
+    }
+
+    private fun reconcileFavorites(db: RexyDatabase) {
+        val dao = db.favorites()
+        db.runInTransaction(Runnable {
+            val entries = dao.readAll().associateBy { it.songKey }.toMutableMap()
+            entries.values.toList().filter { it.legacy }.forEach { original ->
+                val old = entries[original.songKey]?.takeIf { it.legacy } ?: return@forEach
+                val exact = libraryByKey[old.songKey]?.firstOrNull()
+                val resolved = if (isUnknownAlbum(old.album) || old.durationMs <= 0L) {
+                    resolveLegacy(old)
+                } else exact
+                if (resolved != null) {
+                    val key = resolved.stableKey
+                    val existing = entries[key]
+                    val replacement = FavoriteEntry.fromSong(
+                        resolved, maxOf(old.sortOrder, existing?.sortOrder ?: old.sortOrder)
+                    )
+                    if (old.songKey != key) {
+                        dao.remove(old.songKey)
+                        entries.remove(old.songKey)
+                    }
+                    dao.put(replacement)
+                    entries[key] = replacement
+                }
+            }
+        })
+        publishFavorites(db)
+    }
+
+    private fun publishFavorites(db: RexyDatabase) {
+        val entries = db.favorites().readAll()
+        val matches = entries.mapNotNull { libraryByKey[it.songKey] }
+        // A favorite identity may have multiple identical local copies. Show one
+        // playable representative, but mark every copy as favorited.
+        _favorites.value = matches.mapNotNull { it.firstOrNull() }
+        _favoriteUris.value = matches.flatten().map { it.uri }.toSet()
+    }
+
+    fun toggleFavorite(context: Context, song: LocalSong) {
+        submit(context) { db ->
+            // Now Playing only has partial tags. Use the full library record.
+            val canonical = libraryByUri[song.uri] ?: return@submit
+            val dao = db.favorites()
+            val key = canonical.stableKey
+            if (dao.readAll().any { it.songKey == key }) {
+                dao.remove(key)
+            } else {
+                dao.put(FavoriteEntry.fromSong(canonical, dao.highestOrder() + 1L))
+            }
+            publishFavorites(db)
         }
     }
 
@@ -213,29 +326,22 @@ internal object MusicCollections {
     ) {
         submit(context) { db ->
             val dao = db.collections()
-            val current = _history.value
-
-            val updated = (
-                    listOf(song) +
-                            current.filterNot { it.uri == song.uri }
-                    ).take(MAX_HISTORY)
-
-            if (updated == current) return@submit
-
+            val canonical = libraryByUri[song.uri] ?: song
             db.runInTransaction(Runnable {
-                dao.put(
-                    MusicCollectionEntry.fromSong(
-                        collection = HISTORY,
-                        song = song,
-                        sortOrder =
-                            dao.highestOrder(HISTORY) + 1L
-                    )
-                )
-
+                val entries = dao.readCollection(HISTORY)
+                val matching = entries.filter {
+                    it.uri == canonical.uri.toString() ||
+                        (resolveHistory(it)?.stableKey ?: it.toLocalSong().stableKey) == canonical.stableKey
+                }
+                if (matching.size == 1 && matching.first() == entries.firstOrNull() &&
+                    matching.first().uri == canonical.uri.toString()) return@Runnable
+                val next = dao.highestOrder(HISTORY) + 1L
+                matching.forEach { dao.remove(HISTORY, it.uri) }
+                dao.put(MusicCollectionEntry.fromSong(HISTORY, canonical, next))
                 dao.trim(HISTORY, MAX_HISTORY)
             })
-
-            _history.value = updated
+            publishHistory(db)
         }
     }
 }
+

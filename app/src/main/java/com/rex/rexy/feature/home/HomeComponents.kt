@@ -1,6 +1,13 @@
 package com.rex.rexy.feature.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,32 +51,90 @@ import androidx.compose.ui.graphics.lerp
 fun HomeHeader(
     onOpenSettings: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "Rexy",
-            style = MaterialTheme.typography.headlineSmall,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+    val midnightGreeting = rememberMidnightOwlGreeting()
 
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            Color(0xFF999999),
-                            Color(0xFF383838)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Rexy",
+                style = MaterialTheme.typography.headlineSmall,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                Color(0xFF999999),
+                                Color(0xFF383838)
+                            )
                         )
                     )
-                )
-                .clickable(onClick = onOpenSettings)
+                    .clickable(onClick = onOpenSettings)
+            )
+        }
+
+        midnightGreeting?.let { greeting ->
+            MidnightOwlMessage(greeting)
+        }
+    }
+}
+
+@Composable
+private fun MidnightOwlMessage(greeting: String) {
+    val colors = MaterialTheme.colorScheme
+    val textColor = lerp(colors.onSurfaceVariant, colors.onSurface, 0.40f)
+    val moonColor = lerp(colors.onSurfaceVariant, Color(0xFFB7AEC9), 0.35f)
+    val visibility = remember(greeting) { Animatable(0f) }
+
+    LaunchedEffect(greeting) {
+        visibility.animateTo(1f, animationSpec = tween(durationMillis = 320))
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .graphicsLayer { alpha = visibility.value },
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Decorative crescent: no font fallback or extra icon dependency.
+        Canvas(Modifier.padding(top = 2.dp).size(16.dp)) {
+            val w = size.width
+            val h = size.height
+            val crescent = Path().apply {
+                moveTo(w * 0.65f, h * 0.10f)
+                cubicTo(w * 0.37f, h * 0.03f, w * 0.11f, h * 0.25f, w * 0.11f, h * 0.53f)
+                cubicTo(w * 0.11f, h * 0.82f, w * 0.45f, h * 0.99f, w * 0.79f, h * 0.83f)
+                cubicTo(w * 0.48f, h * 0.79f, w * 0.32f, h * 0.54f, w * 0.41f, h * 0.33f)
+                cubicTo(w * 0.45f, h * 0.22f, w * 0.54f, h * 0.15f, w * 0.65f, h * 0.10f)
+                close()
+            }
+            drawPath(
+                path = crescent,
+                color = moonColor,
+                style = Stroke(width = 1.35.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+
+        Text(
+            text = greeting,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            letterSpacing = 0.sp,
+            color = textColor
         )
     }
 }

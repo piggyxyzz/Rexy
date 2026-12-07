@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -21,6 +22,7 @@ import com.rex.rexy.data.local.PlaybackQueueEntry
 @androidx.annotation.OptIn(UnstableApi::class)
 class RexyPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
+    private var playEventTracker: PlayEventTracker? = null
     private val saveHandler = Handler(Looper.getMainLooper())
     private var destroyed = false
     private var restorePending = true
@@ -191,13 +193,24 @@ class RexyPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this).build()
+        val player = ExoPlayer.Builder(this)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .build()
 
         player.addAnalyticsListener(EventLogger())
         // Keep the CPU available during active screen-off playback.
         player.setWakeMode(C.WAKE_MODE_LOCAL)
         RexySleepTimer.attach(player)
         player.addListener(historyListener)
+        playEventTracker = PlayEventTracker(applicationContext, player)
+            .also { player.addListener(it) }
         player.addListener(persistenceListener)
         mediaSession = MediaSession.Builder(this, player).build()
 
@@ -224,13 +237,18 @@ class RexyPlaybackService : MediaSessionService() {
                 savePosition(player)
             }
             (player as? ExoPlayer)?.let { RexySleepTimer.detach(it) }
+            playEventTracker?.let {
+                // Log the in-progress listen before the player goes away.
+                it.flush()
+                player.removeListener(it)
+            }
             player.removeListener(historyListener)
             player.removeListener(persistenceListener)
             player.release()
             release()
         }
+        playEventTracker = null
         mediaSession = null
         super.onDestroy()
     }
 }
-

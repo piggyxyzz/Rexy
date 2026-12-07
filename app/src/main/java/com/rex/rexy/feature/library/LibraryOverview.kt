@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.library
 
+import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import com.rex.rexy.R
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.sp
 fun LibraryOverview(
     songCount: Int?,
     favoriteCount: Int,
+    playlistCount: Int,
     albumCount: Int?,
     artistCount: Int?,
     localStatus: String,
@@ -41,7 +43,7 @@ fun LibraryOverview(
             start = 20.dp,
             end = 20.dp,
             top = 12.dp,
-            bottom = 210.dp
+            bottom = LocalRexyBottomClearance.current
         )
     ) {
         item {
@@ -65,8 +67,9 @@ fun LibraryOverview(
             ) {
                 LibraryNavigationRow(
                     title = "Playlists",
-                    subtitle = "Coming soon",
-                    icon = "playlist"
+                    subtitle = libraryCount(playlistCount, "playlist"),
+                    icon = "playlist",
+                    onClick = { onOpen("playlists") }
                 )
 
                 LibraryDivider()
@@ -122,24 +125,7 @@ fun LibraryOverview(
             }
         }
 
-        item {
-            Spacer(Modifier.height(22.dp))
 
-            Text(
-                text = "Your Playlists",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onBackground
-            )
-
-            Spacer(Modifier.height(14.dp))
-
-            Text(
-                text = "Your playlists will appear here.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant
-            )
-        }
     }
 }
 

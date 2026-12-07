@@ -1,4 +1,3 @@
-
 package com.rex.rexy.playback
 
 import android.content.ComponentName
@@ -43,6 +42,8 @@ class RexyPlaybackController(context: Context) {
 
     // Only exists while playback progress needs updating.
     private var progressJob: Job? = null
+    private var uiVisible = false
+    private var detailedProgress = false
 
     private var queueSnapshot: List<QueueTrack> = emptyList()
 
@@ -190,11 +191,36 @@ class RexyPlaybackController(context: Context) {
     }
 
 
+    /** Called on the main thread when the activity enters or leaves the screen. */
+    fun setUiVisible(visible: Boolean) {
+        if (released || uiVisible == visible) return
+        uiVisible = visible
+
+        if (visible) {
+            // Refresh immediately after returning to the app.
+            updateState()
+        } else {
+            syncProgressPolling()
+        }
+    }
+
+    /** Called on the main thread as the shared player expands or collapses. */
+    fun setDetailedProgressPolling(enabled: Boolean) {
+        if (released || detailedProgress == enabled) return
+        detailedProgress = enabled
+
+        // Cancel the previous delay so the new cadence takes effect immediately.
+        progressJob?.cancel()
+        progressJob = null
+
+        if (uiVisible) updateState()
+    }
+
     private fun syncProgressPolling() {
         val player = controller
 
-        // Stop the progress job whenever playback is inactive.
-        if (player?.isPlaying != true) {
+        // Periodic UI polling is unnecessary when hidden or not playing.
+        if (!uiVisible || player?.isPlaying != true) {
             progressJob?.cancel()
             progressJob = null
             return
@@ -223,7 +249,7 @@ class RexyPlaybackController(context: Context) {
                     )
                 }
 
-                delay(300L)
+                delay(if (detailedProgress) 300L else 1_000L)
             }
         }
     }
@@ -327,6 +353,14 @@ class RexyPlaybackController(context: Context) {
         }
 
         updateState()
+    }
+
+    /** Called on the main thread at the exact moment a lyric is marked. */
+    fun lyricPosition(song: LocalSong): Long? {
+        val player = controller ?: return null
+        val item = player.currentMediaItem ?: return null
+        if (item.mediaId != song.id.toString() || _state.value.song?.uri != song.uri || player.duration <= 0L) return null
+        return player.currentPosition.coerceIn(0L, player.duration)
     }
 
     fun seekTo(positionMs: Long) {

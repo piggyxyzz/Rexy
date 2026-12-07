@@ -66,6 +66,42 @@ data class MusicCollectionEntry(
     }
 }
 
+// Portable identity; device-specific playback URIs are resolved from the library.
+@Entity(tableName = "favorite_entries")
+data class FavoriteEntry(
+    @PrimaryKey val songKey: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val sortOrder: Long,
+    val legacy: Boolean
+) {
+    companion object {
+        fun fromSong(song: LocalSong, sortOrder: Long, legacy: Boolean = false) =
+            FavoriteEntry(song.stableKey, song.title, song.artist, song.album,
+                song.durationMs, sortOrder, legacy)
+    }
+}
+
+@Dao
+interface FavoriteDao {
+    @Query("SELECT * FROM favorite_entries ORDER BY sortOrder DESC, songKey ASC")
+    fun readAll(): List<FavoriteEntry>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insert(entry: FavoriteEntry): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun put(entry: FavoriteEntry)
+
+    @Query("DELETE FROM favorite_entries WHERE songKey = :songKey")
+    fun remove(songKey: String)
+
+    @Query("SELECT COALESCE(MAX(sortOrder), 0) FROM favorite_entries")
+    fun highestOrder(): Long
+}
+
 @Entity(tableName = "legacy_imports")
 data class LegacyImport(
     @PrimaryKey val name: String
@@ -171,14 +207,125 @@ interface PlaybackPersistenceDao {
     fun putCheckpoint(checkpoint: PlaybackCheckpoint)
 }
 
+@Entity(
+    tableName = "play_events",
+    indices = [
+        Index(value = ["songKey"]),
+        Index(value = ["startedAtMs"])
+    ]
+)
+data class PlayEvent(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val songKey: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val startedAtMs: Long,
+    val listenedMs: Long,
+    val completed: Boolean
+)
+
+@Dao
+interface PlayEventDao {
+
+    @Query("SELECT * FROM play_events ORDER BY startedAtMs ASC, id ASC")
+    fun readAllForBackup(): List<PlayEvent>
+
+
+    @Insert
+    fun insert(event: PlayEvent): Long
+
+    @Query("SELECT COUNT(*) FROM play_events")
+    fun count(): Int
+
+    @Query(
+        """
+        SELECT * FROM play_events
+        ORDER BY startedAtMs DESC
+        LIMIT :limit
+        """
+    )
+    fun recent(limit: Int): List<PlayEvent>
+}
+
+// Sources are separate rows so network refreshes cannot overwrite user lyrics.
+@Entity(tableName = "lyrics_entries", primaryKeys = ["songKey", "source"])
+data class LyricsEntry(
+    val songKey: String,
+    val source: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val payload: String,
+    val isSynced: Boolean,
+    val legacyUri: String?
+)
+
+@Dao
+interface LyricsDao {
+    @Query("SELECT * FROM lyrics_entries ORDER BY songKey ASC, source ASC")
+    fun readAllForBackup(): List<LyricsEntry>
+
+    @Query("SELECT * FROM lyrics_entries WHERE songKey = :songKey")
+    fun forSong(songKey: String): List<LyricsEntry>
+
+    @Query("SELECT * FROM lyrics_entries WHERE source = 'fetched'")
+    fun downloaded(): List<LyricsEntry>
+
+    @Query("SELECT * FROM lyrics_entries WHERE legacyUri IS NOT NULL AND source = 'fetched'")
+    fun unresolved(): List<LyricsEntry>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insert(entry: LyricsEntry): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun put(entry: LyricsEntry)
+
+    @Query("DELETE FROM lyrics_entries WHERE songKey = :songKey AND source = 'fetched'")
+    fun removeDownloaded(songKey: String)
+
+    @Query("DELETE FROM lyrics_entries WHERE source = 'fetched'")
+    fun clearDownloaded()
+}
+
+@Entity(tableName = "lyrics_timing")
+data class LyricsTimingEntry(
+    @PrimaryKey val songKey: String,
+    val offsetMs: Int
+)
+
+@Dao
+interface LyricsTimingDao {
+    @Query("SELECT * FROM lyrics_timing WHERE songKey = :songKey")
+    fun find(songKey: String): LyricsTimingEntry?
+
+    @Query("SELECT * FROM lyrics_timing ORDER BY songKey")
+    fun readAll(): List<LyricsTimingEntry>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insert(entry: LyricsTimingEntry): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun put(entry: LyricsTimingEntry)
+}
+
 @Database(
     entities = [
         MusicCollectionEntry::class,
         LegacyImport::class,
         PlaybackQueueEntry::class,
-        PlaybackCheckpoint::class
+        PlaybackCheckpoint::class,
+        PlayEvent::class,
+        FavoriteEntry::class,
+        LyricsEntry::class,
+        PlaylistEntry::class,
+        PlaylistTrack::class,
+        LyricsTimingEntry::class,
+        SongMemory::class
     ],
-    version = 2,
+    version = 8,
     exportSchema = true
 )
 abstract class RexyDatabase : RoomDatabase() {
@@ -186,6 +333,18 @@ abstract class RexyDatabase : RoomDatabase() {
     abstract fun collections(): MusicCollectionDao
 
     abstract fun playback(): PlaybackPersistenceDao
+
+    abstract fun playEvents(): PlayEventDao
+
+    abstract fun favorites(): FavoriteDao
+
+    abstract fun lyrics(): LyricsDao
+
+    abstract fun playlists(): PlaylistDao
+
+    abstract fun lyricsTiming(): LyricsTimingDao
+
+    abstract fun memories(): SongMemoryDao
 
     companion object {
         @Volatile
@@ -218,6 +377,130 @@ abstract class RexyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `play_events` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `songKey` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `startedAtMs` INTEGER NOT NULL,
+                        `listenedMs` INTEGER NOT NULL,
+                        `completed` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_play_events_songKey` " +
+                        "ON `play_events` (`songKey`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_play_events_startedAtMs` " +
+                        "ON `play_events` (`startedAtMs`)"
+                )
+            }
+        }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `favorite_entries` (
+                        `songKey` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `legacy` INTEGER NOT NULL,
+                        PRIMARY KEY(`songKey`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `lyrics_entries` (
+                        `songKey` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `payload` TEXT NOT NULL,
+                        `isSynced` INTEGER NOT NULL,
+                        `legacyUri` TEXT,
+                        PRIMARY KEY(`songKey`, `source`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `playlists` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `playlist_tracks` (
+                        `playlistId` TEXT NOT NULL,
+                        `songKey` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `position` INTEGER NOT NULL,
+                        PRIMARY KEY(`playlistId`, `songKey`),
+                        FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_playlist_tracks_playlistId_position` ON `playlist_tracks` (`playlistId`, `position`)")
+            }
+        }
+
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `lyrics_timing` (
+                        `songKey` TEXT NOT NULL,
+                        `offsetMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`songKey`)
+                    )
+                """.trimIndent())
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `song_memories` (
+                        `id` TEXT NOT NULL, `songKey` TEXT NOT NULL,
+                        `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL,
+                        `durationMs` INTEGER NOT NULL, `text` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_song_memories_songKey_createdAtMs` ON `song_memories` (`songKey`, `createdAtMs`)")
+            }
+        }
+
         fun create(context: Context): RexyDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -225,7 +508,7 @@ abstract class RexyDatabase : RoomDatabase() {
                     RexyDatabase::class.java,
                     "rexy.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     .build()
                     .also { instance = it }
             }

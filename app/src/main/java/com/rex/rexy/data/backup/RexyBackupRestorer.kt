@@ -1,0 +1,337 @@
+package com.rex.rexy.data.backup
+
+import android.content.Context
+import android.net.Uri
+import android.util.JsonReader
+import android.util.JsonToken
+import com.rex.rexy.data.local.*
+import com.rex.rexy.data.lyrics.LyricsRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.nio.charset.CodingErrorAction
+import java.util.Locale
+import java.util.concurrent.Callable
+import kotlin.coroutines.coroutineContext
+
+/** Reads v1 and v2 interchange formats. No database writes are made during inspection. */
+object RexyBackupRestorer {
+    private const val MAX_BYTES = 16L * 1024 * 1024
+    private const val MAX_ROWS = 100_000
+    private const val MAX_NUMBER = 1_000_000_000_000L
+    private const val MAX_TIME = 253_402_300_799_999L
+    private val keyPattern = Regex("[0-9a-f]{24}")
+    private val restoreLock = Mutex()
+
+    internal data class SongRef(val key: String, val title: String, val artist: String,
+        val album: String, val durationMs: Long)
+    internal data class Data(
+        val favorites: List<FavoriteEntry>, val playlists: List<PlaylistEntry>,
+        val tracks: List<PlaylistTrack>, val lyrics: List<LyricsEntry>,
+        val timing: List<LyricsTimingEntry>, val events: List<PlayEvent>,
+        val recent: List<SongRef>, val autoFetch: Boolean, val keepAwake: Boolean,
+        val searches: List<String>, val memories: List<SongMemory>
+    )
+    class Preview internal constructor(
+        internal val data: Data,
+        val counts: Map<String, Int>, val matchedSongs: Int, val missingSongs: Int,
+        val warnings: List<String>
+    )
+    data class Result(val added: Int, val existing: Int, val warnings: List<String>)
+
+    // Limit input even when a document provider cannot report file length.
+    private class BoundedInput(input: InputStream) : FilterInputStream(input) {
+        private var total = 0L
+        private fun count(n: Int) {
+            if (n > 0) total += n
+            require(total <= MAX_BYTES) { "Backup exceeds this build's 16 MiB restore limit." }
+        }
+        override fun read(): Int = super.read().also { if (it >= 0) count(1) }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { count(it) }
+    }
+
+    private class Parser(private val reader: JsonReader) {
+        private var nodes = 0
+        fun value(depth: Int = 0): Any? {
+            require(depth <= 12 && ++nodes <= 1_500_000) { "Backup structure is too large." }
+            return when (reader.peek()) {
+                JsonToken.BEGIN_OBJECT -> {
+                    val fields = linkedMapOf<String, Any?>()
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        val name = reader.nextName()
+                        require(name.length <= 128 && !fields.containsKey(name) && fields.size < 100) { "Invalid or duplicate JSON field." }
+                        fields[name] = value(depth + 1)
+                    }
+                    reader.endObject(); fields
+                }
+                JsonToken.BEGIN_ARRAY -> {
+                    val items = ArrayList<Any?>()
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        require(items.size < MAX_ROWS) { "Too many records in this backup." }
+                        items.add(value(depth + 1))
+                    }
+                    reader.endArray(); items
+                }
+                JsonToken.STRING -> reader.nextString().also { require(it.length <= 512_000) { "Backup text field is too large." } }
+                JsonToken.NUMBER -> reader.nextString().toLongOrNull() ?: error("Invalid integer in backup.")
+                JsonToken.BOOLEAN -> reader.nextBoolean()
+                JsonToken.NULL -> { reader.nextNull(); null }
+                else -> error("Invalid JSON backup.")
+            }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun obj(value: Any?): Map<String, Any?> = value as? Map<String, Any?> ?: error("Expected a JSON object.")
+    private fun Map<String, Any?>.str(name: String, max: Int = 4096, blank: Boolean = true): String =
+        (get(name) as? String ?: error("Missing or invalid $name.")).also {
+            require(it.length <= max && (blank || it.isNotBlank())) { "Invalid $name." }
+        }
+    private fun Map<String, Any?>.num(name: String, min: Long = 0, max: Long = MAX_NUMBER): Long =
+        (get(name) as? Long ?: error("Missing or invalid $name.")).also { require(it in min..max) { "Invalid $name." } }
+    private fun Map<String, Any?>.bool(name: String): Boolean = get(name) as? Boolean ?: error("Missing or invalid $name.")
+    private fun Map<String, Any?>.array(name: String): List<*> = get(name) as? List<*> ?: error("Missing or invalid $name.")
+    private fun Map<String, Any?>.song(legacy: Boolean = false): SongRef {
+        val k = str("songKey", 16_384, false)
+        val t = str("title"); val a = str("artist"); val b = str("album"); val d = num("durationMs")
+        require(if (legacy) k.startsWith("legacy:") && k.length > 7
+            else keyPattern.matches(k) && k == SongKey.of(t, a, b, d)) { "Invalid song identity." }
+        return SongRef(k, t, a, b, d)
+    }
+    private fun <T, K> List<T>.unique(label: String, key: (T) -> K): List<T> {
+        require(map(key).toSet().size == size) { "Duplicate $label records in backup." }
+        return this
+    }
+
+    suspend fun inspect(context: Context, uri: Uri): Preview = withContext(Dispatchers.IO) {
+        val root = context.contentResolver.openInputStream(uri)?.use { input ->
+            val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            JsonReader(java.io.InputStreamReader(BoundedInput(input), decoder)).use { reader ->
+                reader.isLenient = false
+                val value = obj(Parser(reader).value())
+                require(reader.peek() == JsonToken.END_DOCUMENT) { "Unexpected content after backup." }
+                value
+            }
+        } ?: error("Could not read selected file.")
+        require(root.str("format") == RexyBackupExporter.FORMAT) { "This is not a Rexy backup." }
+        val version = root.num("version")
+        require(version in 1L..RexyBackupExporter.VERSION.toLong()) { "Unsupported backup version." }
+        require(root.num("songKeyVersion") == 1L) { "Unsupported song identity version." }
+        root.num("createdAtMs", max = MAX_TIME)
+        val labels = linkedMapOf("favorites" to "Favorites", "playlists" to "Playlists",
+            "playlistTracks" to "Playlist tracks", "lyrics" to "Saved lyrics",
+            "lyricsTiming" to "Timing adjustments", "playEvents" to "Listening events", "recentSongs" to "Recent songs")
+        if (version >= 2L) labels["songMemories"] = "Song memories"
+        val manifest = obj(root["counts"])
+        val counts = labels.map { (field, label) ->
+            val size = root.array(field).size
+            require(manifest.num(field) == size.toLong()) { "Record count mismatch for $label." }
+            label to size
+        }.toMap()
+        require(counts.values.sum() <= MAX_ROWS) { "Too many records in this backup." }
+        val favorites = root.array("favorites").map { raw ->
+            val row = obj(raw); val s = row.song()
+            FavoriteEntry(s.key, s.title, s.artist, s.album, s.durationMs,
+                row.num("sortOrder", -MAX_NUMBER), row.bool("legacy"))
+        }.unique("favorite") { it.songKey }
+        val playlists = root.array("playlists").map { raw ->
+            val row = obj(raw)
+            val id = row.str("id", 128, false)
+            val name = row.str("name", 80, false)
+            PlaylistEntry(id, name, row.num("createdAtMs", max = MAX_TIME))
+        }.unique("playlist") { it.id }
+        val playlistIds = playlists.map { it.id }.toSet()
+        val tracks = root.array("playlistTracks").map { raw ->
+            val row = obj(raw); val s = row.song(); val id = row.str("playlistId", 128, false)
+            require(id in playlistIds) { "Playlist track has no parent playlist." }
+            PlaylistTrack(id, s.key, s.title, s.artist, s.album, s.durationMs, row.num("position"))
+        }.unique("playlist track") { it.playlistId to it.songKey }
+        val lyrics = root.array("lyrics").map { raw ->
+            val row = obj(raw)
+            val source = row.str("source", 32, false)
+            require(source in setOf("fetched", "embedded", "user")) { "Unknown lyrics source." }
+            val legacy = row["legacyUri"] != null
+            if (legacy) {
+                row.str("legacyUri", 16_384)
+                require(source == "fetched") { "Invalid legacy lyrics source." }
+            }
+            val s = row.song(legacy)
+            val payload = row.str("payload", 512_000, false)
+            val synced = row.bool("isSynced")
+            require(LyricsRepository.isValidBackupPayload(payload, synced)) { "Invalid saved lyrics payload." }
+            // A foreign MediaStore URI is never evidence of a local match. The
+            // non-null empty flag keeps this recoverable via metadata matching.
+            LyricsEntry(s.key, source, s.title, s.artist, s.album, s.durationMs, payload, synced,
+                if (legacy) "" else null)
+        }.unique("lyrics") { it.songKey to it.source }
+        val timing = root.array("lyricsTiming").map { raw ->
+            val row = obj(raw); val k = row.str("songKey", 24, false)
+            require(keyPattern.matches(k)) { "Invalid timing song identity." }
+            LyricsTimingEntry(k, row.num("offsetMs", -5000, 5000).toInt())
+        }.unique("timing") { it.songKey }
+        val events = root.array("playEvents").map { raw ->
+            val row = obj(raw); val s = row.song()
+            PlayEvent(songKey = s.key, title = s.title, artist = s.artist, album = s.album,
+                durationMs = s.durationMs, startedAtMs = row.num("startedAtMs", max = MAX_TIME),
+                listenedMs = row.num("listenedMs"), completed = row.bool("completed"))
+        }
+        val recent = root.array("recentSongs").map { obj(it).song() }.unique("recent song") { it.key }
+        require(recent.size <= 20) { "Too many recent songs." }
+        val memories = if (version >= 2L) root.array("songMemories").map { raw ->
+            val row = obj(raw); val s = row.song()
+            val id = row.str("id", 128, false)
+            val created = row.num("createdAtMs", max = MAX_TIME)
+            val updated = row.num("updatedAtMs", min = created, max = MAX_TIME)
+            SongMemory(id, s.key, s.title, s.artist, s.album, s.durationMs,
+                row.str("text", SongMemoryStore.MAX_TEXT, false), created, updated)
+        }.unique("song memory") { it.id } else emptyList()
+        val settings = obj(root["settings"])
+        val searches = settings.array("recentSearches").map {
+            (it as? String ?: error("Invalid search history.")).also { text ->
+                require(text.length <= 4096 && text.isNotBlank() && '\n' !in text) { "Invalid search history." }
+            }
+        }
+        require(searches.size <= 8) { "Too many recent searches." }
+        val warnings = root.array("warnings").map {
+            (it as? String ?: error("Invalid backup warning.")).also { text -> require(text.length <= 4096) }
+        }
+        require(warnings.size <= 20) { "Too many backup warnings." }
+        val library = readLibrary(context)
+        val keys = buildSet {
+            favorites.forEach { add(it.songKey) }; tracks.forEach { add(it.songKey) }
+            lyrics.forEach { add(it.songKey) }; timing.forEach { add(it.songKey) }
+            events.forEach { add(it.songKey) }; recent.forEach { add(it.key) }
+            memories.forEach { add(it.songKey) }
+        }
+        val matched = keys.count { it in library }
+        Preview(Data(favorites, playlists, tracks, lyrics, timing, events, recent,
+            settings.bool("autoFetchLyrics"), settings.bool("keepLyricsScreenAwake"), searches, memories),
+            counts, matched, keys.size - matched, warnings)
+    }
+
+    private fun readLibrary(context: Context): Map<String, LocalSong> = try {
+        LocalSongReader.read(context).associateBy { it.stableKey }
+    } catch (_: SecurityException) { emptyMap() }
+
+    suspend fun restore(context: Context, preview: Preview): Result = withContext(Dispatchers.IO) {
+        restoreLock.withLock {
+            val app = context.applicationContext
+            val data = preview.data
+            // The preview is the validated in-memory snapshot, not a second read
+            // from a document that could have changed since the user confirmed.
+            val dir = File(app.filesDir, "restore-safety")
+            check(dir.isDirectory || dir.mkdirs()) { "Could not create safety backup folder." }
+            val safety = File.createTempFile("before-restore-", ".rexybackup", dir)
+            try {
+                val backup = RexyBackupExporter.export(app, Uri.fromFile(safety))
+                require(backup.bytes <= MAX_BYTES) { "Safety backup exceeds the restore limit; no data merged." }
+                // Also validate the safety file with the same importer before use.
+                inspect(app, Uri.fromFile(safety))
+            } catch (e: Exception) {
+                safety.delete(); throw e
+            }
+            coroutineContext.ensureActive()
+            val library = readLibrary(app)
+            val db = RexyDatabase.create(app)
+            val warnings = mutableListOf<String>()
+            // The DB merge is atomic. Complete post-commit preference/publish work
+            // even if the Settings screen leaves composition during the transaction.
+            withContext(NonCancellable + Dispatchers.IO) {
+                val result = db.runInTransaction(Callable { merge(db, data, library) })
+                warnings += result.warnings
+                try { mergePreferences(app, data, warnings) }
+                catch (e: Exception) { warnings += "Data merged, but some preferences could not be saved. Retry restore if needed." }
+                try { MusicCollections.refreshAfterRestore(app) }
+                catch (e: Exception) { warnings += "Data saved. Restart Rexy to refresh favorites and recent songs." }
+                // Keep the most recent verified pre-restore snapshot only.
+                dir.listFiles()?.filter { it != safety && it.name.startsWith("before-restore-") && it.extension == "rexybackup" }
+                    ?.forEach { it.delete() }
+                Result(result.added, result.existing, warnings.toList())
+            }
+        }
+    }
+
+    private fun merge(db: RexyDatabase, data: Data, library: Map<String, LocalSong>): Result {
+        var added = 0; var existing = 0
+        val warnings = mutableListOf<String>()
+        val favoriteDao = db.favorites()
+        var favoriteOrder = minOf(0L, favoriteDao.readAll().minOfOrNull { it.sortOrder } ?: 0L)
+        // Existing favorite order stays intact; imported favorites go below it.
+        data.favorites.sortedByDescending { it.sortOrder }.forEach { entry ->
+            if (favoriteDao.insert(entry.copy(sortOrder = --favoriteOrder)) != -1L) added++ else existing++
+        }
+        val playlistDao = db.playlists()
+        data.playlists.forEach { entry ->
+            if (playlistDao.find(entry.id) == null) { playlistDao.insertPlaylist(entry); added++ }
+            else existing++
+        }
+        val existingTracks = playlistDao.readAllTracksForBackup().map { it.playlistId to it.songKey }.toHashSet()
+        data.tracks.groupBy { it.playlistId }.forEach { (id, tracks) ->
+            var position = playlistDao.highestPosition(id) + 1L
+            val inserts = tracks.sortedBy { it.position }.mapNotNull { track ->
+                if (existingTracks.add(id to track.songKey)) { added++; track.copy(position = position++) }
+                else { existing++; null }
+            }
+            if (inserts.isNotEmpty()) playlistDao.insertTracks(inserts)
+        }
+        data.lyrics.forEach { if (db.lyrics().insert(it) != -1L) added++ else existing++ }
+        data.timing.forEach { if (db.lyricsTiming().insert(it) != -1L) added++ else existing++ }
+        data.memories.forEach { if (db.memories().insert(it) != -1L) added++ else existing++ }
+        // V1 has no portable event ID. Use the full event tuple with multiplicity:
+        // importing an identical backup twice does not double listening history.
+        val available = db.playEvents().readAllForBackup().groupingBy { it.copy(id = 0L) }.eachCount().toMutableMap()
+        data.events.forEach { event ->
+            val count = available[event] ?: 0
+            if (count > 0) { available[event] = count - 1; existing++ }
+            else { db.playEvents().insert(event); added++ }
+        }
+        val collections = db.collections()
+        val current = collections.readCollection("history")
+        val byUri = library.values.associateBy { it.uri.toString() }
+        val known = current.map { entry ->
+            val song = byUri[entry.uri]?.takeIf {
+                SongKey.normalize(it.title) == SongKey.normalize(entry.title) &&
+                    SongKey.normalize(it.artist) == SongKey.normalize(entry.artist) &&
+                    (entry.durationMs <= 0L || kotlin.math.abs(it.durationMs - entry.durationMs) <= 1000L)
+            }
+            song?.stableKey ?: entry.toLocalSong().stableKey
+        }.toHashSet()
+        var recentOrder = minOf(0L, current.minOfOrNull { it.sortOrder } ?: 0L)
+        var slots = (20 - current.size).coerceAtLeast(0)
+        var skipped = 0
+        data.recent.forEach { s ->
+            if (!known.add(s.key)) existing++
+            else if (slots == 0) { skipped++ }
+            else {
+                // Use a stable non-playable reference even if the song is present.
+                // The presentation layer resolves it against the live library.
+                collections.put(MusicCollectionEntry("history", "rexy://song/${s.key}", 0L,
+                    s.title, s.artist, s.durationMs, s.album, 0L, --recentOrder))
+                slots--; added++
+            }
+        }
+        if (skipped > 0) warnings += "$skipped recent-song shortcuts did not fit the 20-item list. Listening events were retained separately."
+        return Result(added, existing, warnings)
+    }
+
+    private fun mergePreferences(context: Context, data: Data, warnings: MutableList<String>) {
+        val prefs = context.getSharedPreferences("rexy_settings", Context.MODE_PRIVATE)
+        val edit = prefs.edit()
+        if (!prefs.contains("auto_fetch_lyrics")) edit.putBoolean("auto_fetch_lyrics", data.autoFetch)
+        if (!prefs.contains("keep_lyrics_screen_awake")) edit.putBoolean("keep_lyrics_screen_awake", data.keepAwake)
+        if (!edit.commit()) warnings += "Could not save restored lyrics preferences."
+        val search = context.getSharedPreferences("rexy_search", Context.MODE_PRIVATE)
+        val current = search.getString("recent", "").orEmpty().split('\n').filter { it.isNotBlank() }
+        val merged = (current + data.searches).distinctBy { it.lowercase(Locale.ROOT) }.take(8)
+        if (!search.edit().putString("recent", merged.joinToString("\n")).commit()) warnings += "Could not save recent searches."
+    }
+}

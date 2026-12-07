@@ -16,8 +16,6 @@ import java.lang.ref.WeakReference
 internal object ArtworkColorRepository {
     private const val MAX_COLORS = 256
 
-    // A null accent is a valid result for monochrome artwork.
-    // Weak references do not extend the bitmap cache's memory lifetime.
     private data class CachedAccent(
         val artwork: WeakReference<Bitmap>,
         val generationId: Int,
@@ -26,7 +24,6 @@ internal object ArtworkColorRepository {
 
     private val colors = LruCache<String, CachedAccent>(MAX_COLORS)
 
-    // A fixed number of locks avoids retaining one lock per song forever.
     private val locks = Array(32) { Mutex() }
 
     suspend fun load(
@@ -36,27 +33,59 @@ internal object ArtworkColorRepository {
         val key = uri.toString()
         val lock = locks[(key.hashCode() and Int.MAX_VALUE) % locks.size]
 
-        return lock.withLock {
-            val artwork = LocalArtworkReader.load(context.applicationContext, uri)
-                ?: return@withLock Pair(null, null)
+        // Load artwork and check the existing accent cache.
+        val (artwork, generationId) = lock.withLock {
+            val bitmap = LocalArtworkReader.load(
+                context.applicationContext,
+                uri
+            ) ?: return Pair(null, null)
 
-            val generationId = artwork.generationId
+            val generation = bitmap.generationId
             val cached = colors.get(key)
-            if (cached != null &&
+
+            if (
+                cached != null &&
+                cached.artwork.get() === bitmap &&
+                cached.generationId == generation
+            ) {
+                return Pair(bitmap, cached.color)
+            }
+
+            bitmap to generation
+        }
+
+        // Perform CPU-intensive extraction outside the mutex.
+        val accent = withContext(Dispatchers.Default) {
+            extractAlbumColor(artwork)
+        }
+
+        // Recheck the cache before publishing the result.
+        return lock.withLock {
+            val cached = colors.get(key)
+
+            if (
+                cached != null &&
                 cached.artwork.get() === artwork &&
                 cached.generationId == generationId
             ) {
                 return@withLock Pair(artwork, cached.color)
             }
 
-            val accent = withContext(Dispatchers.Default) {
-                extractAlbumColor(artwork)
+            // Avoid replacing a newer cached artwork's accent.
+            if (
+                LocalArtworkReader.cached(uri) === artwork &&
+                artwork.generationId == generationId
+            ) {
+                colors.put(
+                    key,
+                    CachedAccent(
+                        WeakReference(artwork),
+                        generationId,
+                        accent
+                    )
+                )
             }
 
-            colors.put(
-                key,
-                CachedAccent(WeakReference(artwork), generationId, accent)
-            )
             Pair(artwork, accent)
         }
     }
@@ -68,7 +97,24 @@ internal object ArtworkColorRepository {
  */
 private fun extractAlbumColor(bitmap: Bitmap?): Color? {
     if (bitmap == null) return null
-    if (bitmap.width <= 0 || bitmap.height <= 0) return null
+
+    val width = bitmap.width
+    val height = bitmap.height
+
+    if (width <= 0 || height <= 0) return null
+
+    // Read bitmap pixels in a single operation.
+    val pixels = IntArray(width * height)
+
+    bitmap.getPixels(
+        pixels,
+        0,
+        width,
+        0,
+        0,
+        width,
+        height
+    )
 
     val weights = FloatArray(12)
     val red = FloatArray(12)
@@ -80,15 +126,17 @@ private fun extractAlbumColor(bitmap: Bitmap?): Color? {
 
     for (y in 0 until sampleCount) {
         val py = (
-                (y + 0.5f) * bitmap.height / sampleCount
-                ).toInt().coerceIn(0, bitmap.height - 1)
+                (y + 0.5f) * height / sampleCount
+                ).toInt().coerceIn(0, height - 1)
+
+        val rowOffset = py * width
 
         for (x in 0 until sampleCount) {
             val px = (
-                    (x + 0.5f) * bitmap.width / sampleCount
-                    ).toInt().coerceIn(0, bitmap.width - 1)
+                    (x + 0.5f) * width / sampleCount
+                    ).toInt().coerceIn(0, width - 1)
 
-            val pixel = bitmap.getPixel(px, py)
+            val pixel = pixels[rowOffset + px]
 
             if (AndroidColor.alpha(pixel) < 128) {
                 continue

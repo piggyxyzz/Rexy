@@ -6,27 +6,55 @@ import android.provider.MediaStore
 
 object LocalSongReader {
 
+    private val collection =
+        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+
+    private val projection = arrayOf(
+        MediaStore.Audio.Media._ID,
+        MediaStore.Audio.Media.TITLE,
+        MediaStore.Audio.Media.ARTIST,
+        MediaStore.Audio.Media.DURATION,
+        MediaStore.Audio.Media.ALBUM,
+        MediaStore.Audio.Media.ALBUM_ID
+    )
+
     fun read(context: Context): List<LocalSong> {
-        val songs = mutableListOf<LocalSong>()
-
-        val collection =
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.ALBUM_ID
+        return query(
+            context = context,
+            selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0",
+            selectionArgs = null,
+            sortOrder =
+                "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
         )
+    }
+
+    /**
+     * One song by MediaStore id, with the same tag cleanup as [read] so a
+     * [stableKey] computed here matches the one computed for the library.
+     */
+    fun readById(context: Context, id: Long): LocalSong? {
+        return query(
+            context = context,
+            selection = "${MediaStore.Audio.Media._ID} = ?",
+            selectionArgs = arrayOf(id.toString()),
+            sortOrder = null
+        ).firstOrNull()
+    }
+
+    private fun query(
+        context: Context,
+        selection: String,
+        selectionArgs: Array<String>?,
+        sortOrder: String?
+    ): List<LocalSong> {
+        val songs = mutableListOf<LocalSong>()
 
         context.contentResolver.query(
             collection,
             projection,
-            "${MediaStore.Audio.Media.IS_MUSIC} != 0",
-            null,
-            "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
+            selection,
+            selectionArgs,
+            sortOrder
         )?.use { cursor ->
 
             val idColumn = cursor.getColumnIndexOrThrow(
@@ -41,11 +69,9 @@ object LocalSongReader {
             val durationColumn = cursor.getColumnIndexOrThrow(
                 MediaStore.Audio.Media.DURATION
             )
-
             val albumColumn = cursor.getColumnIndexOrThrow(
                 MediaStore.Audio.Media.ALBUM
             )
-
             val albumIdColumn = cursor.getColumnIndexOrThrow(
                 MediaStore.Audio.Media.ALBUM_ID
             )
@@ -80,7 +106,9 @@ object LocalSongReader {
                         durationMs = duration,
                         uri = uri,
                         album = cursor.getString(albumColumn)
-                            ?.takeIf { it.isNotBlank() && it != "<unknown>" }
+                            ?.takeIf {
+                                it.isNotBlank() && it != "<unknown>"
+                            }
                             ?: "Unknown album",
                         albumId = cursor.getLong(albumIdColumn)
                     )

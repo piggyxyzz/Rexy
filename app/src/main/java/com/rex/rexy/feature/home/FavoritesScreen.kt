@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.home
 
+import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import com.rex.rexy.R
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
@@ -37,8 +38,10 @@ fun FavoritesScreen(
     onPlayAll: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val bottomInset = WindowInsets.navigationBars
-        .asPaddingValues().calculateBottomPadding()
+    val bottomClearance = LocalRexyBottomClearance.current
+    // Keep the existing button position, and reserve its entire height in the list.
+    val fabHeight = 64.dp
+    val fabBottom = bottomClearance + if (currentSong != null) 12.dp else 8.dp
 
     Column(
         modifier = Modifier
@@ -99,7 +102,7 @@ fun FavoritesScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         top = 8.dp,
-                        bottom = bottomInset + if (currentSong != null) 170.dp else 96.dp
+                        bottom = fabBottom + fabHeight + 8.dp
                     )
                 ) {
                     items(songs, key = { it.uri.toString() }) { track ->
@@ -163,9 +166,9 @@ fun FavoritesScreen(
                         .align(Alignment.BottomEnd)
                         .padding(
                             end = 24.dp,
-                            bottom = bottomInset + if (currentSong != null) 112.dp else 24.dp
+                            bottom = fabBottom
                         )
-                        .size(64.dp)
+                        .size(fabHeight)
                         .semantics { contentDescription = "Play all favorites" },
                     shape = RoundedCornerShape(22.dp),
                     containerColor = colors.onSurface,

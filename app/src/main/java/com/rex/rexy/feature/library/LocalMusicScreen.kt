@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.library
 
+import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -201,7 +202,7 @@ fun LocalMusicScreen(
 
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 210.dp)
+                    contentPadding = PaddingValues(bottom = LocalRexyBottomClearance.current)
                 ) {
                     sections.forEach { (letter, group) ->
                         item(key = "header-$letter") {

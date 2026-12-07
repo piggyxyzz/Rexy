@@ -1,5 +1,11 @@
 package com.rex.rexy.ui.app
 
+import com.rex.rexy.ui.navigation.RexyBottomChrome
+import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import android.Manifest
 import android.content.Context
 import android.content.ContextWrapper
@@ -57,6 +63,7 @@ import com.rex.rexy.ui.player.RexyPlayerHost
 import androidx.compose.runtime.mutableIntStateOf
 import com.rex.rexy.feature.settings.SettingsScreen
 import com.rex.rexy.feature.settings.CacheStorageScreen
+import com.rex.rexy.feature.settings.BackupRestoreScreen
 
 @Composable
 fun RexyApp() {
@@ -128,12 +135,16 @@ fun RexyApp() {
     }
 
     LaunchedEffect(context, musicPermissionGranted, musicRevision) {
-        if (!musicPermissionGranted) return@LaunchedEffect
+        if (!musicPermissionGranted) {
+            FavoritesStore.updateLibrary(context.applicationContext, emptyList())
+            return@LaunchedEffect
+        }
         try {
             val loaded = withContext(Dispatchers.IO) {
                 LocalSongReader.read(context.applicationContext)
             }
             musicSongs = loaded
+            FavoritesStore.updateLibrary(context.applicationContext, loaded)
             musicReadFailed = false
         } catch (e: CancellationException) {
             throw e
@@ -148,6 +159,31 @@ fun RexyApp() {
 
     val playbackController = remember {
         RexyPlaybackController(context.applicationContext)
+    }
+
+    val onDetailedProgressChanged = remember(playbackController) {
+        playbackController::setDetailedProgressPolling
+    }
+
+    DisposableEffect(context, playbackController) {
+        val lifecycle = findLifecycleOwner(context)?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> playbackController.setUiVisible(true)
+                Lifecycle.Event.ON_STOP -> playbackController.setUiVisible(false)
+                else -> Unit
+            }
+        }
+
+        lifecycle?.addObserver(observer)
+        playbackController.setUiVisible(
+            lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) ?: true
+        )
+
+        onDispose {
+            lifecycle?.removeObserver(observer)
+            playbackController.setUiVisible(false)
+        }
     }
 
     val playbackState by playbackController.state.collectAsState()
@@ -179,6 +215,10 @@ fun RexyApp() {
         mutableStateOf(false)
     }
 
+    var showBackup by rememberSaveable {
+        mutableStateOf(false)
+    }
+
     var libraryPage by rememberSaveable {
         mutableStateOf("overview")
     }
@@ -192,7 +232,9 @@ fun RexyApp() {
         enabled = selectedTab == RexyTab.Home &&
                 (showFavorites || showSettings)
     ) {
-        if (showSettings && showStorage) {
+        if (showSettings && showBackup) {
+            showBackup = false
+        } else if (showSettings && showStorage) {
             showStorage = false
         } else if (showSettings) {
             showSettings = false
@@ -209,147 +251,167 @@ fun RexyApp() {
         mutableIntStateOf(0)
     }
 
+    val bottomBarVisible = !favoritesOpen && !showSettings
+    val miniPlayerVisible = playbackState.song != null && !showSettings
+    val bottomInset = WindowInsets.navigationBars
+        .asPaddingValues().calculateBottomPadding()
+    val bottomClearance = RexyBottomChrome.contentClearance(
+        bottomInset = bottomInset,
+        bottomBarVisible = bottomBarVisible,
+        miniPlayerVisible = miniPlayerVisible
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Screen content
-        AnimatedContent(
-            targetState = selectedTab,
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-            transitionSpec = {
-                val direction = if (
-                    targetState.ordinal > initialState.ordinal
-                ) 1 else -1
+        CompositionLocalProvider(LocalRexyBottomClearance provides bottomClearance) {
+            // Screen content
+            AnimatedContent(
+                targetState = selectedTab,
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+                transitionSpec = {
+                    val direction = if (
+                        targetState.ordinal > initialState.ordinal
+                    ) 1 else -1
 
-                (
-                        slideInHorizontally(
-                            initialOffsetX = {
-                                direction * it / 8
-                            },
-                            animationSpec = tween(280)
-                        ) + fadeIn(
-                            animationSpec = tween(260)
-                        )
-                        ) togetherWith (
-                        slideOutHorizontally(
-                            targetOffsetX = {
-                                -direction * it / 8
-                            },
-                            animationSpec = tween(240)
-                        ) + fadeOut(
-                            animationSpec = tween(220)
-                        )
-                        )
-            },
-            label = "Rexy tab transition"
-        ) { screenTab ->
-            when (screenTab) {
-                RexyTab.Home -> AnimatedContent(
-                    targetState = when {
-                        showSettings && showStorage -> "storage"
-                        showSettings -> "settings"
-                        showFavorites -> "favorites"
-                        else -> "home"
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                    transitionSpec = {
-                        val direction = if (
-                            targetState == "home" ||
-                            (
-                                    initialState == "storage" &&
-                                            targetState == "settings"
-                                    )
-                        ) -1 else 1
-                        (slideInHorizontally(
-                            initialOffsetX = { direction * it / 5 },
-                            animationSpec = tween(260)
-                        ) + fadeIn(tween(220))) togetherWith
-                                (slideOutHorizontally(
-                                    targetOffsetX = { -direction * it / 5 },
-                                    animationSpec = tween(220)
-                                ) + fadeOut(tween(190)))
-                    },
-                    label = "Favorites navigation"
-                ) { destination ->
-                    if (destination == "storage") {
-                        CacheStorageScreen(
-                            onBack = { showStorage = false }
-                        )
-                    } else if (destination == "settings") {
-                        SettingsScreen(
-                            onBack = { showSettings = false },
-                            onOpenStorage = { showStorage = true }
-                        )
-                    } else if (destination == "favorites") {
-                        FavoritesScreen(
-                            songs = favorites,
-                            currentSong = playbackState.song,
-                            isPlaying = playbackState.isPlaying,
-                            onBack = { showFavorites = false },
-                            onSongSelected = playbackController::playOrPause,
-                            onPlayAll = {
-                                playbackController.playCollection(favorites)
-                            }
-                        )
-                    } else {
-                        HomeScreen(
-                            song = playbackState.song,
-                            isPlaying = playbackState.isPlaying,
-                            positionMs = playbackState.positionMs,
-                            durationMs = playbackState.durationMs,
-                            onTogglePlayback = playbackController::togglePlayback,
-                            onOpenLibrary = {
-                                selectedTab = RexyTab.Library
-                            },
-                            onOpenPlayer = {
-                                if (playbackState.song != null) {
-                                    playerOpenRequest++
+                    (
+                            slideInHorizontally(
+                                initialOffsetX = {
+                                    direction * it / 8
+                                },
+                                animationSpec = tween(280)
+                            ) + fadeIn(
+                                animationSpec = tween(260)
+                            )
+                            ) togetherWith (
+                            slideOutHorizontally(
+                                targetOffsetX = {
+                                    -direction * it / 8
+                                },
+                                animationSpec = tween(240)
+                            ) + fadeOut(
+                                animationSpec = tween(220)
+                            )
+                            )
+                },
+                label = "Rexy tab transition"
+            ) { screenTab ->
+                when (screenTab) {
+                    RexyTab.Home -> AnimatedContent(
+                        targetState = when {
+                            showSettings && showBackup -> "backup"
+                            showSettings && showStorage -> "storage"
+                            showSettings -> "settings"
+                            showFavorites -> "favorites"
+                            else -> "home"
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            val direction = if (
+                                targetState == "home" ||
+                                (
+                                        (initialState == "storage" || initialState == "backup") &&
+                                                targetState == "settings"
+                                        )
+                            ) -1 else 1
+                            (slideInHorizontally(
+                                initialOffsetX = { direction * it / 5 },
+                                animationSpec = tween(260)
+                            ) + fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally(
+                                        targetOffsetX = { -direction * it / 5 },
+                                        animationSpec = tween(220)
+                                    ) + fadeOut(tween(190)))
+                        },
+                        label = "Favorites navigation"
+                    ) { destination ->
+                        if (destination == "backup") {
+                            BackupRestoreScreen(
+                                onBack = { showBackup = false }
+                            )
+                        } else if (destination == "storage") {
+                            CacheStorageScreen(
+                                onBack = { showStorage = false }
+                            )
+                        } else if (destination == "settings") {
+                            SettingsScreen(
+                                onBack = { showSettings = false },
+                                onOpenStorage = { showStorage = true },
+                                onOpenBackup = { showBackup = true }
+                            )
+                        } else if (destination == "favorites") {
+                            FavoritesScreen(
+                                songs = favorites,
+                                currentSong = playbackState.song,
+                                isPlaying = playbackState.isPlaying,
+                                onBack = { showFavorites = false },
+                                onSongSelected = playbackController::playOrPause,
+                                onPlayAll = {
+                                    playbackController.playCollection(favorites)
                                 }
-                            },
-                            onOpenFavorites = { showFavorites = true },
-                            onOpenSettings = {
-                                playerOpenRequest = 0
-                                showSettings = true
-                            },
-                            onSongSelected = playbackController::playOrPause
-                        )
+                            )
+                        } else {
+                            HomeScreen(
+                                song = playbackState.song,
+                                isPlaying = playbackState.isPlaying,
+                                positionMs = playbackState.positionMs,
+                                durationMs = playbackState.durationMs,
+                                onTogglePlayback = playbackController::togglePlayback,
+                                onOpenLibrary = {
+                                    selectedTab = RexyTab.Library
+                                },
+                                onOpenPlayer = {
+                                    if (playbackState.song != null) {
+                                        playerOpenRequest++
+                                    }
+                                },
+                                onOpenFavorites = { showFavorites = true },
+                                onOpenSettings = {
+                                    playerOpenRequest = 0
+                                    showStorage = false
+                                    showBackup = false
+                                    showSettings = true
+                                },
+                                onSongSelected = playbackController::playOrPause
+                            )
+                        }
                     }
+                    RexyTab.Discover -> DiscoverScreen(
+                        library = musicSongs.orEmpty(),
+                        permissionGranted = musicPermissionGranted,
+                        isLoading = musicLoading,
+                        hasError = musicReadFailed,
+                        onRequestMusicPermission = { musicPermissionLauncher.launch(musicPermission) },
+                        onSongSelected = playbackController::playOrPause,
+                        onPlayCollection = playbackController::playCollection
+                    )
+                    RexyTab.Search -> SearchScreen(
+                        songs = musicSongs.orEmpty(),
+                        permissionGranted = musicPermissionGranted,
+                        isLoading = musicLoading,
+                        hasError = musicReadFailed,
+                        onRequestMusicPermission = { musicPermissionLauncher.launch(musicPermission) },
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onSongSelected = playbackController::playOrPause
+                    )
+                    RexyTab.Library -> LibraryScreen(
+                        page = libraryPage,
+                        onPageChange = { libraryPage = it },
+                        currentSong = playbackState.song,
+                        isPlaying = playbackState.isPlaying,
+                        onPlayCollection = playbackController::playCollection,
+                        onSongSelected = playbackController::playOrPause
+                    )
                 }
-                RexyTab.Discover -> DiscoverScreen(
-                    library = musicSongs.orEmpty(),
-                    permissionGranted = musicPermissionGranted,
-                    isLoading = musicLoading,
-                    hasError = musicReadFailed,
-                    onRequestMusicPermission = { musicPermissionLauncher.launch(musicPermission) },
-                    onSongSelected = playbackController::playOrPause,
-                    onPlayCollection = playbackController::playCollection
-                )
-                RexyTab.Search -> SearchScreen(
-                    songs = musicSongs.orEmpty(),
-                    permissionGranted = musicPermissionGranted,
-                    isLoading = musicLoading,
-                    hasError = musicReadFailed,
-                    onRequestMusicPermission = { musicPermissionLauncher.launch(musicPermission) },
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    onSongSelected = playbackController::playOrPause
-                )
-                RexyTab.Library -> LibraryScreen(
-                    page = libraryPage,
-                    onPageChange = { libraryPage = it },
-                    currentSong = playbackState.song,
-                    isPlaying = playbackState.isPlaying,
-                    onPlayCollection = playbackController::playCollection,
-                    onSongSelected = playbackController::playOrPause
-                )
             }
         }
 
         // Floating navigation
-        if (!favoritesOpen && !showSettings) {
+        if (bottomBarVisible) {
             RexyBottomBar(
                 selectedTab = selectedTab,
                 onTabSelected = {
@@ -364,7 +426,7 @@ fun RexyApp() {
 
         // Shared mini-player / full-player surface
         AnimatedVisibility(
-            visible = playbackState.song != null && !showSettings,
+            visible = miniPlayerVisible,
             modifier = Modifier.fillMaxSize(),
             enter = fadeIn(tween(280)),
             exit = fadeOut(tween(180))
@@ -374,11 +436,13 @@ fun RexyApp() {
                 openRequest = playerOpenRequest,
                 onTogglePlayback = playbackController::togglePlayback,
                 onSeek = playbackController::seekTo,
+                readLyricPosition = playbackController::lyricPosition,
                 onSkipPrevious = playbackController::skipPrevious,
                 onSkipNext = playbackController::skipNext,
                 onQueueTrackSelected = playbackController::playFromQueue,
                 onQueueTrackMoved = playbackController::moveQueueTrack,
-                bottomBarVisible = !favoritesOpen && !showSettings,
+                onDetailedProgressChanged = onDetailedProgressChanged,
+                bottomBarVisible = bottomBarVisible,
                 modifier = Modifier.fillMaxSize()
             )
         }

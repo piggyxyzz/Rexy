@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.discover
 
+import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -149,7 +150,7 @@ fun DiscoverScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 210.dp)
+            .padding(bottom = LocalRexyBottomClearance.current)
     ) {
         Spacer(Modifier.height(12.dp))
 

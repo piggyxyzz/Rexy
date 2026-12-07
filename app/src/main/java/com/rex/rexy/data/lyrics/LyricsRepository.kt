@@ -1,9 +1,16 @@
-
 package com.rex.rexy.data.lyrics
 
 import android.content.Context
 import android.net.Uri
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.LocalSongReader
+import com.rex.rexy.data.local.LyricsEntry
+import com.rex.rexy.data.local.LegacyImport
+import com.rex.rexy.data.local.RexyDatabase
+import com.rex.rexy.data.local.SongKey
+import com.rex.rexy.data.local.stableKey
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,96 +54,250 @@ object LyricsRepository {
     )
 
     private const val PREFS = "rexy_lyrics"
-    suspend fun savedEntries(
-        context: Context
-    ): List<SavedLyricsEntry> = withContext(Dispatchers.IO) {
+    private const val IMPORT = "lyrics:room-v1"
+    private const val FETCHED = "fetched"
+    private const val USER = "user"
+    private const val EMBEDDED = "embedded"
+    private val lock = Mutex()
 
-        val prefs = context.getSharedPreferences(
-            PREFS,
-            Context.MODE_PRIVATE
-        )
+    private fun normalized(value: String) = SongKey.normalize(value)
 
-        prefs.all.mapNotNull { (key, value) ->
-            val raw = value as? String
-                ?: return@mapNotNull null
+    private fun matches(entry: LyricsEntry, song: LocalSong): Boolean =
+        (if (entry.legacyUri != null) {
+            val rawTags = entry.songKey.removePrefix("legacy:")
+                .substringAfter("|").substringBeforeLast("|")
+            normalized(rawTags) == normalized("${song.title}|${song.artist}")
+        } else {
+            normalized(entry.title) == normalized(song.title) &&
+                normalized(entry.artist) == normalized(song.artist)
+        }) &&
+            (entry.durationMs <= 0L ||
+                kotlin.math.abs(entry.durationMs - song.durationMs) <= 1000L)
 
-            try {
-                val json = JSONObject(raw)
-                val result = decode(json)
-
-                if (
-                    result !is LyricsResult.Synced &&
-                    result !is LyricsResult.Plain
-                ) {
-                    return@mapNotNull null
-                }
-
-                val metadata = key
-                    .substringAfter("|")
-                    .substringBeforeLast("|")
-
-                SavedLyricsEntry(
-                    songUri = key.substringBefore("|"),
-                    title = json.optString(
-                        "trackName",
-                        metadata.substringBefore("|")
-                    ),
-                    artist = json.optString(
-                        "artistName",
-                        metadata.substringAfter("|", "Unknown artist")
-                    ),
-                    isSynced = result is LyricsResult.Synced,
-                    sizeBytes = raw.toByteArray(
-                        Charsets.UTF_8
-                    ).size.toLong(),
-                    cacheKeys = listOf(key)
-                )
-            } catch (_: Exception) {
-                null
-            }
-        }.groupBy { it.songUri }
-            .values
-            .map { entries ->
-                val preferred = entries.firstOrNull {
-                    it.isSynced
-                } ?: entries.first()
-
-                preferred.copy(
-                    sizeBytes = entries.sumOf {
-                        it.sizeBytes
-                    },
-                    cacheKeys = entries.flatMap {
-                        it.cacheKeys
-                    }
-                )
-            }
-            .sortedBy { it.title.lowercase() }
+    private fun resolve(entry: LyricsEntry, library: List<LocalSong>): LocalSong? {
+        val candidates = library.filter { matches(entry, it) }
+        // Prefer the original local URI only after validating its metadata.
+        candidates.firstOrNull { it.uri.toString() == entry.legacyUri }?.let { return it }
+        val exactAlbum = candidates.filter { normalized(it.album) == normalized(entry.album) }
+        return exactAlbum.distinctBy { it.stableKey }.singleOrNull()
+            ?: candidates.distinctBy { it.stableKey }.singleOrNull()
     }
 
-    suspend fun deleteSavedLyrics(
-        context: Context,
-        entry: SavedLyricsEntry
-    ) = withContext(Dispatchers.IO) {
-        val editor = context.getSharedPreferences(
-            PREFS,
-            Context.MODE_PRIVATE
-        ).edit()
+    private fun LyricsEntry.forSong(song: LocalSong) = copy(
+        songKey = song.stableKey,
+        title = song.title,
+        artist = song.artist,
+        album = song.album,
+        durationMs = song.durationMs,
+        legacyUri = null
+    )
 
-        entry.cacheKeys.forEach { key ->
-            editor.remove(key)
+    private fun parseLegacy(key: String, raw: String): LyricsEntry? {
+        return try {
+            val json = JSONObject(raw)
+            val result = decode(json)
+            if (result !is LyricsResult.Synced && result !is LyricsResult.Plain) return null
+            val uri = key.substringBefore("|")
+            val metadata = key.substringAfter("|").substringBeforeLast("|")
+            // Prefer local tags in the old cache key; LRCLIB tags may differ.
+            // For ambiguous delimiter-containing tags, preserve the row for recovery.
+            val title = if (metadata.count { it == '|' } == 1) metadata.substringBefore("|")
+                else json.optString("trackName", metadata.substringBefore("|"))
+            val artist = if (metadata.count { it == '|' } == 1) metadata.substringAfter("|", "")
+                else json.optString("artistName", metadata.substringAfter("|", ""))
+            if (uri.isBlank() || title.isBlank() || artist.isBlank()) return null
+            LyricsEntry(
+                songKey = "legacy:$key",
+                source = FETCHED,
+                title = title,
+                artist = artist,
+                album = json.optString("albumName", "Unknown album"),
+                durationMs = key.substringAfterLast("|").toLongOrNull() ?: 0L,
+                payload = raw,
+                isSynced = result is LyricsResult.Synced,
+                legacyUri = uri
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readLibrary(context: Context): List<LocalSong> = try {
+        LocalSongReader.read(context)
+    } catch (e: Exception) {
+        android.util.Log.w("RexyLyrics", "Library unavailable for lyrics migration", e)
+        emptyList()
+    }
+
+    // All callers use the IO dispatcher and the mutex. Import is atomic; old
+    // preferences are retained as a recovery copy, never read after import.
+    private fun database(context: Context): RexyDatabase {
+        val db = RexyDatabase.create(context)
+        if (db.collections().importCount(IMPORT) == 0) {
+            val library = readLibrary(context)
+            val old = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .all.entries.sortedBy { it.key }
+                .mapNotNull { (key, value) -> (value as? String)?.let { parseLegacy(key, it) } }
+            db.runInTransaction(Runnable {
+                if (db.collections().importCount(IMPORT) == 0) {
+                    old.forEach { entry -> db.lyrics().insert(entry) }
+                    reconcile(db, library)
+                    db.collections().markImported(LegacyImport(IMPORT))
+                }
+            })
+        }
+        return db
+    }
+
+    private fun reconcile(db: RexyDatabase, library: List<LocalSong>) {
+        if (library.isEmpty()) return
+        val dao = db.lyrics()
+        // Prefer a synced copy if old preferences held several versions.
+        dao.unresolved().sortedWith(compareByDescending<LyricsEntry> { it.isSynced }
+            .thenBy { it.songKey }).forEach { entry ->
+            val song = resolve(entry, library) ?: return@forEach
+            val existing = dao.forSong(song.stableKey).firstOrNull { it.source == FETCHED }
+            if (existing == null) {
+                dao.insert(entry.forSong(song))
+            }
+            // Other versions remain in the original preferences recovery copy.
+            // Do not keep active duplicates that could resurrect after deletion.
+            dao.removeDownloaded(entry.songKey)
+        }
+    }
+
+    private fun canonicalSong(context: Context, song: LocalSong): LocalSong? {
+        val current = try {
+            LocalSongReader.readById(context, song.id)
+        } catch (_: Exception) {
+            null
+        }
+        return current?.takeIf {
+            it.uri == song.uri &&
+                normalized(it.title) == normalized(song.title) &&
+                normalized(it.artist) == normalized(song.artist) &&
+                (song.durationMs <= 0L ||
+                    kotlin.math.abs(it.durationMs - song.durationMs) <= 1000L)
+        }
+    }
+
+    private fun preferred(db: RexyDatabase, songKey: String, refresh: Boolean): LyricsResult? =
+        db.lyrics().forSong(songKey)
+            .sortedBy { when (it.source) { USER -> 0; EMBEDDED -> 1; FETCHED -> 2; else -> 3 } }
+            .firstNotNullOfOrNull { entry ->
+                if (refresh && entry.source == FETCHED) null
+                else try {
+                    decode(JSONObject(entry.payload)).takeIf {
+                        it is LyricsResult.Synced || it is LyricsResult.Plain
+                    }
+                } catch (_: Exception) { null }
+            }
+
+    // Include old lyrics even if the user has never opened the Lyrics screen.
+    suspend fun prepareForBackup(context: Context) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val db = database(context)
+            if (db.lyrics().unresolved().isNotEmpty()) {
+                val library = readLibrary(context)
+                db.runInTransaction(Runnable { reconcile(db, library) })
+            }
+        }
+    }
+
+    suspend fun savedEntries(context: Context): List<SavedLyricsEntry> =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val db = database(context)
+                if (db.lyrics().unresolved().isNotEmpty()) {
+                    val library = readLibrary(context)
+                    db.runInTransaction(Runnable { reconcile(db, library) })
+                }
+                db.lyrics().downloaded().map { entry ->
+                    SavedLyricsEntry(
+                        songUri = entry.songKey,
+                        title = entry.title,
+                        artist = entry.artist,
+                        isSynced = entry.isSynced,
+                        sizeBytes = entry.payload.toByteArray(Charsets.UTF_8).size.toLong(),
+                        cacheKeys = listOf(entry.songKey)
+                    )
+                }.sortedBy { it.title.lowercase() }
+            }
         }
 
-        editor.apply()
+    suspend fun deleteSavedLyrics(context: Context, entry: SavedLyricsEntry) =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val db = database(context)
+                db.runInTransaction(Runnable {
+                    entry.cacheKeys.forEach { db.lyrics().removeDownloaded(it) }
+                })
+            }
+        }
+
+    suspend fun clearSavedLyrics(context: Context) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            database(context).lyrics().clearDownloaded()
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        }
     }
 
-    suspend fun clearSavedLyrics(
-        context: Context
-    ) = withContext(Dispatchers.IO) {
-        context.getSharedPreferences(
-            PREFS,
-            Context.MODE_PRIVATE
-        ).edit().clear().apply()
-    }
+    // Drafts are separate from saved lyrics. A draft never replaces playable lyrics.
+    private const val DRAFT_PREFS = "rexy_lyrics_sync_drafts"
+
+    internal suspend fun readSyncDraft(context: Context, song: LocalSong): LyricsSyncDraft? =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val current = canonicalSong(context, song) ?: error("Song is unavailable.")
+                val raw = context.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)
+                    .getString(current.stableKey, null) ?: return@withLock null
+                val json = JSONObject(raw)
+                val texts = json.getJSONArray("text")
+                val times = json.getJSONArray("times")
+                require(texts.length() == times.length() && texts.length() in 1..2000)
+                LyricsSyncDraft(List(texts.length()) { texts.getString(it) },
+                    List(times.length()) { if (times.isNull(it)) null else times.getLong(it) })
+            }
+        }
+
+    internal suspend fun keepSyncDraft(context: Context, song: LocalSong, draft: LyricsSyncDraft) =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val current = canonicalSong(context, song) ?: error("Song is unavailable.")
+                val texts = org.json.JSONArray()
+                val times = org.json.JSONArray()
+                draft.text.forEach { texts.put(it) }
+                draft.times.forEach { times.put(it ?: JSONObject.NULL) }
+                val raw = JSONObject().put("text", texts).put("times", times).toString()
+                check(context.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)
+                    .edit().putString(current.stableKey, raw).commit()) { "Could not save draft." }
+            }
+        }
+
+    internal suspend fun saveUserSync(context: Context, song: LocalSong, draft: LyricsSyncDraft): LyricsResult.Synced =
+        withContext(Dispatchers.IO) {
+            // Migrate old timing before resetting it, so an old offset cannot reappear.
+            LyricsTimingStore.prepare(context)
+            lock.withLock {
+                val current = canonicalSong(context, song) ?: error("Song is unavailable.")
+                val lines = draft.lines()
+                require(lines.all { it.timeMs <= current.durationMs }) { "A timestamp exceeds the song duration." }
+                val raw = JSONObject().put("syncedLyrics", encodeLrc(lines))
+                    .put("plainLyrics", draft.text.joinToString("\n")).toString()
+                require(raw.length <= 512_000 && isValidBackupPayload(raw, true)) { "Lyrics are too large or invalid." }
+                val db = database(context)
+                db.runInTransaction(Runnable {
+                    // User-authored timing is absolute. Reset the separate adjustment
+                    // atomically; downloaded/embedded lyric rows are untouched.
+                    db.lyrics().put(LyricsEntry(current.stableKey, USER, current.title,
+                        current.artist, current.album, current.durationMs, raw, true, null))
+                    db.lyricsTiming().put(com.rex.rexy.data.local.LyricsTimingEntry(current.stableKey, 0))
+                })
+                context.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)
+                    .edit().remove(current.stableKey).apply()
+                LyricsResult.Synced(lines)
+            }
+        }
 
     private val timestamp = Regex(
         """\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?]"""
@@ -181,6 +342,14 @@ object LyricsRepository {
             .toList()
     }
 
+    internal fun isValidBackupPayload(raw: String, isSynced: Boolean): Boolean = try {
+        when (decode(JSONObject(raw))) {
+            is LyricsResult.Synced -> isSynced
+            is LyricsResult.Plain -> !isSynced
+            else -> false
+        }
+    } catch (_: Exception) { false }
+
     private fun decode(json: JSONObject): LyricsResult {
         if (json.optBoolean("instrumental")) {
             return LyricsResult.Unavailable(
@@ -223,23 +392,16 @@ object LyricsRepository {
         allowNetwork: Boolean = true
     ): LyricsResult = withContext(Dispatchers.IO) {
 
-        val prefs = context.getSharedPreferences(
-            PREFS,
-            Context.MODE_PRIVATE
-        )
-
-        val cacheKey =
-            "${song.uri}|${song.title}|${song.artist}|$durationMs"
-
-        prefs.getString(cacheKey, null)
-            ?.takeUnless { forceRefresh }
-            ?.let { cached ->
-            try {
-                return@withContext decode(JSONObject(cached))
-            } catch (_: Exception) {
-                prefs.edit().remove(cacheKey).apply()
+        val canonical = canonicalSong(context, song)
+        val cached = lock.withLock {
+            val db = database(context)
+            if (canonical != null && db.lyrics().unresolved().any { matches(it, canonical) }) {
+                val library = readLibrary(context)
+                db.runInTransaction(Runnable { reconcile(db, library) })
             }
+            canonical?.let { preferred(db, it.stableKey, forceRefresh && allowNetwork) }
         }
+        if (cached != null) return@withContext cached
 
         // Cached lyrics are available in both fetching modes.
         if (!allowNetwork) {
@@ -299,9 +461,27 @@ object LyricsRepository {
                         result is LyricsResult.Synced ||
                         result is LyricsResult.Plain
                     ) {
-                        prefs.edit()
-                            .putString(cacheKey, body)
-                            .apply()
+                        // Keep user/embedded rows untouched. If full library metadata
+                        // is unavailable, show the result without inventing a portable key.
+                        if (canonical != null) {
+                            lock.withLock {
+                                val db = database(context)
+                                db.lyrics().put(
+                                    LyricsEntry(
+                                        songKey = canonical.stableKey,
+                                        source = FETCHED,
+                                        title = canonical.title,
+                                        artist = canonical.artist,
+                                        album = canonical.album,
+                                        durationMs = canonical.durationMs,
+                                        payload = body,
+                                        isSynced = result is LyricsResult.Synced,
+                                        legacyUri = null
+                                    )
+                                )
+                                preferred(db, canonical.stableKey, false)
+                            }?.let { return@withContext it }
+                        }
                     }
 
                     result

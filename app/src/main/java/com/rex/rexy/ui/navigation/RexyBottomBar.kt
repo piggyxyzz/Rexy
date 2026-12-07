@@ -106,7 +106,7 @@ fun RexyBottomBar(
     BoxWithConstraints(
         modifier = modifier
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(horizontal = 20.dp, vertical = RexyBottomChrome.navigationOuterPadding)
             .fillMaxWidth()
             .shadow(
                 elevation = 8.dp,
@@ -120,7 +120,7 @@ fun RexyBottomBar(
                 brush = edgeHighlight,
                 shape = shellShape
             )
-            .padding(6.dp)
+            .padding(RexyBottomChrome.navigationInnerPadding)
     ) {
         val tabs = RexyTab.entries
         val tabWidth = maxWidth / tabs.size
@@ -195,7 +195,7 @@ fun RexyBottomBar(
             modifier = Modifier
                 .offset(x = indicatorOffset)
                 .width(tabWidth)
-                .height(48.dp)
+                .height(RexyBottomChrome.navigationTabHeight)
                 .clip(RoundedCornerShape(24.dp))
                 .background(
                     colors.onSurface.copy(
@@ -317,7 +317,7 @@ fun RexyBottomBar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(RexyBottomChrome.navigationTabHeight)
                         .clip(RoundedCornerShape(24.dp))
                         .indication(
                             interactionSource = tapFeedback,

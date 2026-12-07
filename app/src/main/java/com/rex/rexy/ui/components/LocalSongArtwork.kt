@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -51,9 +52,13 @@ fun LocalSongArtwork(
 
     val artworkContent: @Composable (Bitmap?) -> Unit = { bitmap ->
 
-        if (bitmap != null) {
+        val imageBitmap = remember(bitmap) {
+            bitmap?.asImageBitmap()
+        }
+
+        if (imageBitmap != null) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = imageBitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -84,18 +89,18 @@ fun LocalSongArtwork(
         }
     }
 
-if (animateArtwork) {
-    Crossfade(
-        targetState = artwork,
-        modifier = modifier,
-        animationSpec = tween(durationMillis = 280),
-        label = "Local song artwork"
-    ) { bitmap ->
-        artworkContent(bitmap)
+    if (animateArtwork) {
+        Crossfade(
+            targetState = artwork,
+            modifier = modifier,
+            animationSpec = tween(durationMillis = 280),
+            label = "Local song artwork"
+        ) { bitmap ->
+            artworkContent(bitmap)
+        }
+    } else {
+        Box(modifier = modifier) {
+            artworkContent(artwork)
+        }
     }
-} else {
-    Box(modifier = modifier) {
-        artworkContent(artwork)
-    }
-}
 }
