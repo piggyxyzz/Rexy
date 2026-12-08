@@ -3,91 +3,47 @@ package com.rex.rexy.data.local
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
-import android.net.Uri
 import android.util.LruCache
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import java.lang.ref.WeakReference
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
-/** Shared artwork and accent lookup for Home and Now Playing. */
+/** Accent entries survive thumbnail eviction and are shared by every atmosphere. */
 internal object ArtworkColorRepository {
-    private const val MAX_COLORS = 256
+    private data class Accent(val color: Color?)
+    private val colors = LruCache<LocalArtworkReader.Source, Accent>(1024)
+    private val workers = Semaphore(1)
+    private val flights = ArtworkFlights<Pair<LocalArtworkReader.Source, Long>, Color?>(
+        CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    ) { LocalArtworkReader.count(LocalArtworkReader.Diagnostic.SharedRequest) }
+    @Volatile private var generation = 0L
 
-    private data class CachedAccent(
-        val artwork: WeakReference<Bitmap>,
-        val generationId: Int,
-        val color: Color?
-    )
-
-    private val colors = LruCache<String, CachedAccent>(MAX_COLORS)
-
-    private val locks = Array(32) { Mutex() }
-
-    suspend fun load(
-        context: Context,
-        uri: Uri
-    ): Pair<Bitmap?, Color?> {
-        val key = uri.toString()
-        val lock = locks[(key.hashCode() and Int.MAX_VALUE) % locks.size]
-
-        // Load artwork and check the existing accent cache.
-        val (artwork, generationId) = lock.withLock {
-            val bitmap = LocalArtworkReader.load(
-                context.applicationContext,
-                uri
-            ) ?: return Pair(null, null)
-
-            val generation = bitmap.generationId
-            val cached = colors.get(key)
-
-            if (
-                cached != null &&
-                cached.artwork.get() === bitmap &&
-                cached.generationId == generation
-            ) {
-                return Pair(bitmap, cached.color)
+    suspend fun load(context: Context, song: LocalSong): Color? {
+        val source = LocalArtworkReader.resolve(
+            context, LocalArtworkReader.Source(song.uri, song.artworkRevision)
+        )
+        if (source.revision != null) colors.get(source)?.let { return it.color }
+        val epoch = generation
+        return flights.load(source to epoch) work@{
+            colors.get(source)?.let { return@work it.color }
+            val bitmap = LocalArtworkReader.load(context, source, 128) ?: return@work null
+            val color = workers.withPermit {
+                LocalArtworkReader.count(LocalArtworkReader.Diagnostic.AccentAnalysis)
+                extractAlbumColor(bitmap)
             }
-
-            bitmap to generation
-        }
-
-        // Perform CPU-intensive extraction outside the mutex.
-        val accent = withContext(Dispatchers.Default) {
-            extractAlbumColor(artwork)
-        }
-
-        // Recheck the cache before publishing the result.
-        return lock.withLock {
-            val cached = colors.get(key)
-
-            if (
-                cached != null &&
-                cached.artwork.get() === artwork &&
-                cached.generationId == generationId
-            ) {
-                return@withLock Pair(artwork, cached.color)
+            synchronized(colors) {
+                if (source.revision != null && epoch == generation) colors.put(source, Accent(color))
             }
-
-            // Avoid replacing a newer cached artwork's accent.
-            if (
-                LocalArtworkReader.cached(uri) === artwork &&
-                artwork.generationId == generationId
-            ) {
-                colors.put(
-                    key,
-                    CachedAccent(
-                        WeakReference(artwork),
-                        generationId,
-                        accent
-                    )
-                )
-            }
-
-            Pair(artwork, accent)
+            color
         }
+    }
+
+    fun clear() = synchronized(colors) {
+        generation++
+        colors.evictAll()
     }
 }
 
@@ -103,7 +59,6 @@ private fun extractAlbumColor(bitmap: Bitmap?): Color? {
 
     if (width <= 0 || height <= 0) return null
 
-    // Read bitmap pixels in a single operation.
     val pixels = IntArray(width * height)
 
     bitmap.getPixels(

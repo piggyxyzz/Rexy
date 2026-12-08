@@ -16,7 +16,7 @@ object LocalSongReader {
         MediaStore.Audio.Media.DURATION,
         MediaStore.Audio.Media.ALBUM,
         MediaStore.Audio.Media.ALBUM_ID
-    )
+    ) + artworkRevisionColumns
 
     fun read(context: Context): List<LocalSong> {
         return query(
@@ -48,6 +48,7 @@ object LocalSongReader {
         sortOrder: String?
     ): List<LocalSong> {
         val songs = mutableListOf<LocalSong>()
+        val artworkVersion = artworkStoreVersion(context)
 
         context.contentResolver.query(
             collection,
@@ -110,7 +111,8 @@ object LocalSongReader {
                                 it.isNotBlank() && it != "<unknown>"
                             }
                             ?: "Unknown album",
-                        albumId = cursor.getLong(albumIdColumn)
+                        albumId = cursor.getLong(albumIdColumn),
+                        artworkRevision = cursor.artworkRevision(artworkVersion)
                     )
                 )
             }

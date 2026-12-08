@@ -20,7 +20,7 @@ import java.util.Locale
 import java.util.concurrent.Callable
 import kotlin.coroutines.coroutineContext
 
-/** Reads v1 and v2 interchange formats. No database writes are made during inspection. */
+/** Reads v1 through v3 interchange formats. No database writes are made during inspection. */
 object RexyBackupRestorer {
     private const val MAX_BYTES = 16L * 1024 * 1024
     private const val MAX_ROWS = 100_000
@@ -191,8 +191,16 @@ object RexyBackupRestorer {
             val id = row.str("id", 128, false)
             val created = row.num("createdAtMs", max = MAX_TIME)
             val updated = row.num("updatedAtMs", min = created, max = MAX_TIME)
+            val position = if (version >= 3L && row["playbackPositionMs"] != null) {
+                row.num("playbackPositionMs")
+            } else null
+            val lyric = if (version >= 3L && row["lyricText"] != null) {
+                require(position != null) { "A lyric association requires a playback position." }
+                row.str("lyricText", SongMemoryStore.MAX_LYRIC, false)
+            } else null
             SongMemory(id, s.key, s.title, s.artist, s.album, s.durationMs,
-                row.str("text", SongMemoryStore.MAX_TEXT, false), created, updated)
+                row.str("text", SongMemoryStore.MAX_TEXT, blank = position != null),
+                created, updated, position, lyric)
         }.unique("song memory") { it.id } else emptyList()
         val settings = obj(root["settings"])
         val searches = settings.array("recentSearches").map {

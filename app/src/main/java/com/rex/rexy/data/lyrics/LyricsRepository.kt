@@ -212,13 +212,13 @@ object LyricsRepository {
                     val library = readLibrary(context)
                     db.runInTransaction(Runnable { reconcile(db, library) })
                 }
-                db.lyrics().downloaded().map { entry ->
+                db.lyrics().downloadedMetadata().map { entry ->
                     SavedLyricsEntry(
                         songUri = entry.songKey,
                         title = entry.title,
                         artist = entry.artist,
                         isSynced = entry.isSynced,
-                        sizeBytes = entry.payload.toByteArray(Charsets.UTF_8).size.toLong(),
+                        sizeBytes = entry.sizeBytes,
                         cacheKeys = listOf(entry.songKey)
                     )
                 }.sortedBy { it.title.lowercase() }

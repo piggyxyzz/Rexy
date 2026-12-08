@@ -2,26 +2,19 @@ package com.rex.rexy.ui.player
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,12 +22,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.rex.rexy.R
+import com.rex.rexy.ui.components.LocalSongArtwork
 import com.rex.rexy.playback.PlaybackUiState
 
 @Composable
@@ -81,24 +72,11 @@ fun RexyMiniPlayer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(
-                            colors.onSurface.copy(alpha = 0.1f)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(
-                            R.drawable.baseline_library_music_24
-                        ),
-                        contentDescription = null,
-                        tint = colors.onSurface,
-                        modifier = Modifier.size(23.dp)
-                    )
-                }
+                LocalSongArtwork(
+                    song = song,
+                    iconSize = 23.dp,
+                    modifier = Modifier.size(44.dp).clip(CircleShape)
+                )
 
                 Crossfade(
                     targetState = song,
@@ -125,28 +103,7 @@ fun RexyMiniPlayer(
                     }
                 }
 
-                val interactionSource = remember {
-                    MutableInteractionSource()
-                }
-
-                val pressed by interactionSource.collectIsPressedAsState()
-
-                val buttonScale by animateFloatAsState(
-                    targetValue = if (pressed) 0.86f else 1f,
-                    animationSpec = spring(
-                        stiffness = Spring.StiffnessMedium
-                    ),
-                    label = "Play button press"
-                )
-
-                IconButton(
-                    onClick = onTogglePlayback,
-                    interactionSource = interactionSource,
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = buttonScale
-                        scaleY = buttonScale
-                    }
-                ) {
+                RexyTransportButton(onClick = onTogglePlayback) {
                     RexyPlayPauseIcon(state.isPlaying)
                 }
             }

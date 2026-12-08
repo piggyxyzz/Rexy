@@ -16,6 +16,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlin.math.abs
 
 /** A snapshot of layout and mode, not of per-frame animation state. */
 internal data class PlayerGestureConfig(
@@ -35,10 +36,11 @@ internal data class PlayerGestureConfig(
 
 /** The host owns the visual state and playback; detectors emit gesture events. */
 internal data class PlayerGestureCallbacks(
+    val expansionInMotion: () -> Boolean,
     val readyForExpandedGesture: () -> Boolean,
     val onExpansionStart: () -> Float,
     val onExpansionChange: (Float) -> Unit,
-    val onExpansionEnd: (Boolean, Boolean) -> Unit,
+    val onExpansionEnd: (Boolean, Boolean, Float) -> Unit,
     val onTrackStart: (Boolean, Float) -> Unit,
     val onTrackChange: (Boolean, Float, Float) -> Unit,
     val onTrackEnd: (Boolean, PlayerTrackDirection?) -> Unit,
@@ -78,29 +80,27 @@ private suspend fun PointerInputScope.detectMiniExpansion(
     callbacks: () -> PlayerGestureCallbacks
 ) {
     var active = false
-    var totalY = 0f
     var progress = 0f
+    var startProgress = 0f
+    var tracker = ExpansionVelocityTracker()
 
     fun finish(completed: Boolean) {
         if (!active) return
         active = false
-        callbacks().onExpansionEnd(
-            PlayerGesturePolicy.expansionTarget(
-                totalY, progress, config.expansionThreshold, completed, false
-            ), completed
-        )
+        finishExpansion(config, callbacks(), startProgress, progress, tracker, completed)
     }
 
     try {
         detectVerticalDragGestures(
             onDragStart = {
-                totalY = 0f
+                tracker = ExpansionVelocityTracker()
                 progress = callbacks().onExpansionStart()
+                startProgress = progress
                 active = true
             },
             onVerticalDrag = { change, amount ->
+                tracker.addDelta(change.uptimeMillis, change.previousUptimeMillis, change.positionChange().y)
                 change.consume()
-                totalY += amount
                 progress = PlayerGesturePolicy.expansionDelta(progress, amount, config.expansionTravel)
                 callbacks().onExpansionChange(progress)
             },
@@ -152,7 +152,8 @@ private suspend fun PointerInputScope.detectExpandedPlayerGestures(
 ) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        if (!callbacks().readyForExpandedGesture()) return@awaitEachGesture
+        val regrabbing = callbacks().expansionInMotion()
+        if (!regrabbing && !callbacks().readyForExpandedGesture()) return@awaitEachGesture
 
         val onArtwork = !config.lyricsOpen && config.artworkBounds.containsInclusive(down.position)
         val onGrabber = config.grabberBounds.containsInclusive(down.position)
@@ -162,9 +163,13 @@ private suspend fun PointerInputScope.detectExpandedPlayerGestures(
         var firstDelta = Offset.Zero
         var selectedMode: PlayerGestureMode? = null
         val dragStart = awaitTouchSlopOrCancellation(down.id) { change, overSlop ->
-            val mode = PlayerGesturePolicy.classify(
-                config.lyricsOpen, onArtwork, onGrabber, overSlop.x, overSlop.y
-            )
+            val mode = if (regrabbing) {
+                PlayerGestureMode.PlayerExpansion.takeIf { abs(overSlop.y) >= abs(overSlop.x) }
+            } else {
+                PlayerGesturePolicy.classify(
+                    config.lyricsOpen, onArtwork, onGrabber, overSlop.x, overSlop.y
+                )
+            }
             // Claim only a supported gesture. Child scrolling remains available otherwise.
             if (mode != null) {
                 selectedMode = mode
@@ -177,6 +182,8 @@ private suspend fun PointerInputScope.detectExpandedPlayerGestures(
         var totalY = 0f
         var trackDrag = 0f
         var expansionProgress = 0f
+        var expansionStart = 0f
+        val expansionTracker = ExpansionVelocityTracker()
         var completed = false
         val initialLyrics = if (config.lyricsOpen) 1f else 0f
         val tracker = if (mode == PlayerGestureMode.LyricsTransition) {
@@ -190,7 +197,14 @@ private suspend fun PointerInputScope.detectExpandedPlayerGestures(
         when (mode) {
             PlayerGestureMode.TrackSwipe -> callbacks().onTrackStart(true, down.position.x)
             PlayerGestureMode.LyricsTransition -> callbacks().onLyricsStart(initialLyrics)
-            PlayerGestureMode.PlayerExpansion -> expansionProgress = callbacks().onExpansionStart()
+            PlayerGestureMode.PlayerExpansion -> {
+                expansionProgress = callbacks().onExpansionStart()
+                expansionStart = expansionProgress
+                expansionTracker.addDelta(
+                    dragStart.uptimeMillis, down.uptimeMillis,
+                    dragStart.position.y - down.position.y
+                )
+            }
         }
 
         fun applyDelta(delta: Offset, fingerX: Float) {
@@ -218,6 +232,9 @@ private suspend fun PointerInputScope.detectExpandedPlayerGestures(
                 tracker?.addPosition(change.uptimeMillis, change.position)
                 lastSample = change.uptimeMillis
                 val delta = change.positionChange()
+                if (mode == PlayerGestureMode.PlayerExpansion) {
+                    expansionTracker.addDelta(change.uptimeMillis, change.previousUptimeMillis, delta.y)
+                }
                 change.consume()
                 applyDelta(delta, change.position.x)
             }
@@ -233,13 +250,46 @@ private suspend fun PointerInputScope.detectExpandedPlayerGestures(
                     } else 0f
                     callbacks().onLyricsEnd(open, PlayerGesturePolicy.lyricsVelocity(velocity, open))
                 }
-                PlayerGestureMode.PlayerExpansion -> callbacks().onExpansionEnd(
-                    PlayerGesturePolicy.expansionTarget(
-                        totalY, expansionProgress, config.expansionThreshold, completed, true
-                    ), completed
+                PlayerGestureMode.PlayerExpansion -> finishExpansion(
+                    config, callbacks(), expansionStart, expansionProgress, expansionTracker, completed
                 )
             }
         }
+    }
+}
+
+private fun finishExpansion(
+    config: PlayerGestureConfig,
+    callbacks: PlayerGestureCallbacks,
+    startProgress: Float,
+    progress: Float,
+    tracker: ExpansionVelocityTracker,
+    completed: Boolean
+) {
+    val velocity = if (completed) tracker.velocity(config.expansionTravel) else 0f
+    val target = PlayerGesturePolicy.expansionTarget(
+        startProgress, progress, config.expansionThreshold / config.expansionTravel, velocity
+    )
+    callbacks.onExpansionEnd(target, completed, velocity)
+}
+
+// Integrating deltas keeps the velocity independent of the moving surface's origin.
+private class ExpansionVelocityTracker {
+    private val tracker = VelocityTracker()
+    private var distance = 0f
+    private var lastSample: Long? = null
+
+    fun addDelta(time: Long, previousTime: Long, deltaY: Float) {
+        if (lastSample == null) tracker.addPosition(previousTime, Offset.Zero)
+        distance += deltaY
+        tracker.addPosition(time, Offset(0f, distance))
+        lastSample = time
+    }
+
+    fun velocity(travel: Float): Float {
+        val time = lastSample ?: return 0f
+        if (SystemClock.uptimeMillis() - time > 100L) return 0f
+        return PlayerGesturePolicy.expansionVelocity(tracker.calculateVelocity().y, travel)
     }
 }
 

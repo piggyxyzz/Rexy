@@ -1,6 +1,22 @@
 package com.rex.rexy.data.settings
 
 import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+enum class Appearance(val preferenceValue: String) {
+    System("system"),
+    Light("light"),
+    Dark("dark");
+
+    fun resolveDark(systemDark: Boolean): Boolean = when (this) {
+        System -> systemDark
+        Light -> false
+        Dark -> true
+    }
+}
 
 object RexySettings {
 
@@ -17,6 +33,29 @@ object RexySettings {
             PREFS,
             Context.MODE_PRIVATE
         )
+
+    private const val APPEARANCE = "appearance"
+
+    private fun SharedPreferences.readAppearance(): Appearance {
+        val value = getString(APPEARANCE, null)
+        return Appearance.entries.firstOrNull { it.preferenceValue == value } ?: Appearance.System
+    }
+
+    fun appearance(context: Context): Appearance = preferences(context).readAppearance()
+
+    fun observeAppearance(context: Context) = callbackFlow {
+        val prefs = preferences(context)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == APPEARANCE || key == null) trySend(prefs.readAppearance())
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        trySend(prefs.readAppearance())
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.distinctUntilChanged()
+
+    fun setAppearance(context: Context, appearance: Appearance) {
+        preferences(context).edit().putString(APPEARANCE, appearance.preferenceValue).apply()
+    }
 
     fun autoFetchLyrics(context: Context): Boolean {
         return preferences(context)

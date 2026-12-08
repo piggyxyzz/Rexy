@@ -238,7 +238,6 @@ class RexyPlaybackService : MediaSessionService() {
             }
             (player as? ExoPlayer)?.let { RexySleepTimer.detach(it) }
             playEventTracker?.let {
-                // Log the in-progress listen before the player goes away.
                 it.flush()
                 player.removeListener(it)
             }

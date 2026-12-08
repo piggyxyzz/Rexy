@@ -32,17 +32,25 @@ internal object PlayerGesturePolicy {
     fun expansionDelta(progress: Float, deltaY: Float, travel: Float): Float =
         (progress - deltaY / travel).coerceIn(0f, 1f)
 
+    fun expansionVelocity(velocityY: Float, travel: Float): Float =
+        (-velocityY / travel).coerceIn(-4f, 4f)
+
     fun expansionTarget(
-        totalY: Float,
+        startProgress: Float,
         progress: Float,
         threshold: Float,
-        completed: Boolean,
-        initiallyExpanded: Boolean
-    ): Boolean = when {
-        !completed -> initiallyExpanded
-        totalY < -threshold -> true
-        totalY > threshold -> false
-        else -> progress >= 0.5f
+        velocity: Float
+    ): Boolean {
+        // Project only a short distance so a flick can finish a deliberate move.
+        val projected = (progress + velocity * 0.12f).coerceIn(0f, 1f)
+        val displacement = projected - startProgress
+        return when {
+            projected == 0f -> false
+            projected == 1f -> true
+            displacement >= threshold -> true
+            displacement <= -threshold -> false
+            else -> projected >= 0.5f
+        }
     }
 
     fun trackDelta(drag: Float, deltaX: Float, limit: Float): Float =

@@ -30,8 +30,7 @@ class RexyPlaybackController(context: Context) {
 
     private var controller: MediaController? = null
     private var released = false
-    private var pendingSelection:
-            Pair<LocalSong, List<LocalSong>>? = null
+    private var pendingPlaybackRequest: (() -> Unit)? = null
 
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Main.immediate
@@ -40,7 +39,6 @@ class RexyPlaybackController(context: Context) {
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
-    // Only exists while playback progress needs updating.
     private var progressJob: Job? = null
     private var uiVisible = false
     private var detailedProgress = false
@@ -118,11 +116,9 @@ class RexyPlaybackController(context: Context) {
                         refreshQueue(connected)
                         updateState()
 
-                        // Honor a song tap made during connection.
-                        pendingSelection?.let { (song, queue) ->
-                            pendingSelection = null
-                            playOrPause(song, queue)
-                        }
+                        val request = pendingPlaybackRequest
+                        pendingPlaybackRequest = null
+                        request?.invoke()
                     } catch (e: Exception) {
                         Log.e(
                             "RexyPlayback",
@@ -197,7 +193,6 @@ class RexyPlaybackController(context: Context) {
         uiVisible = visible
 
         if (visible) {
-            // Refresh immediately after returning to the app.
             updateState()
         } else {
             syncProgressPolling()
@@ -241,8 +236,6 @@ class RexyPlaybackController(context: Context) {
                     0L
                 }
 
-                // Update only the position in the existing state.
-                // Keep the current song and queue information intact.
                 if (current.positionMs != position) {
                     _state.value = current.copy(
                         positionMs = position
@@ -259,7 +252,7 @@ class RexyPlaybackController(context: Context) {
         queue: List<LocalSong>
     ) {
         val player = controller ?: run {
-            pendingSelection = song to queue
+            pendingPlaybackRequest = { playOrPause(song, queue) }
             return
         }
 
@@ -296,7 +289,6 @@ class RexyPlaybackController(context: Context) {
                 .build()
         }
 
-        // Load the entire queue, starting with the tapped song.
         player.setMediaItems(
             mediaItems,
             startIndex,
@@ -310,11 +302,32 @@ class RexyPlaybackController(context: Context) {
         updateState()
     }
 
-    fun playCollection(songs: List<LocalSong>) {
+    fun playCollection(songs: List<LocalSong>) = playCollectionAt(songs, 0L)
+
+    fun reliveMoment(song: LocalSong, savedPositionMs: Long) {
+        val start = momentStartPosition(savedPositionMs, song.durationMs)
+        val player = controller ?: run {
+            pendingPlaybackRequest = { reliveMoment(song, savedPositionMs) }
+            return
+        }
+        val index = (0 until player.mediaItemCount).firstOrNull {
+            player.getMediaItemAt(it).localConfiguration?.uri == song.uri
+        }
+        if (index != null && player.isCommandAvailable(Player.COMMAND_SEEK_TO_MEDIA_ITEM)) {
+            player.seekTo(index, start)
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            player.play()
+            updateState()
+        } else {
+            playCollectionAt(listOf(song), start)
+        }
+    }
+
+    private fun playCollectionAt(songs: List<LocalSong>, positionMs: Long) {
         if (songs.isEmpty()) return
 
         val player = controller ?: run {
-            pendingSelection = songs.first() to songs
+            pendingPlaybackRequest = { playCollectionAt(songs, positionMs) }
             return
         }
 
@@ -332,7 +345,7 @@ class RexyPlaybackController(context: Context) {
                 .build()
         }
 
-        player.setMediaItems(mediaItems, 0, 0L)
+        player.setMediaItems(mediaItems, 0, positionMs)
         refreshQueue(player)
         player.prepare()
         player.play()
@@ -449,7 +462,7 @@ class RexyPlaybackController(context: Context) {
 
     fun release() {
         released = true
-        pendingSelection = null
+        pendingPlaybackRequest = null
 
         scope.cancel()
 
@@ -460,3 +473,7 @@ class RexyPlaybackController(context: Context) {
         MediaController.releaseFuture(controllerFuture)
     }
 }
+
+internal fun momentStartPosition(savedPositionMs: Long, durationMs: Long): Long =
+    (savedPositionMs.coerceAtLeast(0L) - 5_000L).coerceAtLeast(0L)
+        .coerceAtMost(durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)

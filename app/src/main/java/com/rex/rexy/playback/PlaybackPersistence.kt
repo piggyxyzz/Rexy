@@ -70,7 +70,6 @@ internal object PlaybackPersistence {
                 val db = RexyDatabase.create(app)
                 val dao = db.playback()
                 db.runInTransaction(Runnable {
-                    // Only write positions whose records actually changed.
                     if (previous == null) {
                         dao.clearQueue()
                         if (snapshot.queue.isNotEmpty()) dao.putQueue(snapshot.queue)

@@ -26,8 +26,6 @@ val RexyFontFamily = FontFamily(
     )
 )
 
-// Preserve Material's established sizes and line heights.
-// Change only the font family.
 private val baseTypography = Typography()
 
 val Typography = Typography(

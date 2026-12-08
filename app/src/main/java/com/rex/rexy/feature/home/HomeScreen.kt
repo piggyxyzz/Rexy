@@ -8,9 +8,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,24 +37,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import com.rex.rexy.data.local.FavoritesStore
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.ui.components.LocalSongArtwork
 import androidx.compose.animation.core.tween
 
 @Composable
-fun HomeScreen(
+internal fun HomeScreen(
     song: LocalSong?,
-    isPlaying: Boolean,
-    positionMs: Long,
-    durationMs: Long,
-    onTogglePlayback: () -> Unit,
-    onOpenLibrary: () -> Unit,
-    onOpenPlayer: () -> Unit,
-    onOpenFavorites: () -> Unit,
+    mixes: List<HomeMix>,
+    mixPagerState: PagerState,
+    timeGreeting: String?,
+    onPlayCollection: (List<LocalSong>) -> Unit,
     onOpenSettings: () -> Unit,
-    onSongSelected: (LocalSong, List<LocalSong>) -> Unit
+    onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
+    onRecoverMusicAccess: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
 
@@ -64,7 +62,6 @@ fun HomeScreen(
     }
 
     val recentSongs by ListeningHistoryStore.songs.collectAsState()
-    val favorites by FavoritesStore.songs.collectAsState()
 
     val visibleSongs = remember(recentSongs, song?.uri) {
         recentSongs.filterNot { it.uri == song?.uri }
@@ -104,6 +101,7 @@ fun HomeScreen(
             Spacer(Modifier.height(12.dp))
 
             HomeHeader(
+                timeGreeting = timeGreeting,
                 onOpenSettings = onOpenSettings
             )
 
@@ -113,21 +111,22 @@ fun HomeScreen(
                 )
             )
 
-            ContinueListeningCard(
-                song = song,
-                isPlaying = isPlaying,
-                positionMs = positionMs,
-                durationMs = durationMs,
-                onTogglePlayback = onTogglePlayback,
-                onOpenLibrary = onOpenLibrary,
-                onOpenPlayer = onOpenPlayer
+            HomeMixCarousel(
+                mixes = mixes,
+                pagerState = mixPagerState,
+                minCardHeight = if (availableHomeHeight < 600.dp) 240.dp else 252.dp,
+                onPlayCollection = onPlayCollection
             )
 
-            Spacer(
-                Modifier.height(
-                    28.dp - spacingReduction * 0.375f
-                )
-            )
+            if (onRecoverMusicAccess != null) {
+                TextButton(onClick = onRecoverMusicAccess) {
+                    Text("Music access")
+                }
+            }
+
+            if (mixes.isNotEmpty() || onRecoverMusicAccess != null) {
+                Spacer(Modifier.height(28.dp - spacingReduction * 0.375f))
+            }
 
             HomeSectionTitle("Recently Played")
 
@@ -179,32 +178,7 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(
-                Modifier.height(
-                    18.dp - spacingReduction * 0.125f
-                )
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                HomeCollectionShortcut(
-                    title = "Favorites",
-                    subtitle = if (favorites.isEmpty()) "No songs yet"
-                    else "${favorites.size} saved",
-                    symbol = "♡",
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenFavorites
-                )
-
-                HomeCollectionShortcut(
-                    title = "Late Night",
-                    subtitle = "Coming soon",
-                    symbol = "☾",
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            Spacer(Modifier.height(18.dp))
         }
     }
 }

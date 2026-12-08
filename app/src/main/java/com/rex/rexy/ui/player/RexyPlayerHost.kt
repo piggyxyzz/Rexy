@@ -2,13 +2,14 @@ package com.rex.rexy.ui.player
 
 import com.rex.rexy.ui.navigation.RexyBottomChrome
 import com.rex.rexy.R
+import com.rex.rexy.ui.theme.RexyIndication
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
@@ -26,7 +27,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,7 +63,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,7 +100,9 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
 import kotlin.math.roundToInt
 
@@ -110,6 +112,7 @@ fun RexyPlayerHost(
     openRequest: Int,
     onTogglePlayback: () -> Unit,
     onSeek: (Long) -> Unit,
+    onReliveMoment: (LocalSong, Long) -> Unit,
     readLyricPosition: (LocalSong) -> Long?,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -122,6 +125,17 @@ fun RexyPlayerHost(
     val song = state.song ?: return
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
+    var memoriesSong by remember { mutableStateOf<LocalSong?>(null) }
+    var momentSelection by remember { mutableStateOf<MomentSelection?>(null) }
+    val artworkAccent = rememberArtworkAccent(song)
+    val panelTintTarget = remember(colors.surface, colors.onSurfaceVariant, artworkAccent) {
+        artworkPanelTint(colors.surface, colors.onSurfaceVariant, artworkAccent)
+    }
+    val panelTint = animateColorAsState(
+        targetValue = panelTintTarget,
+        animationSpec = tween(900),
+        label = "Artwork panel tint"
+    )
     val favoriteUris by FavoritesStore.favoriteUris.collectAsState()
     val isFavorite = song.uri in favoriteUris
 
@@ -129,8 +143,19 @@ fun RexyPlayerHost(
         mutableStateOf(false)
     }
 
+    var expansion by remember { mutableFloatStateOf(if (expanded) 1f else 0f) }
+    var expansionVelocity by remember { mutableFloatStateOf(0f) }
+    var expansionJob by remember { mutableStateOf<Job?>(null) }
+    var isExpansionDragging by remember { mutableStateOf(false) }
+
     val sleepTimer by RexySleepTimer.state.collectAsState()
     var showSleepTimer by remember { mutableStateOf(false) }
+    var sleepTimerButtonBounds by remember { mutableStateOf<Rect?>(null) }
+    val timerHighlight = animateFloatAsState(
+        targetValue = if (sleepTimer.active) 1f else 0f,
+        animationSpec = tween(220),
+        label = "Sleep timer indicator"
+    )
 
     var showQueue by rememberSaveable {
         mutableStateOf(false)
@@ -168,7 +193,10 @@ fun RexyPlayerHost(
         val releasedAt = lyricsDragProgress
         val target = if (showLyrics) 1f else 0f
 
-        if (releasedAt != null) {
+        if (!showLyrics && expansion == 0f) {
+            lyricsDragProgress = null
+            lyricsAnimation.snapTo(0f)
+        } else if (releasedAt != null) {
             lyricsAnimation.snapTo(releasedAt)
             lyricsDragProgress = null
 
@@ -218,20 +246,6 @@ fun RexyPlayerHost(
         trackDirection = 1 // Automatic track changes normally move forward.
     }
 
-    val expansionAnimation = remember {
-        Animatable(if (expanded) 1f else 0f).apply {
-            updateBounds(0f, 1f)
-        }
-    }
-
-    var isDragging by remember {
-        mutableStateOf(false)
-    }
-
-    var draggedExpansion by remember {
-        mutableFloatStateOf(0f)
-    }
-
     var horizontalDrag by remember {
         mutableFloatStateOf(0f)
     }
@@ -254,12 +268,6 @@ fun RexyPlayerHost(
         label = "Mini-player horizontal settle"
     )
 
-    val expansion = if (isDragging) {
-        draggedExpansion
-    } else {
-        expansionAnimation.value
-    }
-
     // Keep fast progress during expansion, collapse, and the lyrics view.
     val needsDetailedProgress = expanded || expansion > 0f
 
@@ -274,75 +282,55 @@ fun RexyPlayerHost(
     val lyricsProgress = animatedLyricsProgress * expansion
 
     // One shared transition for the player and queue.
-    var queueProgress by remember {
-        mutableFloatStateOf(if (showQueue) 1f else 0f)
-    }
-
-    var queueMotionJob by remember {
-        mutableStateOf<Job?>(null)
-    }
+    var queueProgress by remember { mutableFloatStateOf(if (showQueue) 1f else 0f) }
+    var queueVelocity by remember { mutableFloatStateOf(0f) }
+    var queueMotionJob by remember { mutableStateOf<Job?>(null) }
+    var queueButtonBounds by remember { mutableStateOf<Rect?>(null) }
 
     val queueActive = showQueue || queueProgress > 0f
+    val queueProgressProvider = remember { { queueProgress } }
+    val visiblePlayerDetail = 1f - queueProgress
 
-// Read progress during placement instead of recomposing
-// the entire queue on every animation frame.
-    val queueProgressProvider = remember {
-        { queueProgress }
-    }
-
-    val visiblePlayerDetail =
-        (1f - queueProgress).coerceIn(0f, 1f)
-
-    fun animateQueue(open: Boolean) {
+    fun animateQueue(open: Boolean, velocity: Float = queueVelocity) {
         if (open) showLyrics = false
         queueMotionJob?.cancel()
-
-        val freshOpening = open && !showQueue && queueProgress == 0f
-
         showQueue = open
+        val endpoint = if (open) 1f else 0f
 
         queueMotionJob = scope.launch {
-            if (freshOpening) {
-                withFrameNanos { }
-            }
-
-            animate(
-                initialValue = queueProgress,
-                targetValue = if (open) 1f else 0f,
-                animationSpec = if (freshOpening) {
-                    tween(
-                        durationMillis = 300,
-                        easing = CubicBezierEasing(
-                            0.42f, 0f, 0.58f, 1f
-                        )
-                    )
-                } else {
-                    spring(
+            if (queueProgress != endpoint) {
+                animate(
+                    initialValue = queueProgress,
+                    targetValue = endpoint,
+                    initialVelocity = velocity,
+                    animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = if (open) 130f else Spring.StiffnessMediumLow,
-                        visibilityThreshold = 0.001f
+                        stiffness = 260f,
+                        visibilityThreshold = 0.003f
                     )
+                ) { value, speed ->
+                    queueProgress = value.coerceIn(0f, 1f)
+                    queueVelocity = if (value == queueProgress) speed else 0f
                 }
-            ) { value, _ ->
-                queueProgress = value.coerceIn(0f, 1f)
             }
+            queueProgress = endpoint
+            queueVelocity = 0f
         }
     }
 
-    fun dragQueueBy(
-        deltaPx: Float,
-        travelPx: Float
-    ): Float {
+    fun grabQueue() {
         queueMotionJob?.cancel()
+        queueVelocity = 0f
+        showQueue = true
+    }
 
+    fun dragQueueBy(deltaPx: Float, travelPx: Float): Float {
+        if (!showQueue) return 0f
+        queueMotionJob?.cancel()
+        queueVelocity = 0f
         val previous = queueProgress
-        val distance = travelPx.coerceAtLeast(1f)
-
-        queueProgress = (
-                previous - deltaPx / distance
-                ).coerceIn(0f, 1f)
-
-        return (previous - queueProgress) * distance
+        queueProgress = (previous - deltaPx / travelPx).coerceIn(0f, 1f)
+        return (previous - queueProgress) * travelPx
     }
 
     val expansionSpring = spring<Float>(
@@ -350,44 +338,38 @@ fun RexyPlayerHost(
         stiffness = Spring.StiffnessMediumLow
     )
 
-    fun animateExpansion(target: Boolean) {
+    fun animateExpansion(target: Boolean, velocity: Float = expansionVelocity) {
+        expansionJob?.cancel()
+        isExpansionDragging = false
         if (!target) {
             showSleepTimer = false
             showQueue = false
-            showLyrics = false
         }
         expanded = target
+        val endpoint = if (target) 1f else 0f
 
-        scope.launch {
-            expansionAnimation.animateTo(
-                targetValue = if (target) 1f else 0f,
-                animationSpec = expansionSpring
-            )
+        expansionJob = scope.launch {
+            if (expansion != endpoint) {
+                animate(
+                    initialValue = expansion,
+                    targetValue = endpoint,
+                    initialVelocity = velocity,
+                    animationSpec = expansionSpring
+                ) { value, speed ->
+                    expansion = value.coerceIn(0f, 1f)
+                    expansionVelocity = if (value == expansion) speed else 0f
+                }
+            }
+            expansion = endpoint
+            expansionVelocity = 0f
+            // Keep lyrics attached to the artwork if a collapse is interrupted.
+            if (!target) showLyrics = false
         }
     }
 
     LaunchedEffect(openRequest) {
         if (openRequest > 0) {
             animateExpansion(true)
-        }
-    }
-
-    fun settleDrag(target: Boolean) {
-        if (!target) {
-            showQueue = false
-            showLyrics = false
-        }
-        val releasedAt = draggedExpansion
-        expanded = target
-
-        scope.launch {
-            expansionAnimation.snapTo(releasedAt)
-            isDragging = false
-
-            expansionAnimation.animateTo(
-                targetValue = if (target) 1f else 0f,
-                animationSpec = expansionSpring
-            )
         }
     }
 
@@ -425,7 +407,7 @@ fun RexyPlayerHost(
         val density = LocalDensity.current
 
         val dragDistancePx = with(density) {
-            (screenHeight - bottomInset - RexyBottomChrome.miniPlayerOffset(true) - RexyBottomChrome.miniPlayerHeight)
+            (screenHeight - bottomInset - RexyBottomChrome.miniPlayerOffset(bottomBarVisible) - RexyBottomChrome.miniPlayerHeight)
                 .coerceAtLeast(200.dp)
                 .toPx()
         }
@@ -477,7 +459,6 @@ fun RexyPlayerHost(
             expansion
         )
 
-        // Responsive full-player geometry.
         val availableArtworkHeight = (
                 screenHeight - topInset - bottomInset - 424.dp
                 ).coerceAtLeast(96.dp)
@@ -532,19 +513,23 @@ fun RexyPlayerHost(
                 .playerGestures(
                     config = gestureConfig,
                     callbacks = PlayerGestureCallbacks(
+                        expansionInMotion = { expansion < 1f && expansionJob?.isActive == true },
                         readyForExpandedGesture = {
-                            expansionAnimation.value >= 0.98f &&
+                            expansion >= 0.98f &&
                                     (if (showLyrics) animatedLyricsProgress >= 0.98f
                                     else animatedLyricsProgress <= 0.02f)
                         },
                         onExpansionStart = {
-                            draggedExpansion = expansionAnimation.value
-                            isDragging = true
-                            draggedExpansion
+                            expansionJob?.cancel()
+                            expansionVelocity = 0f
+                            isExpansionDragging = true
+                            expansion
                         },
-                        onExpansionChange = { draggedExpansion = it },
-                        onExpansionEnd = { target, completed ->
-                            settleDrag(if (completed) target else expanded)
+                        onExpansionChange = { if (isExpansionDragging) expansion = it },
+                        onExpansionEnd = { target, completed, velocity ->
+                            if (isExpansionDragging) {
+                                animateExpansion(if (completed) target else expanded, velocity)
+                            }
                         },
                         onTrackStart = { full, x ->
                             if (full) {
@@ -614,22 +599,26 @@ fun RexyPlayerHost(
             // Restore normal Surface child constraints. The previous full-screen
             // measurement workaround was introduced during profiling experiments
             // and made the compact-to-expanded transition more expensive.
+            val miniPlayerInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickable(enabled = !expanded) {
+                    .indication(miniPlayerInteraction, RexyIndication)
+                    .clickable(
+                        enabled = !expanded,
+                        interactionSource = miniPlayerInteraction,
+                        indication = null
+                    ) {
                         animateExpansion(true)
                     }
             ) {
 
-                // Atmosphere stays behind every player element.
                 ArtworkAtmosphere(
-                    song = song,
+                    accent = artworkAccent,
                     expansion = expansion * (1f - queueProgress * 0.75f),
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // A restrained glow follows horizontal swipes.
                 val swipeGlowStrength = (
                         abs(animatedHorizontalDrag) / maxHorizontalDragPx
                         ).coerceIn(0f, 1f)
@@ -656,7 +645,6 @@ fun RexyPlayerHost(
                         }
                 )
 
-                // The SAME artwork placeholder grows and moves.
                 val artworkSize = lerpDp(
                     lerpDp(
                         lerpDp(44.dp, fullArtworkSize, expansion),
@@ -691,7 +679,6 @@ fun RexyPlayerHost(
                     queueProgress
                 )
 
-                // Gentle Apple Music-inspired play/pause scaling.
                 val playingArtworkScale by animateFloatAsState(
                     targetValue = if (state.isPlaying) 1f else 0.97f,
                     animationSpec = tween(durationMillis = 320),
@@ -820,12 +807,19 @@ fun RexyPlayerHost(
                             iconSize = lerpDp(23.dp, 72.dp, expansion) /
                                     artworkGeometryScale,
                             modifier = Modifier.fillMaxSize(),
-                            animateArtwork = false
+                            animateArtwork = false,
+                            requestPixels = with(density) {
+                                val target = if (expanded || isExpansionDragging || expansion > 0f) {
+                                    fullArtworkSize
+                                } else {
+                                    44.dp
+                                }
+                                target.roundToPx()
+                            }
                         )
                     }
                 }
 
-                // The SAME song information changes position.
                 val titleX = lerpDp(
                     lerpDp(
                         lerpDp(68.dp, 28.dp, expansion),
@@ -909,15 +903,12 @@ fun RexyPlayerHost(
                                 val sizeScale = (12f + 2f * textExpansion) / 14f
                                 scaleX = sizeScale
                                 scaleY = sizeScale
-                                // Original mini title took 18sp; full title 24sp.
-                                // Keep the artist in its original vertical position.
                                 translationY = (-6f * (1f - textExpansion)).sp.toPx()
                             }
                         )
                     }
                 }
 
-                // Save the song from Now Playing; the heart is hidden in mini/queue modes.
                 val favoriteAlpha = ((expansion - 0.82f) / 0.18f)
                     .coerceIn(0f, 1f) *
                         visiblePlayerDetail *
@@ -944,12 +935,17 @@ fun RexyPlayerHost(
 
                     RexyLyrics(
                         song = song,
+                        panelTint = panelTint,
                         positionMs = state.positionMs,
                         durationMs = state.durationMs,
                         onSeek = onSeek,
                         isPlaying = state.isPlaying,
                         onTogglePlayback = onTogglePlayback,
                         readPosition = { readLyricPosition(song) },
+                        onSaveMoment = { selection ->
+                            momentSelection = selection
+                            memoriesSong = song
+                        },
                         modifier = Modifier
                             .offset(
                                 x = 28.dp,
@@ -973,7 +969,6 @@ fun RexyPlayerHost(
                 val seekBarAlpha =
                     progressTransition * visiblePlayerDetail
 
-                // Play button travels with the transformation.
                 val buttonSize = lerpDp(
                     lerpDp(44.dp, 64.dp, expansion),
                     48.dp,
@@ -992,31 +987,11 @@ fun RexyPlayerHost(
                     queueProgress
                 )
 
-                val interactionSource = remember {
-                    MutableInteractionSource()
-                }
-
-                val pressed by interactionSource
-                    .collectIsPressedAsState()
-
-                val buttonScale by animateFloatAsState(
-                    targetValue = if (pressed) 0.86f else 1f,
-                    animationSpec = spring(
-                        stiffness = Spring.StiffnessMedium
-                    ),
-                    label = "Player button press"
-                )
-
-                IconButton(
+                RexyTransportButton(
                     onClick = onTogglePlayback,
-                    interactionSource = interactionSource,
                     modifier = Modifier
                         .offset(x = buttonX, y = buttonY)
                         .size(buttonSize)
-                        .graphicsLayer {
-                            scaleX = buttonScale
-                            scaleY = buttonScale
-                        }
                         .background(
                             colors.onSurface.copy(
                                 alpha = expansion * 0.12f * visiblePlayerDetail
@@ -1049,14 +1024,12 @@ fun RexyPlayerHost(
                                     val inset = strokeWidth / 2f
                                     val diameter = size.minDimension - strokeWidth
 
-                                    // Unplayed portion.
                                     drawCircle(
                                         color = colors.onSurface.copy(alpha = 0.16f),
                                         radius = diameter / 2f,
                                         style = Stroke(width = strokeWidth)
                                     )
 
-                                    // Played portion.
                                     if (ringProgress.value > 0f) {
                                         drawArc(
                                             color = colors.onSurface,
@@ -1079,7 +1052,6 @@ fun RexyPlayerHost(
                     }
                 }
 
-                // Previous/Next fade in around the shared play button.
                 val skipAlpha = (
                         (expansion - 0.72f) / 0.28f
                         ).coerceIn(0f, 1f) * visiblePlayerDetail
@@ -1122,7 +1094,6 @@ fun RexyPlayerHost(
                     )
                 }
 
-                // One playback progress indicator.
                 val progressX = lerpDp(
                     24.dp,
                     28.dp,
@@ -1162,7 +1133,6 @@ fun RexyPlayerHost(
                     )
                 }
 
-                // Expanded-only timestamps.
                 val detailsAlpha =
                     ((expansion - 0.6f) / 0.4f)
                         .coerceIn(0f, 1f) * visiblePlayerDetail
@@ -1239,7 +1209,6 @@ fun RexyPlayerHost(
                     )
                 }
 
-                // Bottom utility row: Lyrics / Sleep timer / Queue
                 if (expanded || expansion > 0f) {
                     Row(
                         modifier = Modifier
@@ -1250,7 +1219,6 @@ fun RexyPlayerHost(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Lyrics toggle
                         IconButton(
                             onClick = {
                                 showLyrics = !showLyrics
@@ -1280,19 +1248,17 @@ fun RexyPlayerHost(
                             )
                         }
 
-                        // Sleep timer (replaces the unused output placeholder).
-                        val timerHighlight by animateFloatAsState(
-                            targetValue = if (sleepTimer.active) 1f else 0f,
-                            animationSpec = tween(220),
-                            label = "Sleep timer indicator"
-                        )
                         IconButton(
-                            onClick = { showSleepTimer = true },
-                            enabled = !queueActive && sleepTimer.available,
+                            onClick = {
+                                if (sleepTimerButtonBounds != null) showSleepTimer = true
+                            },
+                            enabled = !showSleepTimer && !queueActive && sleepTimer.available,
                             modifier = Modifier
                                 .size(44.dp)
+                                .onGloballyPositioned { sleepTimerButtonBounds = it.boundsInRoot() }
+                                .graphicsLayer { alpha = if (showSleepTimer) 0f else 1f }
                                 .background(
-                                    colors.onSurface.copy(alpha = timerHighlight * 0.16f),
+                                    colors.onSurface.copy(alpha = timerHighlight.value * 0.16f),
                                     CircleShape
                                 )
                                 .semantics {
@@ -1304,17 +1270,20 @@ fun RexyPlayerHost(
                             Icon(
                                 painter = painterResource(R.drawable.rexy_sleep_timer),
                                 contentDescription = null,
-                                tint = lerpColor(colors.onSurfaceVariant, colors.onSurface, timerHighlight),
+                                tint = lerpColor(colors.onSurfaceVariant, colors.onSurface, timerHighlight.value),
                                 modifier = Modifier.size(24.dp)
                             )
                         }
 
-                        // Queue button
                         IconButton(
-                            onClick = { animateQueue(true) },
+                            onClick = {
+                                if (queueButtonBounds != null) animateQueue(true)
+                            },
                             enabled = !queueActive,
                             modifier = Modifier
                                 .size(44.dp)
+                                .onGloballyPositioned { queueButtonBounds = it.boundsInRoot() }
+                                .graphicsLayer { alpha = if (queueActive) 0f else 1f }
                                 .semantics {
                                     contentDescription = "Open Up Next queue"
                                 }
@@ -1337,19 +1306,40 @@ fun RexyPlayerHost(
                     }
                 }
 
+                if (expanded && expansion >= 0.98f && !showLyrics && lyricsProgress < 0.01f && !queueActive) {
+                    SongMemoryMenu(
+                        panelTint = panelTint,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = topInset, end = 16.dp),
+                        onOpenMemories = {
+                            momentSelection = null
+                            memoriesSong = song
+                        },
+                        onSaveMoment = {
+                            val position = readLyricPosition(song)
+                            if (position == null) {
+                                android.widget.Toast.makeText(context, "Playback position is unavailable.", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                momentSelection = MomentSelection(position)
+                                memoriesSong = song
+                            }
+                        }
+                    )
+                }
+
                 // Don't compose the full-screen queue machinery during normal
                 // mini/full-player expansion. Keep it composed while exiting.
                 if (queueActive) {
                     RexyQueueSheet(
+                        sourceBounds = queueButtonBounds,
+                        panelTint = panelTint,
                         progress = queueProgressProvider,
                         interactive = showQueue,
                         state = state,
                         onTrackMoved = onQueueTrackMoved,
-                        onDragBy = { delta, distance ->
-                            dragQueueBy(delta, distance)
-                        },
-                        onDragFinished = { open ->
-                            animateQueue(open)
+                        onGrab = ::grabQueue,
+                        onDragBy = ::dragQueueBy,
+                        onDragFinished = { open, velocity ->
+                            if (showQueue) animateQueue(open, velocity)
                         },
                         onTrackSelected = { index ->
                             if (index != state.currentIndex) {
@@ -1362,8 +1352,13 @@ fun RexyPlayerHost(
                 }
             }
         }
-        if (showSleepTimer && expanded) {
+        val timerButtonBounds = sleepTimerButtonBounds
+        if (showSleepTimer && expanded && timerButtonBounds != null) {
             RexySleepTimerSheet(
+                sourceBounds = timerButtonBounds,
+                panelTint = panelTint,
+                sourceFill = lerpColor(colors.background, colors.onSurface, timerHighlight.value * 0.16f),
+                sourceIconTint = lerpColor(colors.onSurfaceVariant, colors.onSurface, timerHighlight.value),
                 timer = sleepTimer,
                 playback = state,
                 maxHeight =
@@ -1373,6 +1368,16 @@ fun RexyPlayerHost(
             )
         }
     }
+    memoriesSong?.let { selectedSong ->
+        SongMemoriesSheet(
+            song = selectedSong,
+            initialMoment = momentSelection,
+            panelTint = panelTint,
+            onDismiss = { memoriesSong = null },
+            onRelive = onReliveMoment
+        )
+    }
+
 }
 
 // Same direction and timing for album art and song metadata.
@@ -1387,7 +1392,7 @@ private fun trackSlide(direction: Int, distancePx: Int): ContentTransform {
             ) + fadeOut(animationSpec = tween(190)))
 }
 
-private fun formatPlaybackTime(durationMs: Long): String {
+internal fun formatPlaybackTime(durationMs: Long): String {
     val seconds = durationMs.coerceAtLeast(0L) / 1000L
     val minutes = seconds / 60L
     val remainder = (seconds % 60L)

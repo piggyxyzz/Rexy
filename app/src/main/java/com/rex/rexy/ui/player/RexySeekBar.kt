@@ -185,7 +185,6 @@ fun RexySeekBar(
             .height(touchHeight)
             .then(seekGestures)
     ) {
-        // The same thin track appears in both player sizes.
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -206,7 +205,6 @@ fun RexySeekBar(
             )
         }
 
-        // A small thumb appears in expanded mode.
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)

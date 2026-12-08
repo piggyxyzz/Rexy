@@ -17,9 +17,6 @@ data class PlayEventDraft(
 /**
  * Append-only log of what was actually listened to.
  *
- * Nothing reads this yet on purpose: stats, "forgotten favorites" and
- * recaps can only be built from history that was already being collected.
- *
  * A "play" for statistics should be defined at query time (for example
  * listenedMs >= min(30 s, durationMs / 2)), never baked into what is stored.
  */

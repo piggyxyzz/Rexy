@@ -23,7 +23,9 @@ data class SongMemory(
     val durationMs: Long,
     val text: String,
     val createdAtMs: Long,
-    val updatedAtMs: Long
+    val updatedAtMs: Long,
+    val playbackPositionMs: Long? = null,
+    val lyricText: String? = null
 )
 
 @Dao
@@ -49,6 +51,7 @@ interface SongMemoryDao {
 
 object SongMemoryStore {
     const val MAX_TEXT = 4000
+    const val MAX_LYRIC = 4000
 
     // Now Playing can contain partial metadata. Resolve before choosing an identity.
     suspend fun resolve(context: Context, song: LocalSong): LocalSong? = withContext(Dispatchers.IO) {
@@ -63,20 +66,42 @@ object SongMemoryStore {
 
     fun observeCount(context: Context, key: String) = RexyDatabase.create(context).memories().observeCount(key)
 
-    private fun clean(text: String): String = text.trim().also {
-        require(it.isNotBlank() && it.length <= MAX_TEXT) { "Write a memory of 1–4000 characters." }
+    suspend fun resolveForPlayback(context: Context, memory: SongMemory): LocalSong? =
+        withContext(Dispatchers.IO) {
+            val song = LocalSongReader.read(context).filter { it.stableKey == memory.songKey }.singleOrNull()
+                ?: return@withContext null
+            context.contentResolver.openFileDescriptor(song.uri, "r")?.use { song }
+        }
+
+    private fun clean(text: String, optional: Boolean): String = text.trim().also {
+        require((optional || it.isNotBlank()) && it.length <= MAX_TEXT) {
+            if (optional) "Use up to 4000 characters." else "Write a memory of 1–4000 characters."
+        }
     }
 
-    suspend fun add(context: Context, song: LocalSong, text: String) = withContext(Dispatchers.IO) {
+    suspend fun add(
+        context: Context,
+        song: LocalSong,
+        text: String,
+        playbackPositionMs: Long? = null,
+        lyricText: String? = null
+    ) = withContext(Dispatchers.IO) {
+        require(playbackPositionMs == null || playbackPositionMs >= 0L)
+        require(playbackPositionMs != null || lyricText == null)
         val now = System.currentTimeMillis()
-        val entry = SongMemory(UUID.randomUUID().toString(), song.stableKey, song.title,
-            song.artist, song.album, song.durationMs, clean(text), now, now)
-        check(RexyDatabase.create(context).memories().insert(entry) != -1L) { "Could not save memory." }
+        val entry = SongMemory(
+            UUID.randomUUID().toString(), song.stableKey, song.title, song.artist, song.album,
+            song.durationMs, clean(text, playbackPositionMs != null), now, now,
+            playbackPositionMs, lyricText?.trim()?.take(MAX_LYRIC)?.takeIf(String::isNotEmpty)
+        )
+        check(RexyDatabase.create(context).memories().insert(entry) != -1L) { "Could not save entry." }
     }
 
     suspend fun edit(context: Context, memory: SongMemory, text: String) = withContext(Dispatchers.IO) {
         check(RexyDatabase.create(context).memories().update(memory.id, memory.songKey,
-            clean(text), System.currentTimeMillis()) == 1) { "Memory no longer exists." }
+            clean(text, memory.playbackPositionMs != null), System.currentTimeMillis()) == 1) {
+            "Entry no longer exists."
+        }
     }
 
     suspend fun delete(context: Context, memory: SongMemory) = withContext(Dispatchers.IO) {

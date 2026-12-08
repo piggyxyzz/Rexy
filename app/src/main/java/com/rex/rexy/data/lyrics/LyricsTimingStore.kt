@@ -42,7 +42,6 @@ object LyricsTimingStore {
         if (unmatched > 0) Log.w("RexyLyricsTiming", "$unmatched legacy offsets could not be matched; original preferences retained")
     }
 
-    // Called by the future backup flow before collecting database rows.
     suspend fun prepare(context: Context) = withContext(Dispatchers.IO) {
         mutex.withLock { migrate(context.applicationContext, RexyDatabase.create(context)) }
     }

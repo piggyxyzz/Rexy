@@ -6,7 +6,6 @@ import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -219,9 +218,7 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
             .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        TextButton(onClick = { goBack() }, enabled = !busy) {
-            Text(if (pending != null) "← Backup & Restore" else "← Settings")
-        }
+        SettingsBackButton(onClick = ::goBack, enabled = !busy)
 
         if (pending == null) {
             Text("Backup & Restore", style = MaterialTheme.typography.headlineLarge,
@@ -230,7 +227,7 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
             if (busy) operation?.let { BackupProgress(it) }
             notice?.let { BackupFeedback(it) }
 
-            BackupPanel {
+            SettingsPanel {
                 Column(
                     Modifier.fillMaxWidth().padding(22.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -250,7 +247,7 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
                     Text("Take your personal Rexy data with you, wherever you go.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    BackupDivider()
+                    SettingsDivider(afterIcon = false)
                     Text("Last verified backup",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -269,9 +266,9 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
                 }
             }
 
-            BackupPanel {
+            SettingsPanel {
                 Column {
-                    BackupAction(
+                    SettingsNavigationRow(
                         icon = R.drawable.rexy_backup_export,
                         title = "Create backup",
                         subtitle = "Save a portable copy of your personal data.",
@@ -282,8 +279,8 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
                             notice = BackupNotice("File picker unavailable", "Try again.", failed = true)
                         }
                     }
-                    Box(Modifier.padding(horizontal = 16.dp)) { BackupDivider() }
-                    BackupAction(
+                    SettingsDivider()
+                    SettingsNavigationRow(
                         icon = R.drawable.rexy_backup_import,
                         title = "Restore backup",
                         subtitle = "Preview and merge a previous backup.",
@@ -298,9 +295,9 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
             }
             Text("Export your data", style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold)
-            BackupPanel {
+            SettingsPanel {
                 Column {
-                    BackupAction(R.drawable.rexy_library_playlist, "Export playlist", "M3U8 · Playlists and favorites", !busy) {
+                    SettingsNavigationRow(R.drawable.rexy_library_playlist, "Export playlist", "M3U8 · Playlists and favorites", !busy) {
                         operation = "Loading playlists…"
                         notice = null
                         scope.launch {
@@ -311,8 +308,8 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
                             } finally { operation = null }
                         }
                     }
-                    Box(Modifier.padding(horizontal = 16.dp)) { BackupDivider() }
-                    BackupAction(R.drawable.rexy_backup_export, "Export listening history", "JSON · All recorded listening events", !busy) {
+                    SettingsDivider()
+                    SettingsNavigationRow(R.drawable.rexy_backup_export, "Export listening history", "JSON · All recorded listening events", !busy) {
                         try { historyDocument.launch("Rexy-listening-history-${System.currentTimeMillis()}.json") }
                         catch (_: Exception) {
                             notice = BackupNotice("File picker unavailable", "Try again.", failed = true)
@@ -341,7 +338,7 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
             Text("Check what will be merged before continuing.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            BackupPanel {
+            SettingsPanel {
                 Column(Modifier.fillMaxWidth().padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Library match", style = MaterialTheme.typography.titleMedium,
@@ -355,13 +352,13 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            BackupPanel {
+            SettingsPanel {
                 Column(Modifier.fillMaxWidth().padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Backup contents", style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold)
                     pending.counts.entries.forEachIndexed { index, entry ->
-                        if (index != 0) BackupDivider()
+                        if (index != 0) SettingsDivider(afterIcon = false)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(entry.key, Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodyMedium)
@@ -419,53 +416,6 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun BackupPanel(content: @Composable () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-        content = content
-    )
-}
-
-@Composable
-private fun BackupDivider() {
-    Box(Modifier.fillMaxWidth().height(1.dp)
-        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)))
-}
-
-@Composable
-private fun BackupAction(icon: Int, title: String, subtitle: String, enabled: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Box(
-            Modifier.size(44.dp)
-                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f), RoundedCornerShape(14.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(painterResource(icon), null, modifier = Modifier.size(23.dp),
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f))
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f))
-            Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(painterResource(R.drawable.rexy_library_chevron), null, Modifier.size(16.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
 private fun MatchCount(label: String, count: Int, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(count.toString(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
@@ -485,7 +435,7 @@ private fun BackupProgress(label: String) {
 
 @Composable
 private fun BackupFeedback(notice: BackupNotice) {
-    BackupPanel {
+    SettingsPanel {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(notice.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 color = if (notice.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)

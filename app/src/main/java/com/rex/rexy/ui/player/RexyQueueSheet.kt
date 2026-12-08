@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.player
 
+import android.os.SystemClock
 import com.rex.rexy.R
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
@@ -7,9 +8,12 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.animation.core.animate
@@ -24,7 +28,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -36,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -45,11 +49,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rex.rexy.playback.PlaybackUiState
@@ -60,7 +67,19 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -74,13 +93,29 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
+private const val QUEUE_REVEAL_START = 0.66f
+private const val QUEUE_LIST_INTERACTIVE = 0.96f
+
+private fun queueContainerBounds(source: Rect, destination: Size, progress: Float): Rect {
+    val remaining = 1f - progress
+    return Rect(
+        left = source.left * remaining,
+        top = source.top * remaining,
+        right = source.right + (destination.width - source.right) * progress,
+        bottom = source.bottom + (destination.height - source.bottom) * progress
+    )
+}
+
 @Composable
 internal fun RexyQueueSheet(
+    sourceBounds: Rect?,
+    panelTint: State<Color>,
     progress: () -> Float,
     interactive: Boolean,
     state: PlaybackUiState,
+    onGrab: () -> Unit,
     onDragBy: (Float, Float) -> Float,
-    onDragFinished: (Boolean) -> Unit,
+    onDragFinished: (Boolean, Float) -> Unit,
     onTrackSelected: (Int) -> Unit,
     onTrackMoved: (Int, Int) -> Boolean
 ) {
@@ -104,6 +139,8 @@ internal fun RexyQueueSheet(
         900.dp.toPx()
     }
 
+    val currentSourceBounds by rememberUpdatedState(sourceBounds)
+    val currentGrab by rememberUpdatedState(onGrab)
     val currentDragBy by rememberUpdatedState(onDragBy)
     val currentDragFinished by rememberUpdatedState(onDragFinished)
     val currentInteractive by rememberUpdatedState(interactive)
@@ -116,22 +153,23 @@ internal fun RexyQueueSheet(
         mutableStateOf(false)
     }
 
-    fun settleDismiss(close: Boolean) {
-        dismissDragPx = 0f
-        listDismissing = false
-
-        if (currentInteractive) {
-            currentDragFinished(!close)
-        }
-    }
+    var panelBounds by remember { mutableStateOf<Rect?>(null) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val sheetHeight = (
-                maxHeight - topInset - 124.dp
-                ).coerceAtLeast(240.dp)
+        val sheetHeight = (maxHeight - topInset - 124.dp).coerceAtLeast(240.dp)
+        val destination = panelBounds
+        val sheetTravelPx = when {
+            destination == null -> with(density) { sheetHeight.toPx() }
+            sourceBounds == null -> destination.height
+            else -> (sourceBounds.top - destination.top).coerceAtLeast(destination.height * 0.5f)
+        }.coerceAtLeast(1f)
 
-        val sheetTravelPx = with(density) {
-            sheetHeight.toPx()
+        fun settleDismiss(close: Boolean, velocityY: Float = 0f) {
+            dismissDragPx = 0f
+            listDismissing = false
+
+            val velocity = (-velocityY / sheetTravelPx).coerceIn(-4f, 4f)
+            currentDragFinished(!close, velocity)
         }
 
         fun moveSheet(delta: Float): Float {
@@ -147,68 +185,148 @@ internal fun RexyQueueSheet(
             return consumed
         }
 
-        // Fixed sheet geometry; only its placement changes.
+        val linesIcon = painterResource(R.drawable.rexy_queue_lines)
+        val triangleIcon = painterResource(R.drawable.rexy_queue_triangle)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(sheetHeight)
-                .offset {
-                    IntOffset(
-                        x = 0,
-                        y = (
-                                (1f - progress()) * sheetTravelPx
-                                ).roundToInt()
+                .padding(start = 14.dp, end = 14.dp, bottom = bottomInset + 12.dp)
+                .onGloballyPositioned {
+                    panelBounds = Rect(
+                        it.positionInRoot(),
+                        Size(it.size.width.toFloat(), it.size.height.toFloat())
                     )
                 }
-                .padding(
-                    start = 14.dp,
-                    end = 14.dp,
-                    bottom = bottomInset + 12.dp
-                )
-        ) {
-            val sheetShape = RoundedCornerShape(32.dp)
+                .drawWithCache {
+                    val gradient = artworkPanelGradient(panelTint.value, colors.surface, size.height)
+                    val clip = Path()
+                    val finalRadius = 32.dp.toPx()
+                    val borderWidth = 1.dp.toPx()
+                    val borderInset = borderWidth / 2f
+                    val borderStyle = Stroke(borderWidth)
+                    val iconSize = Size(24.dp.toPx(), 24.dp.toPx())
+                    val linesTint = ColorFilter.tint(colors.onSurfaceVariant)
+                    val triangleTint = ColorFilter.tint(colors.onSurface)
+                    onDrawWithContent {
+                        val panel = panelBounds ?: return@onDrawWithContent
+                        val amount = progress()
+                        val source = sourceBounds?.translate(-panel.topLeft) ?: Rect(Offset.Zero, size)
+                        val bounds = queueContainerBounds(source, size, amount)
+                        val sourceRadius = source.minDimension / 2f
+                        val radius = (sourceRadius + (finalRadius - sourceRadius) * amount)
+                            .coerceAtMost(bounds.minDimension / 2f)
 
+                        drawArtworkPanelFill(
+                            bounds = bounds,
+                            radius = radius,
+                            progress = amount,
+                            sourceFill = colors.background,
+                            surface = colors.surface,
+                            gradient = gradient
+                        )
+                        if (amount > QUEUE_REVEAL_START) {
+                            clip.rewind()
+                            clip.addRoundRect(RoundRect(bounds, CornerRadius(radius)))
+                            clipPath(clip) { this@onDrawWithContent.drawContent() }
+                        }
+                        if (amount > 0f && bounds.minDimension > borderWidth) {
+                            drawRoundRect(
+                                color = colors.outline.copy(alpha = 0.55f * amount),
+                                topLeft = bounds.topLeft + Offset(borderInset, borderInset),
+                                size = Size(bounds.width - borderWidth, bounds.height - borderWidth),
+                                cornerRadius = CornerRadius((radius - borderInset).coerceAtLeast(0f)),
+                                style = borderStyle
+                            )
+                        }
+
+                        val iconAlpha = (1f - amount / 0.42f).coerceIn(0f, 1f)
+                        if (sourceBounds != null && iconAlpha > 0f) {
+                            translate(bounds.center.x - iconSize.width / 2f, bounds.center.y - iconSize.height / 2f) {
+                                with(linesIcon) { draw(iconSize, alpha = iconAlpha, colorFilter = linesTint) }
+                                with(triangleIcon) { draw(iconSize, alpha = iconAlpha, colorFilter = triangleTint) }
+                            }
+                        }
+                    }
+                }
+                .pointerInput(sheetTravelPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val panel = panelBounds ?: return@awaitEachGesture
+                        val amount = progress()
+                        val source = currentSourceBounds?.translate(-panel.topLeft) ?: Rect(Offset.Zero, panel.size)
+                        val bounds = queueContainerBounds(source, panel.size, amount)
+                        val inside = bounds.contains(down.position)
+                        val listReady = currentInteractive && amount >= QUEUE_LIST_INTERACTIVE
+                        val onGrabber = inside && down.position.y < bounds.top + 56.dp.toPx()
+                        if (listReady && !onGrabber) return@awaitEachGesture
+
+                        // Keep the list from claiming a new gesture while it is still being
+                        // revealed. Skip this down's Main pass before measuring touch slop.
+                        down.consume()
+                        awaitPointerEvent(PointerEventPass.Main)
+                        if (!inside) return@awaitEachGesture
+
+                        var initialDelta = 0f
+                        val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                            if (overSlop > 0f || !listReady) {
+                                initialDelta = overSlop
+                                change.consume()
+                            }
+                        } ?: return@awaitEachGesture
+
+                        currentGrab()
+                        dismissDragPx = 0f
+                        val tracker = VelocityTracker()
+                        tracker.addPosition(down.uptimeMillis, down.position)
+                        tracker.addPosition(start.uptimeMillis, start.position)
+                        var lastSample = start.uptimeMillis
+                        var completed = false
+                        try {
+                            moveSheet(initialDelta)
+                            completed = verticalDrag(start.id) { change ->
+                                tracker.addPosition(change.uptimeMillis, change.position)
+                                lastSample = change.uptimeMillis
+                                val delta = change.positionChange().y
+                                change.consume()
+                                moveSheet(delta)
+                            }
+                        } finally {
+                            val velocityY = if (completed && SystemClock.uptimeMillis() - lastSample <= 100L) {
+                                tracker.calculateVelocity().y
+                            } else {
+                                0f
+                            }
+                            val continuedClosing = !listReady && progress() < 0.5f
+                            val close = completed && (dismissDragPx >= dismissThreshold ||
+                                (dismissDragPx > 0f && (continuedClosing || velocityY > flingThreshold)))
+                            settleDismiss(close, velocityY)
+                        }
+                    }
+                }
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(sheetShape)
-                    .background(colors.surface)
-                    .border(
-                        width = 1.dp,
-                        color = colors.outline.copy(alpha = 0.55f),
-                        shape = sheetShape
-                    )
+                    .graphicsLayer {
+                        // Move the fully measured content with the sheet top. No scaling.
+                        val amount = progress()
+                        val reveal = ((amount - QUEUE_REVEAL_START) / (0.98f - QUEUE_REVEAL_START))
+                            .coerceIn(0f, 1f)
+                        alpha = FastOutSlowInEasing.transform(reveal)
+                        val panel = panelBounds
+                        val source = currentSourceBounds
+                        if (panel != null && source != null) {
+                            translationX = (source.center.x - panel.center.x) * (1f - amount)
+                            translationY = (source.top - panel.top) * (1f - amount)
+                        }
+                    }
             ) {
-                // Centered grabber with a comfortable drag area.
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
-                        .pointerInput(interactive, sheetTravelPx) {
-                            if (!interactive) return@pointerInput
-
-                            detectVerticalDragGestures(
-                                onDragStart = {
-                                    dismissDragPx = 0f
-                                },
-
-                                onVerticalDrag = { change, amount ->
-                                    change.consume()
-                                    moveSheet(amount)
-                                },
-
-                                onDragEnd = {
-                                    settleDismiss(
-                                        close = dismissDragPx >= dismissThreshold
-                                    )
-                                },
-
-                                onDragCancel = {
-                                    settleDismiss(close = false)
-                                }
-                            )
-                        }
                 ) {
                     Box(
                         modifier = Modifier
@@ -386,7 +504,7 @@ internal fun RexyQueueSheet(
                                                         available.y > flingThreshold
                                                 )
 
-                            settleDismiss(close = shouldClose)
+                            settleDismiss(close = shouldClose, velocityY = available.y)
 
                             return Velocity(
                                 x = 0f,
@@ -396,7 +514,6 @@ internal fun RexyQueueSheet(
                     }
                 }
 
-// Recover gracefully if a scroll gesture is interrupted.
                 LaunchedEffect(
                     listState.isScrollInProgress,
                     listDismissing
@@ -490,7 +607,6 @@ internal fun RexyQueueSheet(
                     dropProgress = 0f
                 }
 
-                // Automatically scroll while dragging near an edge.
                 LaunchedEffect(
                     draggedIndex,
                     state.queue,
@@ -814,7 +930,6 @@ internal fun RexyQueueSheet(
                                 }
                             }
 
-                            // A subtle divider instead of a card border.
                             if (
                                 !isDragged &&
                                 track.index !=

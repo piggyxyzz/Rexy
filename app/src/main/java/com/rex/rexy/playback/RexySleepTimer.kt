@@ -227,7 +227,6 @@ internal object RexySleepTimer {
 
         if (!timer.active) return
 
-        // Standard countdown timer.
         if (timer.deadlineMs != null) {
 
             val remaining = timer.remainingMs(
@@ -258,7 +257,6 @@ internal object RexySleepTimer {
             return
         }
 
-        // End-of-current-song timer.
         if (timer.endOfSong) {
 
             val duration = activePlayer.duration

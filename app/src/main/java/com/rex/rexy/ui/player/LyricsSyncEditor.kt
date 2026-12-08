@@ -35,6 +35,7 @@ internal fun LyricsSyncEditor(
     onKeep: (LyricsSyncDraft) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     var draft by remember(initial) { mutableStateOf(initial) }
     var selected by remember(initial) { mutableIntStateOf(initial.times.indexOfFirst { it == null }.coerceAtLeast(0)) }
     var undo by remember(initial) { mutableStateOf<List<Pair<LyricsSyncDraft, Int>>>(emptyList()) }
@@ -74,59 +75,59 @@ internal fun LyricsSyncEditor(
     }
     Dialog(onDismissRequest = { requestClose() }, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).fillMaxHeight(0.94f),
-            shape = RoundedCornerShape(28.dp), color = Color(0xFF18181B), contentColor = Color.White) {
+            shape = RoundedCornerShape(28.dp), color = colors.surface, contentColor = colors.onSurface) {
             Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Synchronize lyrics", fontSize = 21.sp, fontWeight = FontWeight.SemiBold, fontFamily = RexyFontFamily)
-                        Text("${draft.count} of ${draft.text.size} lines marked", color = Color.White.copy(alpha = .55f), fontSize = 12.sp)
+                        Text("${draft.count} of ${draft.text.size} lines marked", color = colors.onSurfaceVariant, fontSize = 12.sp)
                     }
-                    TextButton(onClick = { requestClose() }, enabled = !saving) { Text("Close", color = Color.White) }
+                    TextButton(onClick = { requestClose() }, enabled = !saving) { Text("Close") }
                 }
-                LinearProgressIndicator(progress = { draft.count.toFloat() / draft.text.size }, modifier = Modifier.fillMaxWidth(), color = Color.White, trackColor = Color.White.copy(alpha = .12f))
+                LinearProgressIndicator(progress = { draft.count.toFloat() / draft.text.size }, modifier = Modifier.fillMaxWidth(), color = colors.primary, trackColor = colors.surfaceContainerHighest)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (preview) "Preview the timing during playback." else "Tap Mark line when each line starts.", modifier = Modifier.weight(1f), fontSize = 13.sp, color = Color.White.copy(alpha = .65f))
+                    Text(if (preview) "Preview the timing during playback." else "Tap Mark line when each line starts.", modifier = Modifier.weight(1f), fontSize = 13.sp, color = colors.onSurfaceVariant)
                     TextButton(onClick = {
                         preview = false
                         change(draft.copy(times = List(draft.text.size) { null }), 0)
                         onSeek(0L)
-                    }, enabled = draft.count > 0 && !saving) { Text("Start over", color = if (draft.count > 0) Color.White else Color.Gray) }
+                    }, enabled = draft.count > 0 && !saving) { Text("Start over") }
                 }
                 LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     itemsIndexed(draft.text, key = { index, _ -> index }) { index, line ->
                         val highlighted = index == active
-                        Row(Modifier.fillMaxWidth().background(if (highlighted) Color.White.copy(alpha = .13f) else Color.Transparent, RoundedCornerShape(12.dp))
+                        Row(Modifier.fillMaxWidth().background(if (highlighted) colors.surfaceContainerHighest else Color.Transparent, RoundedCornerShape(12.dp))
                             .clickable(enabled = !saving) {
                                 selected = index
                                 preview = false
                                 message = null
                             }.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(draft.times[index]?.let(::lrcTimestamp) ?: "—:—", fontSize = 12.sp, color = Color.White.copy(alpha = .6f), modifier = Modifier.width(70.dp))
-                            Text(line, fontSize = 17.sp, fontFamily = RexyFontFamily, fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal, color = Color.White.copy(alpha = if (highlighted) 1f else .72f), modifier = Modifier.weight(1f))
+                            Text(draft.times[index]?.let(::lrcTimestamp) ?: "—:—", fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.width(70.dp))
+                            Text(line, fontSize = 17.sp, fontFamily = RexyFontFamily, fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal, color = if (highlighted) colors.onSurface else colors.onSurfaceVariant, modifier = Modifier.weight(1f))
                         }
                     }
                 }
-                if (message != null) Text(message.orEmpty(), fontSize = 12.sp, color = Color(0xFFFFB4AB))
+                if (message != null) Text(message.orEmpty(), fontSize = 12.sp, color = colors.error)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(lrcTimestamp(positionMs), fontSize = 14.sp)
-                    TextButton(onClick = { onSeek((readPosition()?.minus(5000L) ?: positionMs).coerceAtLeast(0L)) }, enabled = !saving) { Text("−5s", color = Color.White) }
-                    TextButton(onClick = onTogglePlayback, enabled = !saving) { Text(if (isPlaying) "Pause" else "Play", color = Color.White) }
-                    TextButton(onClick = { onSeek((readPosition()?.plus(5000L) ?: positionMs).coerceAtMost(durationMs)) }, enabled = !saving) { Text("+5s", color = Color.White) }
+                    TextButton(onClick = { onSeek((readPosition()?.minus(5000L) ?: positionMs).coerceAtLeast(0L)) }, enabled = !saving) { Text("−5s") }
+                    TextButton(onClick = onTogglePlayback, enabled = !saving) { Text(if (isPlaying) "Pause" else "Play") }
+                    TextButton(onClick = { onSeek((readPosition()?.plus(5000L) ?: positionMs).coerceAtMost(durationMs)) }, enabled = !saving) { Text("+5s") }
                 }
                 if (!preview) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { adjust(-100L) }, enabled = !saving && draft.times[selected] != null) { Text("−0.1s", color = if (draft.times[selected] != null) Color.White else Color.Gray) }
-                        TextButton(onClick = { draft.times[selected]?.let(onSeek) }, enabled = !saving && draft.times[selected] != null) { Text("Seek line", color = if (draft.times[selected] != null) Color.White else Color.Gray) }
-                        TextButton(onClick = { adjust(100L) }, enabled = !saving && draft.times[selected] != null) { Text("+0.1s", color = if (draft.times[selected] != null) Color.White else Color.Gray) }
+                        TextButton(onClick = { adjust(-100L) }, enabled = !saving && draft.times[selected] != null) { Text("−0.1s") }
+                        TextButton(onClick = { draft.times[selected]?.let(onSeek) }, enabled = !saving && draft.times[selected] != null) { Text("Seek line") }
+                        TextButton(onClick = { adjust(100L) }, enabled = !saving && draft.times[selected] != null) { Text("+0.1s") }
                     }
-                    Button(onClick = { mark(readPosition()) }, enabled = !saving, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) { Text(if (draft.times[selected] == null) "Mark line ${selected + 1}" else "Re-mark line ${selected + 1}") }
+                    Button(onClick = { mark(readPosition()) }, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text(if (draft.times[selected] == null) "Mark line ${selected + 1}" else "Re-mark line ${selected + 1}") }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { undo.lastOrNull()?.let { (old, index) -> draft = old; selected = index; undo = undo.dropLast(1); message = null; preview = false } }, enabled = undo.isNotEmpty() && !saving) { Text("Undo", color = if (undo.isEmpty()) Color.Gray else Color.White) }
-                    TextButton(onClick = { preview = !preview; message = null; if (preview) onSeek(0L) }, enabled = draft.count > 0 && !saving) { Text(if (preview) "Edit" else "Preview", color = if (draft.count > 0) Color.White else Color.Gray) }
-                    TextButton(onClick = { onKeep(draft) }, enabled = !saving) { Text("Keep draft", color = Color.White) }
+                    TextButton(onClick = { undo.lastOrNull()?.let { (old, index) -> draft = old; selected = index; undo = undo.dropLast(1); message = null; preview = false } }, enabled = undo.isNotEmpty() && !saving) { Text("Undo") }
+                    TextButton(onClick = { preview = !preview; message = null; if (preview) onSeek(0L) }, enabled = draft.count > 0 && !saving) { Text(if (preview) "Edit" else "Preview") }
+                    TextButton(onClick = { onKeep(draft) }, enabled = !saving) { Text("Keep draft") }
                 }
-                Button(onClick = { onSave(draft) }, enabled = draft.complete && !saving, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF39393E), contentColor = Color.White)) {
+                Button(onClick = { onSave(draft) }, enabled = draft.complete && !saving, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = colors.surfaceContainerHighest, contentColor = colors.onSurface)) {
                     Text(if (saving) "Saving…" else "Save synchronized lyrics")
                 }
             }

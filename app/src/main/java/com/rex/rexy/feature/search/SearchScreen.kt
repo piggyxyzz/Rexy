@@ -12,6 +12,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,32 +33,34 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,6 +69,7 @@ import com.rex.rexy.R
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.feature.library.LocalSongRow
 import com.rex.rexy.ui.components.LocalSongArtwork
+import com.rex.rexy.ui.components.RexySearchField
 import kotlinx.coroutines.delay
 
 private const val PREFS = "rexy_search"
@@ -162,6 +167,14 @@ fun SearchScreen(
 ) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val dismissSearch: () -> Unit = {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
+    val latestDismissSearch by rememberUpdatedState(dismissSearch)
+    var searchBounds by remember { mutableStateOf(Rect.Zero) }
+    var screenOrigin by remember { mutableStateOf(Offset.Zero) }
 
     var recent by remember {
         mutableStateOf(loadRecent(context))
@@ -240,6 +253,23 @@ fun SearchScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .onGloballyPositioned { screenOrigin = it.positionInRoot() }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+                    if (!searchBounds.contains(screenOrigin + down.position)) {
+                        var isTap = true
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Final)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (event.changes.count { it.pressed } > 1 ||
+                                (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                            ) isTap = false
+                            if (!change.pressed && isTap) latestDismissSearch()
+                        } while (change.pressed)
+                    }
+                }
+            }
     ) {
         Spacer(Modifier.height(12.dp))
 
@@ -254,66 +284,21 @@ fun SearchScreen(
 
             Spacer(Modifier.height(16.dp))
 
-            OutlinedTextField(
-                value = query,
-                onValueChange = changeQuery,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = {
-                    Text("Songs, artists, or albums")
-                },
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(
-                            R.drawable.baseline_search_24
-                        ),
-                        contentDescription = null
-                    )
-                },
-                trailingIcon = if (query.isNotEmpty()) {
-                    {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { changeQuery("") }
-                                .padding(12.dp)
-                        ) {
-                            Text(
-                                text = "✕",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme
-                                    .onSurfaceVariant
-                            )
-                        }
+            RexySearchField(
+                query = query,
+                onQueryChange = changeQuery,
+                placeholder = "Songs, artists, or albums",
+                modifier = Modifier.onGloballyPositioned { searchBounds = it.boundsInRoot() },
+                showCancel = true,
+                onSearch = {
+                    if (term == DEVELOPER_COMMAND && matches.isEmpty() && artistMatches.isEmpty()) {
+                        developerNoteRequested = true
+                    } else {
+                        developerNoteRequested = false
+                        commitSearch(query)
                     }
-                } else {
-                    null
-                },
-                shape = RoundedCornerShape(20.dp),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    imeAction = ImeAction.Search
-                ),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        if (term == DEVELOPER_COMMAND && matches.isEmpty() && artistMatches.isEmpty()) {
-                            developerNoteRequested = true
-                        } else {
-                            developerNoteRequested = false
-                            commitSearch(query)
-                        }
-                        keyboard?.hide()
-                    }
-                ),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor =
-                        MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor =
-                        MaterialTheme.colorScheme.surface,
-                    focusedBorderColor = MaterialTheme.colorScheme
-                        .onSurface.copy(alpha = 0.35f),
-                    unfocusedBorderColor =
-                        MaterialTheme.colorScheme.outline
-                )
+                    dismissSearch()
+                }
             )
         }
 
@@ -350,11 +335,11 @@ fun SearchScreen(
                 if ((fromBrowse && toResults) || (fromResults && toBrowse)) {
                     val direction = if (toBrowse) -1 else 1
                     (slideInHorizontally(
-                        initialOffsetX = { direction * it / 5 },
+                        initialOffsetX = { direction * it / 18 },
                         animationSpec = tween(260)
                     ) + fadeIn(tween(230))) togetherWith
                             (slideOutHorizontally(
-                                targetOffsetX = { -direction * it / 5 },
+                                targetOffsetX = { -direction * it / 18 },
                                 animationSpec = tween(220)
                             ) + fadeOut(tween(190)))
                 } else {
@@ -416,7 +401,10 @@ fun SearchScreen(
                         recent = recent,
                         artists = allArtists,
                         albums = allAlbums,
-                        onRecentSelected = changeQuery,
+                        onRecentSelected = {
+                            dismissSearch()
+                            changeQuery(it)
+                        },
                         onRecentRemoved = { item ->
                             recent = recent.filterNot { it == item }
                             saveRecent(context, recent)
@@ -426,10 +414,12 @@ fun SearchScreen(
                             saveRecent(context, recent)
                         },
                         onArtistSelected = {
+                            dismissSearch()
                             changeQuery(it)
                             commitSearch(it)
                         },
                         onAlbumSelected = {
+                            dismissSearch()
                             changeQuery(it)
                             commitSearch(it)
                         }
@@ -483,6 +473,7 @@ fun SearchScreen(
                                         ArtistBubble(
                                             artist = artist,
                                             onClick = {
+                                                dismissSearch()
                                                 changeQuery(artist.name)
                                                 commitSearch(artist.name)
                                             }
@@ -517,7 +508,7 @@ fun SearchScreen(
                                                 .onSurface.copy(alpha = 0.045f)
                                         )
                                         .clickable {
-                                            keyboard?.hide()
+                                            dismissSearch()
                                             commitSearch(displayed.term)
                                             onSongSelected(
                                                 matches.first(),
@@ -538,7 +529,7 @@ fun SearchScreen(
                             LocalSongRow(
                                 song = song,
                                 onClick = {
-                                    keyboard?.hide()
+                                    dismissSearch()
                                     commitSearch(displayed.term)
                                     onSongSelected(song, matches)
                                 }
@@ -557,7 +548,7 @@ private fun DeveloperNote() {
     var showReply by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        delay(420L)
+        delay(16000L)
         showReply = true
     }
 
@@ -601,7 +592,7 @@ private fun DeveloperNote() {
                     text = "REXY",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
-                    color = lerp(colors.onSurfaceVariant, Color(0xFFB7AEC9), 0.25f)
+                    color = colors.onSurfaceVariant
                 )
                 Text(
                     text = "Little project? Have you seen the source code?",

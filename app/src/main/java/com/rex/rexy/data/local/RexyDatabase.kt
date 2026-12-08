@@ -14,6 +14,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.flow.Flow
 
 @Entity(
     tableName = "music_collections",
@@ -226,6 +227,8 @@ data class PlayEvent(
     val completed: Boolean
 )
 
+data class MostPlayedRank(val songKey: String, val oldestStartedAtMs: Long)
+
 @Dao
 interface PlayEventDao {
 
@@ -247,6 +250,33 @@ interface PlayEventDao {
         """
     )
     fun recent(limit: Int): List<PlayEvent>
+
+    @Query("""
+        SELECT * FROM play_events
+        WHERE startedAtMs >= :fromMs AND startedAtMs < :beforeMs AND listenedMs > 0
+        ORDER BY startedAtMs DESC, id DESC LIMIT :limit
+    """)
+    fun recentForMixes(fromMs: Long, beforeMs: Long, limit: Int): List<PlayEvent>
+
+    @Query(
+        """
+        SELECT songKey, MIN(startedAtMs) AS oldestStartedAtMs
+        FROM play_events
+        WHERE startedAtMs > :cutoffMs
+          AND startedAtMs <= CAST(strftime('%s', 'now') AS INTEGER) * 1000 + 999
+          AND listenedMs >= MAX(:minimumListenMs, CASE
+              WHEN durationMs > 0 THEN MIN(:fullListenMs, durationMs / 2 + durationMs % 2)
+              ELSE :fullListenMs
+          END)
+        GROUP BY songKey
+        ORDER BY COUNT(*) DESC, MAX(startedAtMs) DESC, songKey ASC
+        """
+    )
+    fun observeMostPlayed(
+        cutoffMs: Long,
+        minimumListenMs: Long,
+        fullListenMs: Long
+    ): Flow<List<MostPlayedRank>>
 }
 
 // Sources are separate rows so network refreshes cannot overwrite user lyrics.
@@ -263,6 +293,14 @@ data class LyricsEntry(
     val legacyUri: String?
 )
 
+data class DownloadedLyricsMetadata(
+    val songKey: String,
+    val title: String,
+    val artist: String,
+    val isSynced: Boolean,
+    val sizeBytes: Long
+)
+
 @Dao
 interface LyricsDao {
     @Query("SELECT * FROM lyrics_entries ORDER BY songKey ASC, source ASC")
@@ -271,8 +309,11 @@ interface LyricsDao {
     @Query("SELECT * FROM lyrics_entries WHERE songKey = :songKey")
     fun forSong(songKey: String): List<LyricsEntry>
 
-    @Query("SELECT * FROM lyrics_entries WHERE source = 'fetched'")
-    fun downloaded(): List<LyricsEntry>
+    @Query("""
+        SELECT songKey, title, artist, isSynced, length(CAST(payload AS BLOB)) AS sizeBytes
+        FROM lyrics_entries WHERE source = 'fetched'
+    """)
+    fun downloadedMetadata(): List<DownloadedLyricsMetadata>
 
     @Query("SELECT * FROM lyrics_entries WHERE legacyUri IS NOT NULL AND source = 'fetched'")
     fun unresolved(): List<LyricsEntry>
@@ -325,7 +366,7 @@ interface LyricsTimingDao {
         LyricsTimingEntry::class,
         SongMemory::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 abstract class RexyDatabase : RoomDatabase() {
@@ -501,6 +542,13 @@ abstract class RexyDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE song_memories ADD COLUMN playbackPositionMs INTEGER")
+                db.execSQL("ALTER TABLE song_memories ADD COLUMN lyricText TEXT")
+            }
+        }
+
         fun create(context: Context): RexyDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -508,7 +556,7 @@ abstract class RexyDatabase : RoomDatabase() {
                     RexyDatabase::class.java,
                     "rexy.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .build()
                     .also { instance = it }
             }

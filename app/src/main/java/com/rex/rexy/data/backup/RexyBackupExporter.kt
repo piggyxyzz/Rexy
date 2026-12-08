@@ -23,7 +23,7 @@ import kotlin.coroutines.coroutineContext
 /** Versioned interchange format, deliberately independent of Room's schema. */
 object RexyBackupExporter {
     const val FORMAT = "rexy-backup"
-    const val VERSION = 2
+    const val VERSION = 3
 
     data class Result(val bytes: Long, val warnings: List<String>)
 
@@ -156,6 +156,8 @@ object RexyBackupExporter {
                     name("text").value(entry.text)
                     name("createdAtMs").value(entry.createdAtMs)
                     name("updatedAtMs").value(entry.updatedAtMs)
+                    entry.playbackPositionMs?.let { name("playbackPositionMs").value(it) }
+                    entry.lyricText?.let { name("lyricText").value(it) }
                 }
                 w.name("settings").beginObject()
                 w.name("autoFetchLyrics").value(autoFetch)

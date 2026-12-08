@@ -75,12 +75,10 @@ internal fun RexyVolumeControl(
         audioManager.getStreamVolume(stream)
     }
 
-    // Actual Android volume level.
     var volume by remember(audioManager) {
         mutableIntStateOf(initialVolume)
     }
 
-    // Continuous visual position.
     var sliderValue by remember(audioManager) {
         mutableFloatStateOf(initialVolume.toFloat())
     }
@@ -135,7 +133,6 @@ internal fun RexyVolumeControl(
         }
     }
 
-    // Subtle spring response to touch.
     val thumbSize by animateDpAsState(
         targetValue = if (isTouching) 20.dp else 12.dp,
         animationSpec = spring(
@@ -178,7 +175,6 @@ internal fun RexyVolumeControl(
             onValueChange = { value ->
                 lastInputAt = SystemClock.elapsedRealtime()
 
-                // Follow the finger immediately.
                 sliderValue = value
 
                 val requested = value.roundToInt()
