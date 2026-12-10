@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -132,15 +133,17 @@ fun RexyMiniPlayer(
 }
 
 @Composable
-internal fun RexyPlayPauseIcon(isPlaying: Boolean) {
-    val color = MaterialTheme.colorScheme.onSurface
-
+internal fun RexyPlayPauseIcon(
+    isPlaying: Boolean,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    modifier: Modifier = Modifier.size(24.dp)
+) {
     Crossfade(
         targetState = isPlaying,
         animationSpec = tween(180),
         label = "Play pause icon"
     ) { playing ->
-        Canvas(modifier = Modifier.size(24.dp)) {
+        Canvas(modifier) {
             if (playing) {
                 val barWidth = size.width * 0.17f
                 val barHeight = size.height * 0.62f

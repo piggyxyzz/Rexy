@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -160,6 +161,11 @@ internal fun artworkPanelGradient(top: Color, surface: Color, height: Float): Br
         1f to surface,
         endY = height
     )
+}
+
+internal fun Modifier.artworkPanelSurface(tint: State<Color>, surface: Color) = drawWithCache {
+    val gradient = artworkPanelGradient(tint.value.copy(alpha = 1f), surface, size.height.coerceAtLeast(1f))
+    onDrawBehind { drawRect(gradient) }
 }
 
 internal fun DrawScope.drawArtworkPanelFill(

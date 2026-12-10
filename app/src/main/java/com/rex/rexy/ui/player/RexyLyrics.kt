@@ -540,6 +540,7 @@ internal fun RexyLyrics(
         key(timingKey) {
             LyricsSyncEditor(
                 initial = draft,
+                panelTint = panelTint,
                 positionMs = positionMs,
                 durationMs = durationMs,
                 isPlaying = isPlaying,
@@ -590,6 +591,7 @@ internal fun RexyLyrics(
     draftOffsetMs?.let { offset ->
         LyricsTimingDialog(
             offsetMs = offset,
+            panelTint = panelTint,
             onOffsetChange = {
                 draftOffsetMs = it.coerceIn(-5000, 5000)
             },
@@ -1018,6 +1020,7 @@ private fun formatLyricsOffset(offsetMs: Int): String {
 @Composable
 private fun LyricsTimingDialog(
     offsetMs: Int,
+    panelTint: State<Color>,
     onOffsetChange: (Int) -> Unit,
     onDismiss: () -> Unit,
     onSave: () -> Unit
@@ -1126,6 +1129,7 @@ private fun LyricsTimingDialog(
             ) {
                 Column(
                     modifier = Modifier
+                        .artworkPanelSurface(panelTint, colors.surface)
                         .verticalScroll(rememberScrollState())
                         .padding(22.dp),
                     horizontalAlignment =

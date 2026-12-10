@@ -4,6 +4,12 @@ import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.runtime.key
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -150,9 +156,6 @@ private fun albumEntries(songs: List<LocalSong>): List<AlbumEntry> =
             )
         }
         .sortedBy { it.title.lowercase() }
-
-private fun songCountLabel(count: Int) =
-    if (count == 1) "1 song" else "$count songs"
 
 @Composable
 fun SearchScreen(
@@ -472,6 +475,7 @@ fun SearchScreen(
                                     ) { artist ->
                                         ArtistBubble(
                                             artist = artist,
+                                            showCount = true,
                                             onClick = {
                                                 dismissSearch()
                                                 changeQuery(artist.name)
@@ -621,66 +625,110 @@ private fun BrowseContent(
             .verticalScroll(rememberScrollState())
             .padding(bottom = LocalRexyBottomClearance.current)
     ) {
-        if (recent.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SectionTitle("Recent searches")
-
-                Text(
-                    text = "Clear",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onClearRecent)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                )
-            }
-
-            Spacer(Modifier.height(4.dp))
-
-            recent.forEach { item ->
+        var exiting by remember { mutableStateOf<List<String>>(emptyList()) }
+        fun remove(items: List<String>) {
+            exiting = (exiting + items).distinct()
+        }
+        val displayed = recent.toMutableList().apply {
+            exiting.forEach { item -> if (item !in this) add(item) }
+        }
+        // Preserve each exiting row's slot until its height reaches zero.
+        val slots = remember { mutableListOf<String>() }
+        val retained = slots.filter { it in displayed }.toMutableList()
+        recent.forEachIndexed { index, item ->
+            if (item !in retained) retained.add(index.coerceAtMost(retained.size), item)
+        }
+        val activeSlots = retained.indices.filter { retained[it] in recent }
+        activeSlots.forEachIndexed { index, slot -> retained[slot] = recent[index] }
+        androidx.compose.runtime.SideEffect {
+            slots.clear()
+            slots.addAll(retained)
+        }
+        AnimatedVisibility(
+            visible = recent.isNotEmpty(),
+            enter = fadeIn(tween(150)) + expandVertically(tween(190)),
+            exit = fadeOut(tween(130)) + shrinkVertically(tween(190))
+        ) {
+            Column {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onRecentSelected(item) }
-                        .padding(start = 20.dp, end = 8.dp),
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = item,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(vertical = 12.dp)
-                    )
+                    SectionTitle("Recent searches")
 
-                    Box(
+                    Text(
+                        text = "Clear all",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { onRecentRemoved(item) }
-                            .padding(12.dp)
+                            .clip(RoundedCornerShape(50))
+                            .clickable { remove(recent); onClearRecent() }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+            }
+        }
+        retained.forEach { item ->
+            key(item) {
+                val visibility = remember { MutableTransitionState(item in recent) }
+                visibility.targetState = item in recent
+                LaunchedEffect(visibility.isIdle, visibility.currentState, item in recent) {
+                    if (visibility.isIdle && !visibility.currentState && item !in recent) {
+                        exiting = exiting - item
+                    }
+                }
+                AnimatedVisibility(
+                    visibleState = visibility,
+                    enter = fadeIn(tween(150)) + expandVertically(tween(190)),
+                    exit = fadeOut(tween(130)) + shrinkVertically(tween(190), shrinkTowards = Alignment.Top)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = item in recent) { onRecentSelected(item) }
+                            .padding(start = 20.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "✕",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme
-                                .onSurfaceVariant
+                            text = item,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 12.dp)
                         )
+
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(enabled = item in recent) { remove(listOf(item)); onRecentRemoved(item) }
+                                .semantics { contentDescription = "Remove search for $item" }
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = "✕",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
-
-            Spacer(Modifier.height(24.dp))
         }
+        AnimatedVisibility(
+            visible = recent.isNotEmpty(),
+            enter = expandVertically(tween(190)),
+            exit = shrinkVertically(tween(190))
+        ) { Spacer(Modifier.height(24.dp)) }
 
         if (artists.isNotEmpty()) {
             Box(Modifier.padding(horizontal = 20.dp)) {
@@ -739,6 +787,7 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun ArtistBubble(
     artist: ArtistEntry,
+    showCount: Boolean = false,
     onClick: () -> Unit
 ) {
     Column(
@@ -765,13 +814,14 @@ private fun ArtistBubble(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-
-        Text(
-            text = songCountLabel(artist.songCount),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-        )
+        if (showCount) {
+            Text(
+                text = if (artist.songCount == 1) "1 song" else "${artist.songCount} songs",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
     }
 }
 

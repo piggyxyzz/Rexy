@@ -58,6 +58,22 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlist_tracks WHERE playlistId = :id ORDER BY position ASC, songKey ASC")
     fun observeTracks(id: String): Flow<List<PlaylistTrack>>
 
+    @Query("""
+        SELECT t.* FROM playlists p
+        JOIN playlist_tracks t ON t.playlistId = p.id AND t.songKey IN (
+            SELECT songKey FROM playlist_tracks WHERE playlistId = p.id
+            ORDER BY position, songKey LIMIT 4
+        )
+        ORDER BY t.playlistId, t.position, t.songKey
+    """)
+    fun observeCoverTracks(): Flow<List<PlaylistTrack>>
+
+    @Query("SELECT * FROM playlist_tracks WHERE playlistId = :id ORDER BY position, songKey")
+    fun readTracks(id: String): List<PlaylistTrack>
+
+    @Query("UPDATE playlist_tracks SET position = :position WHERE playlistId = :id AND songKey = :songKey")
+    fun updatePosition(id: String, songKey: String, position: Long)
+
     @Query("SELECT * FROM playlists WHERE id = :id")
     fun find(id: String): PlaylistEntry?
 

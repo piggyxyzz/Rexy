@@ -9,6 +9,8 @@ object PlaylistStore {
     fun observe(context: Context) = RexyDatabase.create(context).playlists().observePlaylists()
     fun observeTracks(context: Context, id: String) = RexyDatabase.create(context).playlists().observeTracks(id)
 
+    fun observeCoverTracks(context: Context) = RexyDatabase.create(context).playlists().observeCoverTracks()
+
     private fun validName(name: String): String = name.trim().also {
         require(it.isNotEmpty() && it.length <= 80) { "Enter a name of 1–80 characters." }
     }
@@ -41,6 +43,21 @@ object PlaylistStore {
                 PlaylistTrack(id, song.stableKey, song.title, song.artist,
                     song.album, song.durationMs, start + index)
             })
+        })
+    }
+
+    suspend fun move(context: Context, id: String, songKey: String, offset: Int) = withContext(Dispatchers.IO) {
+        val db = RexyDatabase.create(context)
+        db.runInTransaction(Runnable {
+            val dao = db.playlists()
+            val tracks = dao.readTracks(id).toMutableList()
+            val from = tracks.indexOfFirst { it.songKey == songKey }
+            val to = from + offset
+            if (from !in tracks.indices || to !in tracks.indices || from == to) return@Runnable
+            tracks.add(to, tracks.removeAt(from))
+            tracks.forEachIndexed { index, track ->
+                if (track.position != index.toLong()) dao.updatePosition(id, track.songKey, index.toLong())
+            }
         })
     }
 

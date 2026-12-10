@@ -66,7 +66,7 @@ internal fun rememberHomeMixes(library: List<LocalSong>): List<HomeMix> {
                 }
                 value = withContext(Dispatchers.Default) {
                     rankHomeMixes(songsByKey.keys, events, favorites, today).map { (slot, keys) ->
-                        HomeMix(slot, keys.map(songsByKey::getValue))
+                        HomeMix(slot, keys.map(songsByKey::getValue), dailyMixSeed(today, slot))
                     }
                 }
                 previousDay = cutoff

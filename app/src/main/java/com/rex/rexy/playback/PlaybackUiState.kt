@@ -17,5 +17,6 @@ data class PlaybackUiState(
     val hasPrevious: Boolean = false,
     val hasNext: Boolean = false,
     val queue: List<QueueTrack> = emptyList(),
-    val currentIndex: Int = -1
+    val currentIndex: Int = -1,
+    val collectionId: String? = null
 )

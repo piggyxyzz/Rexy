@@ -11,6 +11,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import com.rex.rexy.ui.components.RexyFloatingButton
+import androidx.compose.ui.res.painterResource
+import com.rex.rexy.R
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,20 +64,14 @@ internal fun HomeHeader(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                Color(0xFF999999),
-                                Color(0xFF383838)
-                            )
-                        )
-                    )
-                    .clickable(onClick = onOpenSettings)
-            )
+            RexyFloatingButton(onClick = onOpenSettings) {
+                Icon(
+                    painter = painterResource(R.drawable.rexy_settings),
+                    contentDescription = "Settings",
+                    modifier = Modifier.size(19.dp),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
 
         midnightGreeting?.let { greeting ->

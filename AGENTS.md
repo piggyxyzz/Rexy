@@ -43,3 +43,11 @@ The shared components live in `app/src/main/java/com/rex/rexy/feature/settings/`
 - Only add comments when they provide meaningful context that the code itself cannot communicate.
 - Preserve critical technical explanations and intentional documentation.
 - Avoid narrating obvious operations.
+
+## Library detail pages
+
+- Use `LibraryDetailList` in `app/src/main/java/com/rex/rexy/feature/library/LibraryDetailList.kt` for Library subpages with a pinned circular back button and scrolling headers. Put titles and playback actions in the lazy content with `LibraryPageTitle` and `LibraryPlaybackControls` so they scroll with the list. The host supplies floating chrome clearance.
+
+- Use `RexyFloatingButton` in `app/src/main/java/com/rex/rexy/ui/components/RexyFloatingButton.kt` for standalone circular controls over scrolling content and headers.
+- Use `LibrarySortMenu` and `rememberLibrarySort` in `app/src/main/java/com/rex/rexy/feature/library/LibrarySortMenu.kt` for animated Library sorting. Supply the options supported by the collection and a stable screen key.
+- Use the name, confirmation, and song picker sheets in `app/src/main/java/com/rex/rexy/feature/library/PlaylistSheets.kt` for playlist management. Close the sheet after a successful save so it can animate out.

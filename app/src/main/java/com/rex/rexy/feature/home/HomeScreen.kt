@@ -48,7 +48,9 @@ internal fun HomeScreen(
     mixes: List<HomeMix>,
     mixPagerState: PagerState,
     timeGreeting: String?,
-    onPlayCollection: (List<LocalSong>) -> Unit,
+    activeCollectionId: String?,
+    isPlaying: Boolean,
+    onToggleCollection: (String, List<LocalSong>) -> Unit,
     onOpenSettings: () -> Unit,
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
     onRecoverMusicAccess: (() -> Unit)? = null
@@ -115,7 +117,9 @@ internal fun HomeScreen(
                 mixes = mixes,
                 pagerState = mixPagerState,
                 minCardHeight = if (availableHomeHeight < 600.dp) 240.dp else 252.dp,
-                onPlayCollection = onPlayCollection
+                activeCollectionId = activeCollectionId,
+                isPlaying = isPlaying,
+                onToggleCollection = onToggleCollection
             )
 
             if (onRecoverMusicAccess != null) {

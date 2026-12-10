@@ -1,11 +1,12 @@
 package com.rex.rexy.feature.library
 
-import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,22 +14,39 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.zIndex
+import androidx.compose.animation.animateColorAsState
+import com.rex.rexy.ui.player.rememberArtworkAccent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.rex.rexy.data.local.LocalArtworkReader
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.artworkTier
 import com.rex.rexy.data.local.PlaylistStore
 import com.rex.rexy.data.local.PlaylistSummary
 import com.rex.rexy.data.local.PlaylistTrack
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.ui.components.LocalSongArtwork
+import com.rex.rexy.ui.player.RexyOverflowMenu
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
 internal fun PlaylistsPage(
     playlists: List<PlaylistSummary>,
+    library: List<LocalSong>,
     onBack: () -> Unit,
     onOpen: (String) -> Unit
 ) {
@@ -38,35 +56,49 @@ internal fun PlaylistsPage(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = LocalRexyBottomClearance.current)
-    ) {
+    var createdId by rememberSaveable { mutableStateOf<String?>(null) }
+    val sort = rememberLibrarySort("playlists", LibrarySort.Recent)
+    val ordered = remember(playlists, sort.value) {
+        when (sort.value) {
+            LibrarySort.Name -> playlists.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            LibrarySort.SongCount -> playlists.sortedByDescending { it.songCount }
+            else -> playlists
+        }
+    }
+
+    val coverFlow = remember(context) { PlaylistStore.observeCoverTracks(context) }
+    val coverTracks by coverFlow.collectAsState(initial = emptyList())
+    val covers = remember(coverTracks, library) {
+        val songs = library.associateBy { it.stableKey }
+        coverTracks.groupBy { it.playlistId }.mapValues { (_, tracks) ->
+            tracks.mapNotNull { songs[it.songKey] }
+        }
+    }
+    LibraryDetailList(onBack) {
         item {
-            PlaylistBack(onBack)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Playlists", style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(onClick = { creating = true }, enabled = !busy) { Text("+ New") }
-            }
-            Spacer(Modifier.height(12.dp))
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            LibraryPageTitle("Playlists", if (playlists.isEmpty()) null else libraryCount(playlists.size, "playlist"))
             if (playlists.isEmpty()) {
-                Text("Create a playlist to collect your favorite songs together.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                PlaylistEmptyState("Create a playlist to collect songs you want to hear together.")
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(onClick = { creating = true }) { Text("New playlist") }
+                if (playlists.size > 1) {
+                    LibrarySortMenu(sort, listOf(LibrarySort.Recent, LibrarySort.Name, LibrarySort.SongCount))
+                }
             }
         }
-        items(playlists, key = { it.id }) { playlist ->
+        items(ordered, key = { it.id }) { playlist ->
             Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                modifier = Modifier.fillMaxWidth().animateItem().clip(RoundedCornerShape(12.dp))
                     .clickable { onOpen(playlist.id) }.padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                    LibraryGlyph("playlist", MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                PlaylistCover(covers[playlist.id].orEmpty(), Modifier.size(56.dp), 24.dp)
                 Column(Modifier.weight(1f)) {
                     Text(playlist.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(libraryCount(playlist.songCount, "song"), style = MaterialTheme.typography.bodySmall,
@@ -77,16 +109,27 @@ internal fun PlaylistsPage(
         }
     }
     if (creating) {
-        PlaylistNameDialog("New playlist", "", busy, { creating = false }) { name ->
-            busy = true
-            scope.launch {
-                try {
-                    PlaylistStore.create(context, name)
-                    creating = false
-                    error = null
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { error = "Couldn't create playlist. Please try again."; creating = false }
-                finally { busy = false }
+        PlaylistNameSheet("New playlist", "", "Create", busy, error, onDismiss = {
+            creating = false
+            busy = false
+            error = null
+            createdId?.let(onOpen)
+            createdId = null
+        }) { name, close ->
+            if (!busy) {
+                busy = true
+                error = null
+                scope.launch {
+                    try {
+                        createdId = PlaylistStore.create(context, name)
+                        close()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = "Couldn't create playlist. Please try again."
+                        busy = false
+                    }
+                }
             }
         }
     }
@@ -100,65 +143,163 @@ internal fun PlaylistTracksPage(
     libraryStatus: String?,
     onBack: () -> Unit,
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
-    onPlayCollection: (List<LocalSong>) -> Unit
+    active: Boolean,
+    isPlaying: Boolean,
+    onPlay: (List<LocalSong>) -> Unit,
+    onShuffle: (List<LocalSong>) -> Unit,
+    currentSong: LocalSong?
 ) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val flow = remember(context, playlistId) { PlaylistStore.observeTracks(context, playlistId) }
     val tracks by flow.collectAsState(initial = emptyList<PlaylistTrack>())
     val libraryByKey = remember(library) { library.associateBy { it.stableKey } }
-    val playable = remember(tracks, libraryByKey) { tracks.mapNotNull { libraryByKey[it.songKey] } }
+    val list = rememberLazyListState()
+    val reorder = remember(list, playlistId) { PlaylistReorder(list) }
+    val sort = rememberLibrarySort("playlist:$playlistId", LibrarySort.Custom)
+    val ordered = remember(tracks, sort.value) {
+        when (sort.value) {
+            LibrarySort.Title -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+            LibrarySort.Artist -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
+            LibrarySort.Album -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.album })
+            LibrarySort.Duration -> tracks.sortedBy { it.durationMs }
+            else -> tracks
+        }
+    }
+    var pendingOrder by remember(tracks, playlistId) { mutableStateOf<List<PlaylistTrack>?>(null) }
+    val displayed = if (sort.value == LibrarySort.Custom) pendingOrder ?: ordered else ordered
+    val playable = remember(displayed, libraryByKey) { displayed.mapNotNull { libraryByKey[it.songKey] } }
     var dialog by rememberSaveable(playlistId) { mutableStateOf("") }
     var removeKey by rememberSaveable(playlistId) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    fun perform(action: suspend () -> Unit) {
+    var sheetError by remember { mutableStateOf<String?>(null) }
+    var deleted by remember { mutableStateOf(false) }
+
+    fun dismissSheet() {
+        busy = false
+        dialog = ""
+        removeKey = null
+        sheetError = null
+        if (deleted) onBack()
+    }
+
+    fun perform(close: (() -> Unit)? = null, action: suspend () -> Unit) {
         if (busy) return
         busy = true
+        error = null
+        sheetError = null
         scope.launch {
-            try { action(); error = null }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = "Couldn't save changes. Please try again." }
-            finally { busy = false; dialog = ""; removeKey = null }
+            try {
+                action()
+                if (close == null) busy = false else close()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = "Couldn't save changes. Please try again."
+                if (close == null) {
+                    pendingOrder = null
+                    error = message
+                } else sheetError = message
+                busy = false
+            }
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = LocalRexyBottomClearance.current)
+    fun move(key: String, offset: Int, preview: List<PlaylistTrack>? = null) {
+        if (busy || pendingOrder != null) return
+        pendingOrder = preview
+        perform { PlaylistStore.move(context, playlistId, key, offset) }
+    }
+
+    val coverSongs = remember(tracks, libraryByKey) {
+        tracks.take(4).mapNotNull { libraryByKey[it.songKey] }
+    }
+    val colors = MaterialTheme.colorScheme
+    val accent = coverSongs.firstOrNull()?.let { rememberArtworkAccent(it) }
+    val atmosphere by animateColorAsState(
+        lerp(colors.background, accent ?: colors.surfaceContainerHigh, if (accent == null) 0.15f else 0.18f),
+        label = "Playlist atmosphere"
+    )
+    val panelTint = rememberUpdatedState(colors.surfaceContainerHigh)
+    val canReorder = sort.value == LibrarySort.Custom && !busy && pendingOrder == null
+    val goBack = { if (!deleted) onBack() }
+    LibraryDetailList(
+        goBack, state = list,
+        listModifier = Modifier.playlistReorderInput(reorder, list, tracks, canReorder, ::move),
+        modifier = Modifier.drawWithCache {
+            val brush = Brush.verticalGradient(listOf(atmosphere, colors.background), endY = 420.dp.toPx())
+            onDrawBehind { drawRect(brush) }
+        }
     ) {
         item {
-            PlaylistBack(onBack)
-            Text(playlist?.name ?: "Playlist", style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(6.dp))
-            Text(libraryCount(tracks.size, "song") + if (tracks.size != playable.size) " · ${tracks.size - playable.size} unavailable" else "",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            if (playlist != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onPlayCollection(playable) }, enabled = playable.isNotEmpty()) { Text("Play all") }
-                    OutlinedButton(onClick = { dialog = "add" }, enabled = !busy && library.isNotEmpty()) { Text("Add songs") }
-                    Box {
-                        var menu by remember { mutableStateOf(false) }
-                        TextButton(onClick = { menu = true }, enabled = !busy) { Text("⋯") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; dialog = "rename" })
-                            DropdownMenuItem(text = { Text("Delete playlist") }, onClick = { menu = false; dialog = "delete" })
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                PlaylistCover(coverSongs, Modifier.size(188.dp), 58.dp)
+                Spacer(Modifier.height(16.dp))
+                LibraryPageTitle(
+                    playlist?.name ?: "Playlist",
+                    libraryCount(tracks.size, "song") +
+                        if (tracks.size != playable.size) " · ${tracks.size - playable.size} unavailable" else "",
+                    textAlign = TextAlign.Center
+                )
+                if (playable.isNotEmpty()) {
+                    LibraryPlaybackControls(active, isPlaying, { onPlay(playable) }, { onShuffle(playable) })
+                }
+                if (playlist != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { dialog = "add" }, enabled = !busy && library.isNotEmpty()) {
+                            Text("Add songs")
+                        }
+                        RexyOverflowMenu("Playlist options", panelTint) {
+                            RexyPopupItem(divider = true, enabled = !busy, text = { Text("Rename") }) { dialog = "rename" }
+                            RexyPopupItem(enabled = !busy, text = { Text("Delete playlist") }) { dialog = "delete" }
                         }
                     }
                 }
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (libraryStatus != null) Text(libraryStatus, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (tracks.isEmpty()) Text("Add songs to start this playlist.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            error?.let { Text(it, color = colors.error) }
+            if (libraryStatus != null) Text(libraryStatus, color = colors.onSurfaceVariant)
+            if (tracks.isEmpty()) PlaylistEmptyState("Add songs to start this playlist.")
+            if (tracks.size > 1) {
+                LibrarySortMenu(
+                    sort, listOf(LibrarySort.Custom, LibrarySort.Title, LibrarySort.Artist, LibrarySort.Album, LibrarySort.Duration),
+                    modifier = Modifier.fillMaxWidth().wrapContentWidth(Alignment.End),
+                    enabled = !busy && reorder.draggedKey == null
+                )
+            }
             Spacer(Modifier.height(8.dp))
         }
-        items(tracks, key = { it.songKey }) { track ->
+        itemsIndexed(reorder.preview ?: displayed, key = { _, track -> track.songKey }) { index, track ->
             val song = libraryByKey[track.songKey]
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            val dragging = reorder.draggedKey == track.songKey
+            val rowMotion = if (dragging) Modifier.zIndex(1f).graphicsLayer {
+                translationY = reorder.offsetFor(track.songKey)
+                shadowElevation = 4.dp.toPx()
+                shape = RoundedCornerShape(12.dp)
+                clip = true
+            }.background(colors.surfaceContainerHigh) else Modifier.animateItem()
+            val playRow = if (song != null) {
+                Modifier.clickable(enabled = !dragging) { onSongSelected(song, playable) }
+            } else Modifier
+            Row(
+                Modifier.fillMaxWidth().then(rowMotion).padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                    .clickable(enabled = song != null) { song?.let { onSongSelected(it, playable) } },
+                    .then(playRow)
+                    .semantics(mergeDescendants = true) {
+                        if (canReorder) customActions = buildList {
+                            if (index > 0) add(CustomAccessibilityAction("Move up") {
+                                move(track.songKey, -1)
+                                true
+                            })
+                            if (index < tracks.lastIndex) add(CustomAccessibilityAction("Move down") {
+                                move(track.songKey, 1)
+                                true
+                            })
+                        }
+                    },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (song != null) {
@@ -169,87 +310,106 @@ internal fun PlaylistTracksPage(
                             contentAlignment = Alignment.Center) { LibraryGlyph("playlist", MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                        Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (song != null && song.uri == currentSong?.uri) FontWeight.Bold else FontWeight.Medium)
                         Text(track.artist + if (song == null) " · Unavailable" else "", maxLines = 1,
                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                TextButton(onClick = { removeKey = track.songKey }, enabled = !busy) { Text("Remove") }
+                RexyOverflowMenu("Options for ${track.title}", panelTint) {
+                    RexyPopupItem(enabled = !busy, text = { Text("Remove from playlist") }) {
+                        removeKey = track.songKey
+                    }
+                }
             }
         }
     }
     if (dialog == "add") {
-        PlaylistSongPicker(library, tracks.map { it.songKey }.toSet(), busy,
-            onDismiss = { dialog = "" }, onAdd = { songs -> perform { PlaylistStore.add(context, playlistId, songs) } })
-    }
-    if (dialog == "rename" && playlist != null) {
-        PlaylistNameDialog("Rename playlist", playlist.name, busy, { dialog = "" }) { name ->
-            perform { PlaylistStore.rename(context, playlistId, name) }
+        val existing = remember(tracks) { tracks.mapTo(mutableSetOf()) { it.songKey } }
+        PlaylistSongPicker(library, existing, busy, sheetError, ::dismissSheet) { songs, close ->
+            perform(close) { PlaylistStore.add(context, playlistId, songs) }
         }
     }
-    if (dialog == "delete" && playlist != null) {
-        AlertDialog(onDismissRequest = { if (!busy) dialog = "" },
-            title = { Text("Delete playlist?") },
-            text = { Text("This removes the playlist, not your music files.") },
-            confirmButton = { TextButton(enabled = !busy, onClick = { perform { PlaylistStore.delete(context, playlistId); onBack() } }) { Text("Delete") } },
-            dismissButton = { TextButton(enabled = !busy, onClick = { dialog = "" }) { Text("Cancel") } })
+    if (dialog == "rename" && playlist != null) {
+        PlaylistNameSheet("Rename playlist", playlist.name, "Save", busy, sheetError, ::dismissSheet) { name, close ->
+            perform(close) { PlaylistStore.rename(context, playlistId, name) }
+        }
+    }
+    if (dialog == "delete") {
+        PlaylistConfirmSheet("Delete playlist?", "Your music files will stay on this device.", "Delete",
+            busy, sheetError, ::dismissSheet) { close ->
+            perform(close) {
+                PlaylistStore.delete(context, playlistId)
+                deleted = true
+            }
+        }
     }
     removeKey?.let { key ->
-        AlertDialog(onDismissRequest = { if (!busy) removeKey = null },
-            title = { Text("Remove from playlist?") },
-            text = { Text(tracks.firstOrNull { it.songKey == key }?.title.orEmpty()) },
-            confirmButton = { TextButton(enabled = !busy, onClick = { perform { PlaylistStore.remove(context, playlistId, key) } }) { Text("Remove") } },
-            dismissButton = { TextButton(enabled = !busy, onClick = { removeKey = null }) { Text("Cancel") } })
+        PlaylistConfirmSheet("Remove from playlist?", tracks.firstOrNull { it.songKey == key }?.title.orEmpty(),
+            "Remove", busy, sheetError, ::dismissSheet) { close ->
+            perform(close) { PlaylistStore.remove(context, playlistId, key) }
+        }
     }
 }
 
 @Composable
-private fun PlaylistBack(onBack: () -> Unit) {
-    TextButton(onClick = onBack, contentPadding = PaddingValues(0.dp)) { Text("← Back") }
+private fun PlaylistEmptyState(message: String) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surfaceContainerLow
+    ) {
+        Row(
+            Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            LibraryGlyph("playlist", colors.onSurfaceVariant)
+            Text(message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable
-private fun PlaylistNameDialog(title: String, initial: String, busy: Boolean, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var name by rememberSaveable { mutableStateOf(initial) }
-    AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { Text(title) },
-        text = { OutlinedTextField(value = name, onValueChange = { if (it.length <= 80) name = it },
-            label = { Text("Name") }, singleLine = true, enabled = !busy) },
-        confirmButton = { TextButton(onClick = { onSave(name.trim()) }, enabled = !busy && name.isNotBlank()) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } })
-}
-
-@Composable
-private fun PlaylistSongPicker(library: List<LocalSong>, existing: Set<String>, busy: Boolean,
-    onDismiss: () -> Unit, onAdd: (List<LocalSong>) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
-    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val candidates = remember(library, existing) { library.distinctBy { it.stableKey }.filterNot { it.stableKey in existing } }
-    val visible = remember(candidates, query) { candidates.filter { it.title.contains(query.trim(), true) || it.artist.contains(query.trim(), true) } }
-    AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { Text("Add songs") },
-        text = {
-            Column(Modifier.fillMaxWidth()) {
-                OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Search songs") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !busy)
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
-                    if (visible.isEmpty()) item { Text(if (candidates.isEmpty()) "No more songs to add." else "No matching songs.") }
-                    items(visible, key = { it.stableKey }) { song ->
-                        val key = song.stableKey
-                        val toggle = { selected = if (key in selected) selected - key else selected + key }
-                        Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { toggle() }.padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(song.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                            }
-                            Checkbox(checked = key in selected, onCheckedChange = null, enabled = !busy, modifier = Modifier.padding(10.dp))
+private fun PlaylistCover(songs: List<LocalSong>, modifier: Modifier, iconSize: Dp) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    val context = LocalContext.current.applicationContext
+    val epoch by LocalArtworkReader.sourceChanges.collectAsState()
+    BoxWithConstraints(
+        modifier.clip(shape).background(
+            Brush.linearGradient(listOf(colors.surfaceContainerHighest, colors.surfaceContainerLow))
+        ).border(1.dp, colors.outline.copy(alpha = 0.45f), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        val tier = artworkTier(with(LocalDensity.current) { maxWidth.roundToPx() })
+        val tiles by produceState(emptyList<LocalSong>(), songs, tier, epoch) {
+            value = if (songs.isEmpty()) emptyList() else songs
+                .filter { song ->
+                    val source = LocalArtworkReader.Source(song.uri, song.artworkRevision)
+                    LocalArtworkReader.load(context, source, tier) != null
+                }
+                .distinctBy { it.album to it.artist }
+        }
+        when {
+            tiles.isEmpty() -> LibraryGlyph("playlist", colors.onSurfaceVariant, Modifier.size(iconSize))
+            tiles.size == 1 -> LocalSongArtwork(tiles.first(), iconSize, Modifier.fillMaxSize())
+            tiles.size < 4 -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                tiles.take(2).forEach { song ->
+                    LocalSongArtwork(song, iconSize / 2, Modifier.weight(1f).fillMaxHeight())
+                }
+            }
+            else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                repeat(2) { row ->
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                        repeat(2) { column ->
+                            LocalSongArtwork(tiles[row * 2 + column], iconSize / 2,
+                                Modifier.weight(1f).fillMaxHeight())
                         }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(enabled = selected.isNotEmpty() && !busy,
-            onClick = { onAdd(candidates.filter { it.stableKey in selected }) }) { Text("Add (${selected.size})") } },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } })
+        }
+    }
 }

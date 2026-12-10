@@ -1,34 +1,26 @@
 package com.rex.rexy.feature.library
 
-import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,7 +48,11 @@ import kotlinx.coroutines.withContext
 fun LocalMusicScreen(
     onBack: () -> Unit,
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
-    currentSong: LocalSong? = null
+    currentSong: LocalSong?,
+    active: Boolean,
+    isPlaying: Boolean,
+    onPlay: (List<LocalSong>) -> Unit,
+    onShuffle: (List<LocalSong>) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -110,124 +106,53 @@ fun LocalMusicScreen(
         }
     }
 
-    // Songs arrive sorted by title, so grouping keeps A to Z order.
-    val sections = remember(songs) {
-        songs.groupBy { initialOf(it.title) }.toList()
+    val sort = rememberLibrarySort("local", LibrarySort.Title)
+    val ordered = remember(songs, sort.value) { songs.sortedForLibrary(sort.value) }
+    val sections = remember(ordered, sort.value) {
+        if (sort.value == LibrarySort.Duration) listOf(null to ordered)
+        else ordered.groupBy {
+            initialOf(when (sort.value) {
+                LibrarySort.Artist -> it.artist
+                LibrarySort.Album -> it.album
+                else -> it.title
+            })
+        }.toList()
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp)
-    ) {
-        Spacer(Modifier.height(8.dp))
-
-        TextButton(
-            onClick = onBack,
-            contentPadding = PaddingValues(0.dp)
-        ) {
-            Text("← Library")
+    LibraryDetailList(onBack) {
+        item {
+            LibraryPageTitle("Local Files", songs.takeIf { it.isNotEmpty() }?.let { "${it.size} songs on this device" })
+            Spacer(Modifier.height(12.dp))
+            when {
+                !permissionGranted -> {
+                    Text("Allow Rexy to find music stored on your phone.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = { permissionLauncher.launch(permission) }) { Text("Allow music access") }
+                }
+                isLoading -> CircularProgressIndicator()
+                hasError -> Text("Unable to read your music library.")
+                songs.isEmpty() -> Text("No local music found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> {
+                    LibraryPlaybackControls(active, isPlaying, { onPlay(ordered) }, { onShuffle(ordered) })
+                    if (songs.size > 1) LibrarySortMenu(
+                        sort, listOf(LibrarySort.Title, LibrarySort.Artist, LibrarySort.Album, LibrarySort.Duration)
+                    )
+                }
+            }
         }
-
-        Spacer(Modifier.height(8.dp))
-
-        Text(
-            text = "Local Files",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        when {
-            !permissionGranted -> {
+        sections.forEach { (letter, group) ->
+            if (letter != null) item(key = "header-$letter") {
                 Text(
-                    text = "Allow Rexy to find music stored on your phone.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(Modifier.height(16.dp))
-
-                Button(
-                    onClick = { permissionLauncher.launch(permission) }
-                ) {
-                    Text("Allow music access")
-                }
-            }
-
-            isLoading -> {
-                CircularProgressIndicator()
-            }
-
-            hasError -> {
-                Text("Unable to read your music library.")
-            }
-
-            songs.isEmpty() -> {
-                Text(
-                    text = "No local music found.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            else -> {
-                Text(
-                    text = "${songs.size} songs on this device",
+                    text = letter,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall
+                    modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)
                 )
-
-                Spacer(Modifier.height(16.dp))
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ActionPill(
-                        text = "Play all",
-                        filled = true,
-                        onClick = { onSongSelected(songs.first(), songs) }
-                    )
-
-                    ActionPill(
-                        text = "Shuffle",
-                        filled = false,
-                        onClick = {
-                            val mixed = songs.shuffled()
-                            onSongSelected(mixed.first(), mixed)
-                        }
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = LocalRexyBottomClearance.current)
-                ) {
-                    sections.forEach { (letter, group) ->
-                        item(key = "header-$letter") {
-                            Text(
-                                text = letter,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme
-                                    .onSurfaceVariant,
-                                modifier = Modifier.padding(
-                                    top = 18.dp,
-                                    bottom = 4.dp
-                                )
-                            )
-                        }
-
-                        items(group, key = { it.uri.toString() }) { song ->
-                            LocalSongRow(
-                                song = song,
-                                isCurrent = song.uri == currentSong?.uri,
-                                onClick = { onSongSelected(song, songs) }
-                            )
-                        }
-                    }
-                }
+            }
+            items(group, key = { it.uri.toString() }) { song ->
+                LocalSongRow(song, { onSongSelected(song, ordered) }, song.uri == currentSong?.uri, Modifier.animateItem())
             }
         }
     }
@@ -241,42 +166,11 @@ private fun initialOf(title: String): String {
 }
 
 @Composable
-private fun ActionPill(
-    text: String,
-    filled: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(50)
-
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = if (filled) colors.background else colors.onSurface,
-        modifier = Modifier
-            .clip(shape)
-            .then(
-                if (filled) {
-                    Modifier.background(colors.onSurface)
-                } else {
-                    Modifier.border(
-                        width = 1.dp,
-                        color = colors.outline,
-                        shape = shape
-                    )
-                }
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 9.dp)
-    )
-}
-
-@Composable
 internal fun LocalSongRow(
     song: LocalSong,
     onClick: () -> Unit,
-    isCurrent: Boolean = false
+    isCurrent: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -287,7 +181,7 @@ internal fun LocalSongRow(
     }
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp),

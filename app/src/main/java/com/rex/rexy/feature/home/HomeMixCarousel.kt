@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.stateDescription
@@ -32,8 +30,10 @@ import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.feature.discover.DaySlot
 import com.rex.rexy.ui.components.AtmosphericCard
 import com.rex.rexy.ui.components.AtmosphericPalette
+import com.rex.rexy.ui.player.RexyPlayPauseIcon
 
-internal data class HomeMix(val slot: DaySlot, val songs: List<LocalSong>) {
+internal data class HomeMix(val slot: DaySlot, val songs: List<LocalSong>, val seed: Long) {
+    val playbackId = "mix:${slot.name}:$seed"
     val durationMinutes = songs.sumOf { it.durationMs } / 60_000L
 }
 
@@ -61,7 +61,9 @@ internal fun HomeMixCarousel(
     mixes: List<HomeMix>,
     pagerState: PagerState,
     minCardHeight: Dp,
-    onPlayCollection: (List<LocalSong>) -> Unit
+    activeCollectionId: String?,
+    isPlaying: Boolean,
+    onToggleCollection: (String, List<LocalSong>) -> Unit
 ) {
     // Keep the last pages available during the exit fade.
     val lastMixes = remember { androidx.compose.runtime.mutableStateOf(mixes) }
@@ -78,6 +80,8 @@ internal fun HomeMixCarousel(
                     key = { visibleMixes[it].slot }
                 ) { index ->
                     val mix = visibleMixes[index]
+                    val active = activeCollectionId == mix.playbackId
+                    val playing = active && isPlaying
                     val palette = mixPalettes.getValue(mix.slot)
                     AtmosphericCard(
                         palette = palette,
@@ -102,23 +106,15 @@ internal fun HomeMixCarousel(
                                     .clip(CircleShape)
                                     .background(palette.actionFill)
                                     .clickable(enabled = mixes.isNotEmpty(), role = Role.Button) {
-                                        onPlayCollection(mix.songs)
+                                        onToggleCollection(mix.playbackId, mix.songs)
                                     }
                                     .heightIn(min = 48.dp)
                                     .padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                Canvas(Modifier.size(12.dp)) {
-                                    val triangle = Path().apply {
-                                        moveTo(size.width * 0.2f, 0f)
-                                        lineTo(size.width, size.height / 2f)
-                                        lineTo(size.width * 0.2f, size.height)
-                                        close()
-                                    }
-                                    drawPath(triangle, palette.foreground)
-                                }
-                                Text("Play mix", style = MaterialTheme.typography.labelLarge,
+                                RexyPlayPauseIcon(playing, palette.foreground, Modifier.size(18.dp))
+                                Text(if (playing) "Pause mix" else if (active) "Resume mix" else "Play mix", style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold, color = palette.foreground)
                             }
                         }

@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.flow.first
 
 @Composable
 internal fun RexyPlayerSheet(
@@ -37,6 +38,7 @@ internal fun RexyPlayerSheet(
     onDismiss: () -> Unit,
     dismissEnabled: Boolean = true,
     onRequestDismiss: (close: () -> Unit) -> Unit = { it() },
+    onOpened: suspend () -> Unit = {},
     actions: @Composable (close: () -> Unit) -> Unit,
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit
 ) {
@@ -67,7 +69,14 @@ internal fun RexyPlayerSheet(
         )
     ) {
         val keyboard = LocalSoftwareKeyboardController.current
-        LaunchedEffect(closing) { if (closing) keyboard?.hide() }
+        LaunchedEffect(closing) {
+            if (closing) {
+                keyboard?.hide()
+            } else {
+                snapshotFlow { progress.value }.first { it >= 0.99f }
+                onOpened()
+            }
+        }
         Box(
             Modifier.fillMaxSize().then(
                 if (closing) Modifier

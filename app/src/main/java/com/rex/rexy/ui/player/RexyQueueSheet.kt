@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +44,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,9 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rex.rexy.playback.PlaybackUiState
 import com.rex.rexy.ui.components.LocalSongArtwork
-import kotlin.math.roundToInt
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
@@ -81,6 +80,8 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.animateFloat
@@ -88,6 +89,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.LinearEasing
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -340,7 +342,7 @@ internal fun RexyQueueSheet(
                             )
                     )
                     Text(
-                        text = "Up Next",
+                        text = "Queue",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
@@ -379,15 +381,13 @@ internal fun RexyQueueSheet(
                 // Visual order during dragging.
                 // The real queue changes only when released.
                 var previewTracks by remember(
-                    state.queue,
-                    state.currentIndex
+                    state.queue
                 ) {
                     mutableStateOf(state.queue)
                 }
 
                 var draggedIndex by remember(
-                    state.queue,
-                    state.currentIndex
+                    state.queue
                 ) {
                     mutableStateOf<Int?>(null)
                 }
@@ -397,8 +397,7 @@ internal fun RexyQueueSheet(
                 }
 
                 var isSettling by remember(
-                    state.queue,
-                    state.currentIndex
+                    state.queue
                 ) {
                     mutableStateOf(false)
                 }
@@ -540,7 +539,7 @@ internal fun RexyQueueSheet(
 
                     if (isSettling) return
 
-                    val minimum = state.currentIndex + 1
+                    val minimum = 0
                     val maximum = previewTracks.lastIndex
 
                     if (minimum > maximum) return
@@ -551,27 +550,28 @@ internal fun RexyQueueSheet(
 
                     if (from < minimum) return
 
-                    val target = (
-                            listState.firstVisibleItemIndex +
-                                    (
-                                            (dragTop + listState.firstVisibleItemScrollOffset) /
-                                                    rowHeightPx
-                                            ).roundToInt()
-                            ).coerceIn(minimum, maximum)
+                    val center = dragTop + rowHeightPx / 2
+                    val target = listState.layoutInfo.visibleItemsInfo
+                        .minByOrNull { kotlin.math.abs(center - it.offset - it.size / 2f) }
+                        ?.index?.coerceIn(minimum, maximum) ?: return
 
                     if (target != from) {
-                        previewTracks =
-                            previewTracks.toMutableList().apply {
-                                add(target, removeAt(from))
-                            }
+                        val anchor = listState.firstVisibleItemIndex
+                        val offset = listState.firstVisibleItemScrollOffset
+                        if (anchor in minOf(from, target)..maxOf(from, target)) {
+                            // Keep the viewport anchored to its position when its first key moves.
+                            listState.requestScrollToItem(anchor, offset)
+                        }
+                        previewTracks = previewTracks.toMutableList().apply {
+                            add(target, removeAt(from))
+                        }
                     }
                 }
 
                 LaunchedEffect(
                     isSettling,
                     draggedIndex,
-                    state.queue,
-                    state.currentIndex
+                    state.queue
                 ) {
                     val from = draggedIndex
                         ?: return@LaunchedEffect
@@ -596,7 +596,7 @@ internal fun RexyQueueSheet(
                     }
 
                     if (
-                        target <= state.currentIndex ||
+                        target < 0 || target == from ||
                         !onTrackMoved(from, target)
                     ) {
                         previewTracks = state.queue
@@ -607,46 +607,27 @@ internal fun RexyQueueSheet(
                     dropProgress = 0f
                 }
 
-                LaunchedEffect(
-                    draggedIndex,
-                    state.queue,
-                    state.currentIndex
-                ) {
-                    if (draggedIndex == null) {
-                        return@LaunchedEffect
-                    }
+                fun edgeSpeed(): Float {
+                    if (draggedIndex == null || isSettling) return 0f
+                    val layout = listState.layoutInfo
+                    val topDistance = dragTop - layout.viewportStartOffset
+                    val bottomDistance = layout.viewportEndOffset - dragTop - rowHeightPx
+                    return reorderEdgeFraction(
+                        topDistance, bottomDistance, edgeThreshold,
+                        listState.canScrollBackward, listState.canScrollForward
+                    )
+                }
 
-                    while (draggedIndex != null && !isSettling) {
-                        delay(16L)
-
-                        val layout = listState.layoutInfo
-
-                        val topDistance =
-                            dragTop - layout.viewportStartOffset
-
-                        val bottomDistance =
-                            layout.viewportEndOffset -
-                                    dragTop - rowHeightPx
-
-                        val speed = when {
-                            topDistance < edgeThreshold ->
-                                -((edgeThreshold - topDistance) /
-                                        edgeThreshold)
-                                    .coerceIn(0f, 1f)
-
-                            bottomDistance < edgeThreshold ->
-                                ((edgeThreshold - bottomDistance) /
-                                        edgeThreshold)
-                                    .coerceIn(0f, 1f)
-
-                            else -> 0f
-                        }
-
-                        if (speed != 0f) {
-                            listState.scrollBy(
-                                speed * rowHeightPx * 0.20f
-                            )
-                            updatePreviewOrder()
+                LaunchedEffect(listState, state.queue) {
+                    snapshotFlow { edgeSpeed() != 0f }.collect { scrolling ->
+                        if (!scrolling) return@collect
+                        var previousFrame = withFrameNanos { it }
+                        while (edgeSpeed() != 0f) {
+                            val frame = withFrameNanos { it }
+                            val elapsed = ((frame - previousFrame) / 1_000_000_000f).coerceAtMost(0.04f)
+                            previousFrame = frame
+                            val consumed = listState.dispatchRawDelta(edgeSpeed() * rowHeightPx * 12f * elapsed)
+                            if (consumed != 0f) updatePreviewOrder()
                         }
                     }
                 }
@@ -655,7 +636,55 @@ internal fun RexyQueueSheet(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .nestedScroll(queueNestedScroll),
+                        .nestedScroll(queueNestedScroll)
+                        .pointerInput(state.queue, interactive) {
+                            if (!interactive || state.queue.size < 2) return@pointerInput
+                            awaitEachGesture {
+                                val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                                if (isSettling || progress() < QUEUE_LIST_INTERACTIVE ||
+                                    down.position.x !in (size.width - 66.dp.toPx())..(size.width - 20.dp.toPx())
+                                ) return@awaitEachGesture
+                                val layout = listState.layoutInfo
+                                val y = down.position.y + layout.viewportStartOffset
+                                val item = layout.visibleItemsInfo.firstOrNull {
+                                    y >= it.offset && y < it.offset + it.size
+                                } ?: return@awaitEachGesture
+                                val index = previewTracks[item.index].index
+                                down.consume()
+                                var completed = false
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (change.isConsumed) break
+                                        change.consume()
+                                        if (!change.pressed) {
+                                            completed = true
+                                            break
+                                        }
+                                        val delta = change.position.y - down.position.y
+                                        if (draggedIndex == null && kotlin.math.abs(delta) < viewConfiguration.touchSlop) continue
+                                        draggedIndex = index
+                                        val viewport = listState.layoutInfo
+                                        val start = viewport.viewportStartOffset.toFloat()
+                                        dragTop = (item.offset + delta).coerceIn(
+                                            start, (viewport.viewportEndOffset - rowHeightPx).coerceAtLeast(start)
+                                        )
+                                        updatePreviewOrder()
+                                    }
+                                } finally {
+                                    if (draggedIndex == index) {
+                                        if (completed) {
+                                            updatePreviewOrder()
+                                            isSettling = true
+                                        } else {
+                                            draggedIndex = null
+                                            previewTracks = state.queue
+                                        }
+                                    }
+                                }
+                            }
+                        },
                     contentPadding = PaddingValues(
                         start = 20.dp,
                         end = 20.dp,
@@ -671,8 +700,7 @@ internal fun RexyQueueSheet(
                         val current =
                             track.index == state.currentIndex
 
-                        val canReorder =
-                            track.index > state.currentIndex
+                        val canReorder = state.queue.size > 1
 
                         val isDragged =
                             draggedIndex == track.index
@@ -822,96 +850,27 @@ internal fun RexyQueueSheet(
                                             playing = state.isPlaying
                                         )
                                     }
-                                } else if (canReorder) {
+                                }
+                                if (canReorder) {
                                     Box(
                                         modifier = Modifier
                                             .size(44.dp)
                                             .semantics {
-                                                contentDescription =
-                                                    "Reorder ${track.title}"
-                                            }
-                                            .pointerInput(
-                                                track.index,
-                                                state.queue,
-                                                state.currentIndex
-                                            ) {
-                                                detectVerticalDragGestures(
-                                                    onDragStart = {
-                                                        val item =
-                                                            listState
-                                                                .layoutInfo
-                                                                .visibleItemsInfo
-                                                                .firstOrNull {
-                                                                    it.key ==
-                                                                            itemKey
-                                                                }
-
-                                                        if (item != null && draggedIndex == null) {
-                                                            dropProgress = 0f
-                                                            isSettling = false
-                                                            dragTop =
-                                                                item.offset
-                                                                    .toFloat()
-
-                                                            draggedIndex =
-                                                                track.index
+                                                contentDescription = "Reorder ${track.title}"
+                                                if (draggedIndex == null) {
+                                                    customActions = buildList {
+                                                        if (track.index > 0) {
+                                                            add(CustomAccessibilityAction("Move up") {
+                                                                onTrackMoved(track.index, track.index - 1)
+                                                            })
                                                         }
-                                                    },
-                                                    onVerticalDrag = {
-                                                            change, amount ->
-
-                                                        if (
-                                                            draggedIndex == track.index &&
-                                                            !isSettling
-                                                        ) {
-                                                            change.consume()
-
-                                                            val layout =
-                                                                listState
-                                                                    .layoutInfo
-
-                                                            val start =
-                                                                layout
-                                                                    .viewportStartOffset
-                                                                    .toFloat()
-
-                                                            val end = (
-                                                                    layout
-                                                                        .viewportEndOffset -
-                                                                            rowHeightPx
-                                                                    ).coerceAtLeast(
-                                                                    start
-                                                                )
-
-                                                            dragTop = (
-                                                                    dragTop + amount
-                                                                    ).coerceIn(
-                                                                    start,
-                                                                    end
-                                                                )
-
-                                                            updatePreviewOrder()
-                                                        }
-                                                    },
-                                                    onDragEnd = {
-                                                        if (
-                                                            draggedIndex == track.index &&
-                                                            !isSettling
-                                                        ) {
-                                                            isSettling = true
-                                                        }
-                                                    },
-                                                    onDragCancel = {
-                                                        if (
-                                                            draggedIndex == track.index &&
-                                                            !isSettling
-                                                        ) {
-                                                            draggedIndex = null
-                                                            dropProgress = 0f
-                                                            previewTracks = state.queue
+                                                        if (track.index < state.queue.lastIndex) {
+                                                            add(CustomAccessibilityAction("Move down") {
+                                                                onTrackMoved(track.index, track.index + 1)
+                                                            })
                                                         }
                                                     }
-                                                )
+                                                }
                                             },
                                         contentAlignment =
                                             Alignment.Center
@@ -923,10 +882,6 @@ internal fun RexyQueueSheet(
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
-                                } else {
-                                    Box(
-                                        modifier = Modifier.size(44.dp)
-                                    )
                                 }
                             }
 
@@ -1016,4 +971,19 @@ private fun QueuePlayingIndicator(
             )
         }
     }
+}
+
+
+internal fun reorderEdgeFraction(
+    topDistance: Float,
+    bottomDistance: Float,
+    threshold: Float,
+    canScrollBackward: Boolean,
+    canScrollForward: Boolean
+): Float = when {
+    topDistance < bottomDistance && topDistance < threshold && canScrollBackward ->
+        -((threshold - topDistance) / threshold).coerceIn(0f, 1f)
+    bottomDistance < threshold && canScrollForward ->
+        ((threshold - bottomDistance) / threshold).coerceIn(0f, 1f)
+    else -> 0f
 }

@@ -445,7 +445,9 @@ fun RexyApp(
                                     mixes = homeMixes,
                                     mixPagerState = homeMixPager,
                                     timeGreeting = discoverPicks?.slot?.greeting,
-                                    onPlayCollection = playbackController::playCollection,
+                                    activeCollectionId = playbackState.collectionId,
+                                    isPlaying = playbackState.isPlaying,
+                                    onToggleCollection = playbackController::toggleCollection,
                                     onOpenSettings = {
                                         showStorage = false
                                         showBackup = false
@@ -509,7 +511,10 @@ fun RexyApp(
                         onPageChange = { libraryPage = it },
                         currentSong = playbackState.song,
                         isPlaying = playbackState.isPlaying,
-                        onPlayCollection = playbackController::playCollection,
+                        activeCollectionId = playbackState.collectionId,
+                        onToggleCollection = playbackController::toggleCollection,
+                        onShuffleCollection = playbackController::shuffleCollection,
+                        onCollectionTrackSelected = playbackController::playCollectionTrack,
                         onSongSelected = playbackController::playOrPause
                     )
                 }

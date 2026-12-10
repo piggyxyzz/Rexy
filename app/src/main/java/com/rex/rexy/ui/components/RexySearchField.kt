@@ -8,6 +8,7 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,7 +32,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -58,7 +61,7 @@ internal fun RexySearchField(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val fill by animateColorAsState(
-        if (focused) colors.surfaceContainerHighest else colors.surface,
+        if (focused) colors.surfaceContainerHighest else colors.surfaceContainerHigh,
         spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "Search field surface"
     )
@@ -67,7 +70,12 @@ internal fun RexySearchField(
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
-            modifier = Modifier.weight(1f).indication(interaction, RexyIndication),
+            modifier = Modifier.weight(1f)
+                .background(
+                    Brush.verticalGradient(listOf(lerp(fill, colors.onSurface, 0.035f), fill)),
+                    CircleShape
+                )
+                .indication(interaction, RexyIndication),
             interactionSource = interaction,
             placeholder = { Text(placeholder) },
             leadingIcon = { Icon(painterResource(R.drawable.baseline_search_24), contentDescription = null) },
@@ -88,10 +96,10 @@ internal fun RexySearchField(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSearch() }),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = fill,
-                unfocusedContainerColor = fill,
-                focusedBorderColor = Color.Transparent,
-                unfocusedBorderColor = Color.Transparent
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedBorderColor = colors.outline.copy(alpha = 0.75f),
+                unfocusedBorderColor = colors.outline.copy(alpha = 0.45f)
             )
         )
         if (showCancel) {

@@ -24,6 +24,7 @@ import com.rex.rexy.ui.theme.RexyFontFamily
 @Composable
 internal fun LyricsSyncEditor(
     initial: LyricsSyncDraft,
+    panelTint: State<Color>,
     positionMs: Long,
     durationMs: Long,
     isPlaying: Boolean,
@@ -76,7 +77,7 @@ internal fun LyricsSyncEditor(
     Dialog(onDismissRequest = { requestClose() }, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).fillMaxHeight(0.94f),
             shape = RoundedCornerShape(28.dp), color = colors.surface, contentColor = colors.onSurface) {
-            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxSize().artworkPanelSurface(panelTint, colors.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Synchronize lyrics", fontSize = 21.sp, fontWeight = FontWeight.SemiBold, fontFamily = RexyFontFamily)
@@ -134,7 +135,7 @@ internal fun LyricsSyncEditor(
         }
     }
     if (confirmClose) {
-        AlertDialog(onDismissRequest = { confirmClose = false }, title = { Text("Keep your draft?") }, text = { Text("Your existing lyrics won't change until you save the completed synchronization.") },
+        AlertDialog(containerColor = panelTint.value.copy(alpha = 1f), tonalElevation = 0.dp, onDismissRequest = { confirmClose = false }, title = { Text("Keep your draft?") }, text = { Text("Your existing lyrics won't change until you save the completed synchronization.") },
             confirmButton = { TextButton(onClick = { confirmClose = false; onKeep(draft) }) { Text("Keep draft") } },
             dismissButton = { TextButton(onClick = { confirmClose = false; onDismiss() }) { Text("Discard changes") } })
     }
