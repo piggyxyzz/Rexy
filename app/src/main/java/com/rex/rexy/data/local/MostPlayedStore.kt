@@ -18,8 +18,8 @@ import kotlinx.coroutines.flow.transformLatest
 import java.util.concurrent.TimeUnit
 
 private val rankingWindowMs = TimeUnit.DAYS.toMillis(30)
-private const val minimumListenMs = 5_000L
-private const val fullListenMs = 30_000L
+internal const val DISCOVER_MINIMUM_LISTEN_MS = 5_000L
+internal const val DISCOVER_FULL_LISTEN_MS = 30_000L
 
 internal fun observeMostPlayed(
     library: Flow<List<LocalSong>>,
@@ -47,7 +47,7 @@ private fun rankedSongKeys(daoProvider: () -> PlayEventDao): Flow<List<String>> 
     val dao = daoProvider()
     while (true) {
         val cutoff = System.currentTimeMillis() - rankingWindowMs
-        dao.observeMostPlayed(cutoff, minimumListenMs, fullListenMs)
+        dao.observeMostPlayed(cutoff, DISCOVER_MINIMUM_LISTEN_MS, DISCOVER_FULL_LISTEN_MS)
             .transformLatest<List<MostPlayedRank>, List<String>?> { ranking ->
                 emit(ranking.map { it.songKey })
                 val oldest = ranking.minOfOrNull { it.oldestStartedAtMs } ?: awaitCancellation()

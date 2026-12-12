@@ -28,15 +28,20 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.feature.home.MostPlayedSection
 import com.rex.rexy.ui.components.LocalSongArtwork
+import com.rex.rexy.ui.components.RexyReaction
 
 @Composable
 internal fun DiscoverScreen(
@@ -49,9 +54,20 @@ internal fun DiscoverScreen(
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
     mostPlayed: List<LocalSong>,
     onOpenMostPlayed: () -> Unit,
+    onExploreLibrary: () -> Unit,
     onMostPlayedSongSelected: (LocalSong) -> Unit,
     scrollState: ScrollState
 ) {
+    val ready = picks as? DiscoverPicks.Ready
+    val destination = when {
+        !permissionGranted -> DiscoverPage.Permission
+        isLoading -> DiscoverPage.Loading
+        hasError -> DiscoverPage.Error
+        !hasSongs -> DiscoverPage.Empty
+        picks == null && mostPlayed.isEmpty() -> DiscoverPage.Loading
+        ready == null && mostPlayed.isEmpty() -> DiscoverPage.ColdStart
+        else -> DiscoverPage.Content
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -73,15 +89,6 @@ internal fun DiscoverScreen(
 
         Spacer(Modifier.height(20.dp))
 
-        val destination = when {
-            !permissionGranted -> "permission"
-            isLoading -> "loading"
-            hasError -> "error"
-            !hasSongs -> "empty"
-            picks == null -> "loading"
-            else -> "content"
-        }
-
         AnimatedContent(
             targetState = destination,
             modifier = Modifier.fillMaxWidth(),
@@ -92,7 +99,7 @@ internal fun DiscoverScreen(
         ) { page ->
             Column(Modifier.fillMaxWidth()) {
                 when (page) {
-                    "permission" -> {
+                    DiscoverPage.Permission -> {
                         Column(Modifier.padding(horizontal = 20.dp)) {
                             Text(
                                 text = "Allow access to your music to get mixes and picks.",
@@ -109,13 +116,13 @@ internal fun DiscoverScreen(
                         }
                     }
 
-                    "loading" -> {
+                    DiscoverPage.Loading -> {
                         Column(Modifier.padding(horizontal = 20.dp)) {
                             CircularProgressIndicator()
                         }
                     }
 
-                    "error" -> {
+                    DiscoverPage.Error -> {
                         Text(
                             text = "Unable to read your music library.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -123,7 +130,7 @@ internal fun DiscoverScreen(
                         )
                     }
 
-                    "empty" -> {
+                    DiscoverPage.Empty -> {
                         Text(
                             text = "No local music found.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -131,43 +138,43 @@ internal fun DiscoverScreen(
                         )
                     }
 
-                    else -> {
+                    DiscoverPage.ColdStart -> DiscoverColdStart(onExploreLibrary)
+
+                    DiscoverPage.Content -> {
                         if (mostPlayed.isNotEmpty()) {
                             Column(Modifier.padding(horizontal = 20.dp)) {
                                 MostPlayedSection(mostPlayed, onOpenMostPlayed, onMostPlayedSongSelected)
                             }
-                            Spacer(Modifier.height(28.dp))
+                            if (ready != null) Spacer(Modifier.height(28.dp))
                         }
 
-                        if (picks == null) return@AnimatedContent
+                        if (ready == null) return@AnimatedContent
 
-                        SongRail(
+                        if (ready.rediscover.isNotEmpty()) SongRail(
                             title = "Rediscover",
                             subtitle = "Songs you haven't played lately",
-                            songs = picks.rediscover,
+                            songs = ready.rediscover,
                             onSongSelected = onSongSelected
                         )
 
-                        if (picks.topArtist != null &&
-                            picks.moreFromArtist.size >= 3
-                        ) {
-                            Spacer(Modifier.height(28.dp))
+                        if (ready.topArtist != null && ready.moreFromArtist.isNotEmpty()) {
+                            if (ready.rediscover.isNotEmpty()) Spacer(Modifier.height(28.dp))
 
                             SongRail(
-                                title = "More from ${picks.topArtist}",
+                                title = "More from ${ready.topArtist}",
                                 subtitle = "An artist you keep coming back to",
-                                songs = picks.moreFromArtist,
+                                songs = ready.moreFromArtist,
                                 onSongSelected = onSongSelected
                             )
                         }
 
-                        if (picks.deepListens.size >= 3) {
+                        if (ready.deepListens.size >= 3) {
                             Spacer(Modifier.height(28.dp))
 
                             SongRail(
                                 title = "Deep listens",
                                 subtitle = "Long tracks, six minutes and up",
-                                songs = picks.deepListens,
+                                songs = ready.deepListens,
                                 onSongSelected = onSongSelected
                             )
                         }
@@ -175,6 +182,37 @@ internal fun DiscoverScreen(
                 }
             }
         }
+    }
+}
+
+private enum class DiscoverPage { Permission, Loading, Error, Empty, ColdStart, Content }
+
+@Composable
+private fun DiscoverColdStart(onExploreLibrary: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        RexyReaction(Modifier.size(108.dp))
+        Spacer(Modifier.height(20.dp))
+        Text(
+            "What are you looking at?\nWe just met.",
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            color = colors.onSurface
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Play some music first. I'll figure out your taste along the way.",
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            color = colors.onSurfaceVariant
+        )
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onExploreLibrary) { Text("Explore your library") }
     }
 }
 
@@ -243,7 +281,7 @@ private fun RailCard(
 
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
-                text = song.title,
+                text = song.displayTitle,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -252,7 +290,7 @@ private fun RailCard(
             )
 
             Text(
-                text = song.artist,
+                text = song.displayArtist,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

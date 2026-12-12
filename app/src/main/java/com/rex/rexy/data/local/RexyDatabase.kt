@@ -13,6 +13,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import com.rex.rexy.data.metadata.MusicMetadataDao
+import com.rex.rexy.data.metadata.MusicMetadataEntry
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
@@ -229,6 +231,16 @@ data class PlayEvent(
 
 data class MostPlayedRank(val songKey: String, val oldestStartedAtMs: Long)
 
+data class DiscoverListening(
+    val songKey: String,
+    val lastPlayedAtMs: Long,
+    val meaningfulPlayCount: Int
+)
+
+private const val MEANINGFUL_PLAY =
+    "listenedMs >= MAX(:minimumListenMs, CASE WHEN durationMs > 0 " +
+        "THEN MIN(:fullListenMs, durationMs / 2 + durationMs % 2) ELSE :fullListenMs END)"
+
 @Dao
 interface PlayEventDao {
 
@@ -238,6 +250,21 @@ interface PlayEventDao {
 
     @Insert
     fun insert(event: PlayEvent): Long
+
+    @Query(
+        """
+        SELECT songKey, MAX(startedAtMs) AS lastPlayedAtMs,
+            SUM(CASE WHEN $MEANINGFUL_PLAY THEN 1 ELSE 0 END) AS meaningfulPlayCount
+        FROM play_events
+        WHERE listenedMs > 0 AND startedAtMs > 0
+          AND startedAtMs <= CAST(strftime('%s', 'now') AS INTEGER) * 1000 + 999
+        GROUP BY songKey
+        """
+    )
+    fun observeDiscoverListening(
+        minimumListenMs: Long,
+        fullListenMs: Long
+    ): Flow<List<DiscoverListening>>
 
     @Query("SELECT COUNT(*) FROM play_events")
     fun count(): Int
@@ -264,11 +291,9 @@ interface PlayEventDao {
         FROM play_events
         WHERE startedAtMs > :cutoffMs
           AND startedAtMs <= CAST(strftime('%s', 'now') AS INTEGER) * 1000 + 999
-          AND listenedMs >= MAX(:minimumListenMs, CASE
-              WHEN durationMs > 0 THEN MIN(:fullListenMs, durationMs / 2 + durationMs % 2)
-              ELSE :fullListenMs
-          END)
+          AND $MEANINGFUL_PLAY
         GROUP BY songKey
+        HAVING COUNT(*) >= 2
         ORDER BY COUNT(*) DESC, MAX(startedAtMs) DESC, songKey ASC
         """
     )
@@ -364,9 +389,10 @@ interface LyricsTimingDao {
         PlaylistEntry::class,
         PlaylistTrack::class,
         LyricsTimingEntry::class,
-        SongMemory::class
+        SongMemory::class,
+        MusicMetadataEntry::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 abstract class RexyDatabase : RoomDatabase() {
@@ -386,6 +412,8 @@ abstract class RexyDatabase : RoomDatabase() {
     abstract fun lyricsTiming(): LyricsTimingDao
 
     abstract fun memories(): SongMemoryDao
+
+    abstract fun musicMetadata(): MusicMetadataDao
 
     companion object {
         @Volatile
@@ -549,6 +577,27 @@ abstract class RexyDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS music_metadata (
+                        songKey TEXT NOT NULL PRIMARY KEY,
+                        recordingId TEXT,
+                        title TEXT,
+                        artist TEXT,
+                        artistIds TEXT,
+                        album TEXT,
+                        releaseGroupId TEXT,
+                        releaseId TEXT,
+                        releaseYear INTEGER,
+                        retryAtMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun create(context: Context): RexyDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -556,7 +605,7 @@ abstract class RexyDatabase : RoomDatabase() {
                     RexyDatabase::class.java,
                     "rexy.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     .build()
                     .also { instance = it }
             }

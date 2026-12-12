@@ -4,6 +4,16 @@ import android.content.ContentUris
 import android.content.Context
 import android.provider.MediaStore
 
+// The external collection merges all mounted volumes. Generations reset on a store rebuild.
+internal fun libraryGeneration(context: Context): Map<String, Pair<String, Long>>? {
+    if (android.os.Build.VERSION.SDK_INT < 30) return null
+    return runCatching {
+        MediaStore.getExternalVolumeNames(context).associateWith { volume ->
+            checkNotNull(MediaStore.getVersion(context, volume)) to MediaStore.getGeneration(context, volume)
+        }.takeIf { it.isNotEmpty() }
+    }.getOrNull()
+}
+
 object LocalSongReader {
 
     private val collection =
@@ -15,7 +25,8 @@ object LocalSongReader {
         MediaStore.Audio.Media.ARTIST,
         MediaStore.Audio.Media.DURATION,
         MediaStore.Audio.Media.ALBUM,
-        MediaStore.Audio.Media.ALBUM_ID
+        MediaStore.Audio.Media.ALBUM_ID,
+        MediaStore.Audio.Media.DATE_ADDED
     ) + artworkRevisionColumns
 
     fun read(context: Context): List<LocalSong> {
@@ -77,6 +88,8 @@ object LocalSongReader {
                 MediaStore.Audio.Media.ALBUM_ID
             )
 
+            val dateAddedColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idColumn)
 
@@ -112,11 +125,12 @@ object LocalSongReader {
                             }
                             ?: "Unknown album",
                         albumId = cursor.getLong(albumIdColumn),
-                        artworkRevision = cursor.artworkRevision(artworkVersion)
+                        artworkRevision = cursor.artworkRevision(artworkVersion),
+                        dateAddedSeconds = cursor.getLong(dateAddedColumn)
                     )
                 )
             }
-        }
+        } ?: error("MediaStore returned no cursor")
 
         return songs
     }

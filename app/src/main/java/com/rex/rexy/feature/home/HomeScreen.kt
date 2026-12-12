@@ -6,11 +6,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -20,31 +22,33 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import com.rex.rexy.data.local.FavoritesStore
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.ui.components.LocalSongArtwork
+import com.rex.rexy.feature.library.LocalSongRow
+import com.rex.rexy.ui.player.RexyOverflowMenu
 import androidx.compose.animation.core.tween
 
 @Composable
 internal fun HomeScreen(
     song: LocalSong?,
+    library: List<LocalSong>,
     mixes: List<HomeMix>,
     mixPagerState: PagerState,
     timeGreeting: String?,
@@ -53,20 +57,22 @@ internal fun HomeScreen(
     onToggleCollection: (String, List<LocalSong>) -> Unit,
     onOpenSettings: () -> Unit,
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
-    onRecoverMusicAccess: (() -> Unit)? = null
+    onRecentlyAddedSelected: (LocalSong, List<LocalSong>) -> Unit,
+    onRecoverMusicAccess: (() -> Unit)? = null,
+    loading: Boolean = false
 ) {
     val context = LocalContext.current
 
-    LaunchedEffect(context) {
-        ListeningHistoryStore.initialize(
-            context.applicationContext
-        )
-    }
-
+    val historyReady by com.rex.rexy.data.local.MusicCollections.libraryReady.collectAsState()
+    val preparingMixes = loading || (library.isNotEmpty() && mixes.isEmpty())
     val recentSongs by ListeningHistoryStore.songs.collectAsState()
+    val recentlyAdded = remember(library) { library.recentlyAddedSongs() }
+    val favoriteUris by FavoritesStore.favoriteUris.collectAsState()
+    val menuTint = rememberUpdatedState(MaterialTheme.colorScheme.surfaceContainerHigh)
 
-    val visibleSongs = remember(recentSongs, song?.uri) {
-        recentSongs.filterNot { it.uri == song?.uri }
+    val libraryByUri = remember(library) { library.associateBy { it.uri } }
+    val visibleSongs = remember(recentSongs, song?.uri, libraryByUri) {
+        recentSongs.filterNot { it.uri == song?.uri }.map { libraryByUri[it.uri] ?: it }
     }
 
     BoxWithConstraints(
@@ -78,6 +84,7 @@ internal fun HomeScreen(
             .asPaddingValues()
             .calculateBottomPadding()
 
+        val coverWidth = ((maxWidth - 76.dp) / 3.2f).coerceAtLeast(1.dp)
         val availableHomeHeight =
             maxHeight - bottomInset - RexyBottomChrome.miniPlayerOffset(true) - RexyBottomChrome.miniPlayerHeight
 
@@ -90,102 +97,139 @@ internal fun HomeScreen(
             0.dp
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(
-                    start = 20.dp,
-                    end = 20.dp,
-                    bottom = LocalRexyBottomClearance.current
-                )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                bottom = LocalRexyBottomClearance.current
+            )
         ) {
-            Spacer(Modifier.height(12.dp))
+            item(key = "home-overview") {
+                Column {
+                    Spacer(Modifier.height(12.dp))
 
-            HomeHeader(
-                timeGreeting = timeGreeting,
-                onOpenSettings = onOpenSettings
-            )
+                    HomeHeader(
+                        timeGreeting = timeGreeting,
+                        onOpenSettings = onOpenSettings
+                    )
 
-            Spacer(
-                Modifier.height(
-                    28.dp - spacingReduction * 0.375f
-                )
-            )
+                    Spacer(
+                        Modifier.height(
+                            28.dp - spacingReduction * 0.375f
+                        )
+                    )
 
-            HomeMixCarousel(
-                mixes = mixes,
-                pagerState = mixPagerState,
-                minCardHeight = if (availableHomeHeight < 600.dp) 240.dp else 252.dp,
-                activeCollectionId = activeCollectionId,
-                isPlaying = isPlaying,
-                onToggleCollection = onToggleCollection
-            )
+                    val cardHeight = if (availableHomeHeight < 600.dp) 240.dp else 252.dp
+                    if (preparingMixes) Spacer(Modifier.height(cardHeight + 18.dp))
+                    HomeMixCarousel(
+                        mixes = mixes,
+                        pagerState = mixPagerState,
+                        minCardHeight = cardHeight,
+                        activeCollectionId = activeCollectionId,
+                        isPlaying = isPlaying,
+                        onToggleCollection = { id, queue ->
+                            onToggleCollection(id, queue.map { libraryByUri[it.uri] ?: it })
+                        }
+                    )
 
-            if (onRecoverMusicAccess != null) {
-                TextButton(onClick = onRecoverMusicAccess) {
-                    Text("Music access")
-                }
-            }
+                    if (onRecoverMusicAccess != null) {
+                        TextButton(onClick = onRecoverMusicAccess) {
+                            Text("Music access")
+                        }
+                    }
 
-            if (mixes.isNotEmpty() || onRecoverMusicAccess != null) {
-                Spacer(Modifier.height(28.dp - spacingReduction * 0.375f))
-            }
+                    if (preparingMixes || mixes.isNotEmpty() || onRecoverMusicAccess != null) {
+                        Spacer(Modifier.height(28.dp - spacingReduction * 0.375f))
+                    }
 
-            HomeSectionTitle("Recently Played")
+                    HomeSectionTitle("Recently Played")
 
-            Spacer(
-                Modifier.height(
-                    12.dp - spacingReduction * 0.125f
-                )
-            )
+                    Spacer(
+                        Modifier.height(
+                            12.dp - spacingReduction * 0.125f
+                        )
+                    )
 
-            if (visibleSongs.isEmpty()) {
-                Text(
-                    text = if (recentSongs.isEmpty()) {
-                        "Your recently played songs will appear here."
+                    if (loading || (!historyReady && library.isNotEmpty())) {
+                        Spacer(Modifier.height(coverWidth + 43.dp))
+                    } else if (visibleSongs.isEmpty()) {
+                        Text(
+                            text = if (recentSongs.isEmpty()) {
+                                "Your recently played songs will appear here."
+                            } else {
+                                "Previously played songs will appear here."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     } else {
-                        "Previously played songs will appear here."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    // Three full covers and a small peek of the fourth.
-                    val tileWidth = ((maxWidth - 36.dp) / 3.2f)
-                        .coerceAtLeast(1.dp)
-
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(
-                            items = visibleSongs,
-                            key = { it.uri.toString() }
-                        ) { recent ->
-                            RecentSongTile(
-                                song = recent,
-                                modifier = Modifier
-                                    .width(tileWidth)
-                                    .animateItem(
-                                        fadeInSpec = tween(220),
-                                        fadeOutSpec = tween(200),
-                                        placementSpec = tween(280)
-                                    ),
-                                onClick = {
-                                    onSongSelected(recent, recentSongs)
-                                }
-                            )
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(
+                                items = visibleSongs,
+                                key = { it.uri.toString() }
+                            ) { recent ->
+                                RecentSongTile(
+                                    song = recent,
+                                    modifier = Modifier
+                                        .width(coverWidth)
+                                        .animateItem(
+                                            fadeInSpec = tween(220),
+                                            fadeOutSpec = tween(200),
+                                            placementSpec = tween(280)
+                                        ),
+                                    onClick = {
+                                        onSongSelected(recent, recentSongs)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
             }
-
-            Spacer(Modifier.height(18.dp))
+            if (recentlyAdded.isNotEmpty()) {
+                item(key = "recently-added-title") {
+                    Spacer(Modifier.height(28.dp))
+                    HomeSectionTitle("Recently Added")
+                    Spacer(Modifier.height(12.dp))
+                }
+                items(recentlyAdded, key = { it.uri.toString() }) { added ->
+                    LocalSongRow(
+                        song = added,
+                        onClick = { onRecentlyAddedSelected(added, recentlyAdded) },
+                        isCurrent = song?.uri == added.uri,
+                        showDuration = false,
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = tween(220),
+                            fadeOutSpec = tween(200),
+                            placementSpec = tween(280)
+                        )
+                    ) {
+                        RexyOverflowMenu("Options for ${added.displayTitle}", menuTint) {
+                            val label = if (added.uri in favoriteUris) "Remove from favorites" else "Add to favorites"
+                            RexyPopupItem(label) { FavoritesStore.toggle(context, added) }
+                        }
+                    }
+                }
+            }
+            item(key = "home-footer") { Spacer(Modifier.height(18.dp)) }
         }
     }
 }
+
+internal fun List<LocalSong>.recentlyAddedSongs(): List<LocalSong> =
+    fold(ArrayList<LocalSong>(6)) { newest, song ->
+        val index = newest.indexOfFirst {
+            song.dateAddedSeconds > it.dateAddedSeconds ||
+                (song.dateAddedSeconds == it.dateAddedSeconds && song.id > it.id)
+        }
+        if (index >= 0) newest.add(index, song) else if (newest.size < 5) newest.add(song)
+        if (newest.size > 5) newest.removeAt(5)
+        newest
+    }
 
 @Composable
 private fun RecentSongTile(
@@ -209,7 +253,7 @@ private fun RecentSongTile(
         Spacer(Modifier.height(7.dp))
 
         Text(
-            text = song.title,
+            text = song.displayTitle,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -220,7 +264,7 @@ private fun RecentSongTile(
         Spacer(Modifier.height(2.dp))
 
         Text(
-            text = song.artist,
+            text = song.displayArtist,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

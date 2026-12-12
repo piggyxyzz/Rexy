@@ -2,6 +2,8 @@ package com.rex.rexy.feature.search
 
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -23,12 +25,15 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -74,27 +79,48 @@ import androidx.compose.ui.unit.sp
 import com.rex.rexy.R
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.feature.library.LocalSongRow
+import com.rex.rexy.ui.components.ArtistPortrait
 import com.rex.rexy.ui.components.LocalSongArtwork
 import com.rex.rexy.ui.components.RexySearchField
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 private const val PREFS = "rexy_search"
 private const val KEY_RECENT = "recent"
 private const val MAX_RECENT = 8
 private const val DEVELOPER_COMMAND = "/developer"
+
+private fun String.isBackgroundCommand() = trim().equals("/enable ads", ignoreCase = true)
 private const val UNKNOWN_ARTIST = "Unknown artist"
 private const val UNKNOWN_ALBUM = "Unknown album"
 
 private data class ArtistEntry(
     val name: String,
-    val songCount: Int,
-    val cover: LocalSong
-)
+    val songs: List<LocalSong>
+) {
+    val songCount get() = songs.size
+    val cover get() = songs.first()
+}
 
 private data class AlbumEntry(
     val title: String,
     val artist: String,
     val cover: LocalSong
+)
+
+private data class SearchMatches(
+    val term: String,
+    val songs: List<LocalSong>,
+    val artists: List<ArtistEntry>
+) {
+    val isEmpty get() = songs.isEmpty() && artists.isEmpty()
+}
+
+private data class SearchBrowse(
+    val artists: List<ArtistEntry>,
+    val albums: List<AlbumEntry>
 )
 
 private data class SearchContentState(
@@ -120,9 +146,9 @@ private fun saveRecent(context: Context, items: List<String>) {
 
 // Lower is better. Null means no match.
 private fun scoreOf(song: LocalSong, term: String): Int? {
-    val title = song.title.lowercase()
-    val artist = song.artist.lowercase()
-    val album = song.album.lowercase()
+    val title = song.displayTitle.lowercase()
+    val artist = song.displayArtist.lowercase()
+    val album = song.displayAlbum.lowercase()
 
     return when {
         title.startsWith(term) -> 0
@@ -136,27 +162,28 @@ private fun scoreOf(song: LocalSong, term: String): Int? {
 
 private fun artistEntries(songs: List<LocalSong>): List<ArtistEntry> =
     songs
-        .filter { it.artist != UNKNOWN_ARTIST }
-        .groupBy { it.artist }
+        .filter { it.displayArtist != UNKNOWN_ARTIST }
+        .groupBy { it.displayArtist }
         .map { (name, list) ->
-            ArtistEntry(name, list.size, list.first())
+            ArtistEntry(name, list)
         }
         .sortedByDescending { it.songCount }
 
 private fun albumEntries(songs: List<LocalSong>): List<AlbumEntry> =
     songs
-        .filter { it.album != UNKNOWN_ALBUM }
-        .groupBy { it.albumId.takeIf { id -> id != 0L } ?: it.album }
+        .filter { it.displayAlbum != UNKNOWN_ALBUM }
+        .groupBy { it.displayAlbumKey }
         .values
         .map { list ->
             AlbumEntry(
-                title = list.first().album,
-                artist = list.first().artist,
+                title = list.first().displayAlbum,
+                artist = list.first().displayArtist,
                 cover = list.first()
             )
         }
         .sortedBy { it.title.lowercase() }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     songs: List<LocalSong>,
@@ -166,9 +193,11 @@ fun SearchScreen(
     onRequestMusicPermission: () -> Unit,
     query: String,
     onQueryChange: (String) -> Unit,
-    onSongSelected: (LocalSong, List<LocalSong>) -> Unit
+    onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
+    active: Boolean = true
 ) {
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val dismissSearch: () -> Unit = {
@@ -190,10 +219,16 @@ fun SearchScreen(
         onQueryChange(value)
     }
 
+    // Let the system dismiss the IME before Search handles Back.
+    BackHandler(enabled = active && query.isNotEmpty() && !WindowInsets.isImeVisible) {
+        dismissSearch()
+        changeQuery("")
+    }
+
     val commitSearch: (String) -> Unit = { raw ->
         val term = raw.trim()
 
-        if (term.length >= 2) {
+        if (term.length >= 2 && !term.isBackgroundCommand()) {
             recent = (
                     listOf(term) +
                             recent.filterNot { it.equals(term, true) }
@@ -205,51 +240,48 @@ fun SearchScreen(
 
     val term = query.trim()
 
-    val matches = remember(songs, term) {
-        if (term.isEmpty()) {
-            emptyList()
-        } else {
+    var searchMatches by remember(songs, term.isEmpty()) {
+        mutableStateOf<SearchMatches?>(null)
+    }
+    LaunchedEffect(songs, term) {
+        if (term.isEmpty()) return@LaunchedEffect
+        searchMatches = withContext(Dispatchers.Default) {
             val lower = term.lowercase()
-
-            songs
-                .mapNotNull { song ->
-                    scoreOf(song, lower)?.let { song to it }
-                }
-                .sortedWith(
-                    compareBy(
-                        { it.second },
-                        { it.first.title.lowercase() }
-                    )
-                )
+            val matches = songs.mapNotNull { song ->
+                ensureActive()
+                scoreOf(song, lower)?.let { song to it }
+            }.sortedWith(compareBy({ it.second }, { it.first.displayTitle.lowercase() }))
                 .map { it.first }
+
+            ensureActive()
+            val artists = artistEntries(songs.filter {
+                ensureActive()
+                it.displayArtist.contains(term, ignoreCase = true)
+            }).filterNot { it.name.equals(term, ignoreCase = true) }.take(10)
+
+            SearchMatches(term, matches, artists)
         }
     }
 
-    val artistMatches = remember(songs, term) {
-        if (term.isEmpty()) {
-            emptyList()
-        } else {
-            artistEntries(
-                songs.filter {
-                    it.artist.contains(term, ignoreCase = true)
-                }
-            ).filterNot {
-                // Redundant once the query is exactly this artist.
-                it.name.equals(term, ignoreCase = true)
-            }.take(10)
+    var browse by remember(songs) { mutableStateOf<SearchBrowse?>(null) }
+    LaunchedEffect(songs, term.isEmpty()) {
+        if (term.isNotEmpty() || browse != null || songs.isEmpty()) return@LaunchedEffect
+        browse = withContext(Dispatchers.Default) {
+            val artists = artistEntries(songs).take(12)
+            ensureActive()
+            SearchBrowse(artists, albumEntries(songs).take(12))
         }
     }
 
-    // Real library results always take precedence, including unusual song titles.
+    // Defer the command until results can confirm that no library item matches.
+    val currentMatches = searchMatches?.takeIf { it.term == term }
     val showDeveloperNote = developerNoteRequested && term == DEVELOPER_COMMAND &&
-        matches.isEmpty() && artistMatches.isEmpty()
-
-    val allArtists = remember(songs) {
-        artistEntries(songs).take(12)
-    }
-
-    val allAlbums = remember(songs) {
-        albumEntries(songs).take(12)
+        currentMatches?.isEmpty == true
+    LaunchedEffect(developerNoteRequested, currentMatches, term) {
+        if (developerNoteRequested && term == DEVELOPER_COMMAND && currentMatches?.isEmpty == false) {
+            developerNoteRequested = false
+            commitSearch(term)
+        }
     }
 
     Column(
@@ -293,8 +325,13 @@ fun SearchScreen(
                 placeholder = "Songs, artists, or albums",
                 modifier = Modifier.onGloballyPositioned { searchBounds = it.boundsInRoot() },
                 showCancel = true,
-                onSearch = {
-                    if (term == DEVELOPER_COMMAND && matches.isEmpty() && artistMatches.isEmpty()) {
+                onSearch = submit@{
+                    if (query.isBackgroundCommand()) {
+                        changeQuery("")
+                        activity?.moveTaskToBack(true)
+                        return@submit
+                    }
+                    if (term == DEVELOPER_COMMAND && currentMatches?.isEmpty != false) {
                         developerNoteRequested = true
                     } else {
                         developerNoteRequested = false
@@ -313,27 +350,26 @@ fun SearchScreen(
             isLoading -> "loading"
             hasError -> "error"
             songs.isEmpty() -> "empty"
-            term.isEmpty() -> "browse"
-            matches.isEmpty() -> "noResults"
+            term.isEmpty() || (searchMatches == null && browse != null) -> "browse"
+            searchMatches == null -> "pending"
+            searchMatches?.songs?.isEmpty() == true -> "noResults"
             else -> "results"
         }
 
         AnimatedContent(
             targetState = SearchContentState(
                 page = page,
-                term = term,
-                matches = matches,
-                artistMatches = artistMatches
+                term = searchMatches?.term ?: term,
+                matches = searchMatches?.songs.orEmpty(),
+                artistMatches = searchMatches?.artists.orEmpty()
             ),
-            contentKey = {
-                if (it.page == "noResults") "results" else it.page
-            },
+            contentKey = { if (it.page == "pending") "results" else it.page },
             modifier = Modifier.weight(1f).fillMaxWidth(),
             transitionSpec = {
                 val fromBrowse = initialState.page == "browse"
                 val toBrowse = targetState.page == "browse"
-                val fromResults = initialState.page in listOf("results", "noResults")
-                val toResults = targetState.page in listOf("results", "noResults")
+                val fromResults = initialState.page in listOf("results", "noResults", "pending")
+                val toResults = targetState.page in listOf("results", "noResults", "pending")
 
                 if ((fromBrowse && toResults) || (fromResults && toBrowse)) {
                     val direction = if (toBrowse) -1 else 1
@@ -356,6 +392,8 @@ fun SearchScreen(
             val artistMatches = displayed.artistMatches
 
             when (displayed.page) {
+                "pending" -> Unit
+
                 "developerNote" -> DeveloperNote()
 
                 "permission" -> {
@@ -402,8 +440,8 @@ fun SearchScreen(
                 "browse" -> {
                     BrowseContent(
                         recent = recent,
-                        artists = allArtists,
-                        albums = allAlbums,
+                        artists = browse?.artists.orEmpty(),
+                        albums = browse?.albums.orEmpty(),
                         onRecentSelected = {
                             dismissSearch()
                             changeQuery(it)
@@ -744,6 +782,7 @@ private fun BrowseContent(
                 items(artists, key = { it.name }) { artist ->
                     ArtistBubble(
                         artist = artist,
+                        showPortrait = true,
                         onClick = { onArtistSelected(artist.name) }
                     )
                 }
@@ -788,6 +827,7 @@ private fun SectionTitle(text: String) {
 private fun ArtistBubble(
     artist: ArtistEntry,
     showCount: Boolean = false,
+    showPortrait: Boolean = false,
     onClick: () -> Unit
 ) {
     Column(
@@ -797,13 +837,12 @@ private fun ArtistBubble(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        LocalSongArtwork(
-            song = artist.cover,
-            iconSize = 28.dp,
-            modifier = Modifier
-                .size(76.dp)
-                .clip(CircleShape)
-        )
+        val artwork = Modifier.size(76.dp).clip(CircleShape)
+        if (showPortrait) {
+            ArtistPortrait(artist.name, artist.songs, 28.dp, artwork, onClick = onClick)
+        } else {
+            LocalSongArtwork(artist.cover, 28.dp, artwork)
+        }
 
         Text(
             text = artist.name,

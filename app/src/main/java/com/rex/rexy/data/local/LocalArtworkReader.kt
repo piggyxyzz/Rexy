@@ -40,18 +40,26 @@ internal fun artworkSampleSize(longestEdge: Int, target: Int): Int {
 }
 
 internal class ArtworkFlights<K, V>(private val scope: CoroutineScope, private val onShared: () -> Unit) {
-    private val pending = mutableMapOf<K, Deferred<V>>()
+    private class Flight<V>(val work: Deferred<V>, var consumers: Int = 0)
+    private val pending = mutableMapOf<K, Flight<V>>()
 
     suspend fun load(key: K, block: suspend () -> V): V {
-        val work = synchronized(pending) {
-            pending[key]?.also { onShared() } ?: scope.async(start = CoroutineStart.LAZY) {
-                block()
-            }.also { task ->
-                pending[key] = task
-                task.invokeOnCompletion { synchronized(pending) { pending.remove(key, task) } }
-            }
+        val flight = synchronized(pending) {
+            val current = pending[key]?.also { onShared() } ?: Flight(
+                scope.async(start = CoroutineStart.LAZY) { block() }
+            ).also { pending[key] = it }
+            current.consumers++
+            current
         }
-        return work.await()
+        try {
+            return flight.work.await()
+        } finally {
+            val unused = synchronized(pending) {
+                flight.consumers--
+                flight.consumers == 0 && pending.remove(key, flight)
+            }
+            if (unused) flight.work.cancel()
+        }
     }
 }
 
@@ -158,8 +166,9 @@ object LocalArtworkReader {
     }
 
     private fun memoryHit(request: Request): Bitmap? {
-        val nextTier = artworkTiers.firstOrNull { it > request.tier }
-        val bitmap = memory.get(request) ?: nextTier?.let { memory.get(request.copy(tier = it)) }
+        val bitmap = memory.get(request) ?: artworkTiers.firstNotNullOfOrNull { tier ->
+            if (tier > request.tier) memory.get(request.copy(tier = tier)) else null
+        }
         if (bitmap != null) count(Diagnostic.MemoryHit)
         return bitmap
     }
@@ -190,11 +199,12 @@ object LocalArtworkReader {
         cached(source, tier)?.let { return it }
         val app = context.applicationContext
         val revisionEpoch = sourceEpoch.value
-        val request = Request(resolve(app, source), tier, cacheEpoch)
+        val request = Request(if (source.revision != null) source else resolve(app, source), tier, cacheEpoch)
         return loads.load(request) work@{
             val storage = disk(app)
             memoryHit(request)?.let { return@work it }
             val bitmap = workers.withPermit {
+                memoryHit(request)?.let { return@withPermit it }
                 try {
                     loadBitmap(app, storage, request, revisionEpoch)
                 } catch (cancelled: CancellationException) {
@@ -220,7 +230,7 @@ object LocalArtworkReader {
         val source = request.source
         val stem = source.revision?.let { revision ->
             val input = "${source.uri}\n$revision"
-            MessageDigest.getInstance("SHA-256").digest(input.toByteArray()).joinToString("") { "%02x".format(it) }
+            MessageDigest.getInstance("SHA-256").digest(input.toByteArray()).lowerHex()
         }
         val missingKey = stem?.let { "$it.missing" }
         if (missing.get(source) == true || missingKey != null && diskAccess(false) {

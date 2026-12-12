@@ -16,6 +16,7 @@ class SongKeyTest {
 
     @Test
     fun keyIsFixedLengthHex() {
+        assertEquals("5c947c956bd690fcd969a3c8", key())
         assertTrue(key().matches(Regex("[0-9a-f]{24}")))
     }
 

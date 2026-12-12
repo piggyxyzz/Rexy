@@ -4,6 +4,7 @@ import com.rex.rexy.ui.navigation.RexyBottomChrome
 import com.rex.rexy.R
 import com.rex.rexy.ui.theme.RexyIndication
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.draw.rotate
 import androidx.compose.material3.Icon
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -14,7 +15,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -109,6 +110,7 @@ import kotlin.math.roundToInt
 @Composable
 fun RexyPlayerHost(
     state: PlaybackUiState,
+    playbackPosition: State<Long>,
     openRequest: Int,
     onTogglePlayback: () -> Unit,
     onSeek: (Long) -> Unit,
@@ -224,19 +226,7 @@ fun RexyPlayerHost(
         mutableFloatStateOf(0f)
     }
 
-    var isArtworkDragging by remember {
-        mutableStateOf(false)
-    }
-
-    val animatedArtworkDrag by animateFloatAsState(
-        targetValue = artworkDrag,
-        animationSpec = if (isArtworkDragging) {
-            snap()
-        } else {
-            tween(durationMillis = 180)
-        },
-        label = "Now Playing artwork swipe"
-    )
+    var artworkSettle by remember { mutableStateOf<Job?>(null) }
 
     // +1: next track enters from right. -1: previous enters from left.
     var trackDirection by remember { mutableIntStateOf(1) }
@@ -254,19 +244,29 @@ fun RexyPlayerHost(
         mutableFloatStateOf(0f)
     }
 
-    var isHorizontalDragging by remember {
-        mutableStateOf(false)
-    }
+    var horizontalSettle by remember { mutableStateOf<Job?>(null) }
 
-    val animatedHorizontalDrag by animateFloatAsState(
-        targetValue = horizontalDrag,
-        animationSpec = if (isHorizontalDragging) {
-            snap()
-        } else {
-            tween(durationMillis = 180)
-        },
-        label = "Mini-player horizontal settle"
-    )
+    fun settleTrackSwipe(full: Boolean, velocity: Float, limit: Float) {
+        val offset = if (full) artworkDrag else horizontalDrag
+        val speedLimit = limit * 8f
+        val job = scope.launch {
+            if (offset != 0f) {
+                animate(
+                    initialValue = offset,
+                    targetValue = 0f,
+                    initialVelocity = velocity.coerceIn(-speedLimit, speedLimit),
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                ) { value, _ ->
+                    val rendered = value.coerceIn(-limit, limit)
+                    if (full) artworkDrag = rendered else horizontalDrag = rendered
+                }
+            }
+        }
+        if (full) artworkSettle = job else horizontalSettle = job
+    }
 
     // Keep fast progress during expansion, collapse, and the lyrics view.
     val needsDetailedProgress = expanded || expansion > 0f
@@ -379,13 +379,6 @@ fun RexyPlayerHost(
             showLyrics -> showLyrics = false
             else -> animateExpansion(false)
         }
-    }
-
-    val progress = if (state.durationMs > 0L) {
-        (state.positionMs.toFloat() / state.durationMs)
-            .coerceIn(0f, 1f)
-    } else {
-        0f
     }
 
     var previewPositionMs by remember(song.uri) {
@@ -533,12 +526,12 @@ fun RexyPlayerHost(
                         },
                         onTrackStart = { full, x ->
                             if (full) {
-                                artworkDrag = 0f
-                                isArtworkDragging = true
+                                artworkSettle?.cancel()
+                                artworkDrag
                             } else {
-                                horizontalDrag = 0f
+                                horizontalSettle?.cancel()
                                 fingerX = x
-                                isHorizontalDragging = true
+                                horizontalDrag
                             }
                         },
                         onTrackChange = { full, distance, x ->
@@ -549,14 +542,8 @@ fun RexyPlayerHost(
                                 fingerX = x
                             }
                         },
-                        onTrackEnd = { full, direction ->
-                            if (full) {
-                                artworkDrag = 0f
-                                isArtworkDragging = false
-                            } else {
-                                isHorizontalDragging = false
-                                horizontalDrag = 0f
-                            }
+                        onTrackEnd = { full, direction, velocity ->
+                            settleTrackSwipe(full, velocity, maxHorizontalDragPx)
                             when (direction) {
                                 PlayerTrackDirection.Next -> if (state.hasNext) {
                                     trackDirection = 1
@@ -619,14 +606,11 @@ fun RexyPlayerHost(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                val swipeGlowStrength = (
-                        abs(animatedHorizontalDrag) / maxHorizontalDragPx
-                        ).coerceIn(0f, 1f)
-
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .drawBehind {
+                            val swipeGlowStrength = (abs(horizontalDrag) / maxHorizontalDragPx).coerceIn(0f, 1f)
                             if (swipeGlowStrength > 0f) {
                                 drawRect(
                                     brush = Brush.radialGradient(
@@ -771,8 +755,8 @@ fun RexyPlayerHost(
                                         (1f - artworkScale) / 2f
 
                             translationX =
-                                animatedHorizontalDrag * 0.10f +
-                                        animatedArtworkDrag * 0.55f +
+                                horizontalDrag * 0.10f +
+                                        artworkDrag * 0.55f +
                                         centerCorrection
 
                             translationY = centerCorrection
@@ -866,7 +850,7 @@ fun RexyPlayerHost(
                             )
                         )
                         .graphicsLayer {
-                            translationX = animatedHorizontalDrag * 0.10f
+                            translationX = horizontalDrag * 0.10f
                         },
                     label = "Track title transition"
                 ) { displayedSong ->
@@ -936,7 +920,8 @@ fun RexyPlayerHost(
                     RexyLyrics(
                         song = song,
                         panelTint = panelTint,
-                        positionMs = state.positionMs,
+                        playbackPosition = playbackPosition,
+                        isOpen = showLyrics && expanded,
                         durationMs = state.durationMs,
                         onSeek = onSeek,
                         isPlaying = state.isPlaying,
@@ -1004,47 +989,7 @@ fun RexyPlayerHost(
                     ) {
                         if (ringAlpha > 0f) {
                             key(song.uri) {
-                                val ringProgress = animateFloatAsState(
-                                    targetValue = progress,
-                                    animationSpec = tween(
-                                        durationMillis = 300,
-                                        easing = LinearEasing
-                                    ),
-                                    label = "Mini-player circular progress"
-                                )
-
-                                Canvas(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .graphicsLayer {
-                                            alpha = ringAlpha
-                                        }
-                                ) {
-                                    val strokeWidth = 2.dp.toPx()
-                                    val inset = strokeWidth / 2f
-                                    val diameter = size.minDimension - strokeWidth
-
-                                    drawCircle(
-                                        color = colors.onSurface.copy(alpha = 0.16f),
-                                        radius = diameter / 2f,
-                                        style = Stroke(width = strokeWidth)
-                                    )
-
-                                    if (ringProgress.value > 0f) {
-                                        drawArc(
-                                            color = colors.onSurface,
-                                            startAngle = -90f,
-                                            sweepAngle = 360f * ringProgress.value,
-                                            useCenter = false,
-                                            topLeft = Offset(inset, inset),
-                                            size = Size(diameter, diameter),
-                                            style = Stroke(
-                                                width = strokeWidth,
-                                                cap = StrokeCap.Round
-                                            )
-                                        )
-                                    }
-                                }
+                                MiniPlayerProgressRing(playbackPosition, state.durationMs, ringAlpha)
                             }
                         }
 
@@ -1114,7 +1059,7 @@ fun RexyPlayerHost(
 
                 key(song.uri) {
                     RexySeekBar(
-                    progress = progress,
+                    playbackPosition = playbackPosition,
                     durationMs = state.durationMs,
                     expansion = expansion * visiblePlayerDetail,
                     onSeek = onSeek,
@@ -1151,14 +1096,7 @@ fun RexyPlayerHost(
                         horizontalArrangement =
                             Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = formatPlaybackTime(
-                                previewPositionMs ?: state.positionMs
-                            ),
-                            color = colors.onSurfaceVariant,
-                            style =
-                                MaterialTheme.typography.labelSmall
-                        )
+                        ElapsedPlaybackTime(playbackPosition) { previewPositionMs }
 
                         Text(
                             text = formatPlaybackTime(
@@ -1307,9 +1245,22 @@ fun RexyPlayerHost(
                 }
 
                 if (expanded && expansion >= 0.98f && !showLyrics && lyricsProgress < 0.01f && !queueActive) {
+                    val headerButtonInset = 16.dp
+                    RexyCircularPlayerButton(
+                        description = "Collapse player",
+                        onClick = { animateExpansion(false) },
+                        modifier = Modifier.align(Alignment.TopStart).padding(top = topInset, start = headerButtonInset)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.rexy_library_chevron),
+                            contentDescription = null,
+                            tint = colors.onSurface.copy(alpha = 0.94f),
+                            modifier = Modifier.size(20.dp).rotate(90f)
+                        )
+                    }
                     SongMemoryMenu(
                         panelTint = panelTint,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(top = topInset, end = 16.dp),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = topInset, end = headerButtonInset),
                         onOpenMemories = {
                             momentSelection = null
                             memoriesSong = song
@@ -1361,6 +1312,7 @@ fun RexyPlayerHost(
                 sourceIconTint = lerpColor(colors.onSurfaceVariant, colors.onSurface, timerHighlight.value),
                 timer = sleepTimer,
                 playback = state,
+                playbackPosition = playbackPosition,
                 maxHeight =
                     (screenHeight - (fullArtworkTop + fullArtworkSize) - 10.dp)
                         .coerceAtLeast(0.dp),
@@ -1400,4 +1352,59 @@ internal fun formatPlaybackTime(durationMs: Long): String {
         .padStart(2, '0')
 
     return "$minutes:$remainder"
+}
+
+@Composable
+private fun MiniPlayerProgressRing(position: State<Long>, durationMs: Long, alpha: Float) {
+    val colors = MaterialTheme.colorScheme
+    val ringProgress = animateFloatAsState(
+        targetValue = playbackProgress(position.value, durationMs),
+        animationSpec = tween(
+            durationMillis = 300,
+            easing = LinearEasing
+        ),
+        label = "Mini-player circular progress"
+    )
+
+    Canvas(
+        modifier = Modifier
+            .size(38.dp)
+            .graphicsLayer {
+                this.alpha = alpha
+            }
+    ) {
+        val strokeWidth = 2.dp.toPx()
+        val inset = strokeWidth / 2f
+        val diameter = size.minDimension - strokeWidth
+
+        drawCircle(
+            color = colors.onSurface.copy(alpha = 0.16f),
+            radius = diameter / 2f,
+            style = Stroke(width = strokeWidth)
+        )
+
+        if (ringProgress.value > 0f) {
+            drawArc(
+                color = colors.onSurface,
+                startAngle = -90f,
+                sweepAngle = 360f * ringProgress.value,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = Size(diameter, diameter),
+                style = Stroke(
+                    width = strokeWidth,
+                    cap = StrokeCap.Round
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun ElapsedPlaybackTime(position: State<Long>, preview: () -> Long?) {
+    Text(
+        text = formatPlaybackTime(preview() ?: position.value),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelSmall
+    )
 }

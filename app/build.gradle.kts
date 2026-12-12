@@ -1,8 +1,12 @@
+import com.android.build.api.variant.HostTestBuilder
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     id("com.google.devtools.ksp")
 }
+
+val musicBrainzContact = providers.gradleProperty("rexyMusicBrainzContact").orElse("")
 
 android {
     namespace = "com.rex.rexy"
@@ -16,11 +20,22 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
+        val contact = musicBrainzContact.get().replace("\\", "\\\\").replace("\"", "\\\"")
+            .replace("\r", "").replace("\n", "")
+        buildConfigField("String", "MUSICBRAINZ_CONTACT", "\"$contact\"")
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testApplicationId = "com.rex.rexy.instrumented.test"
+        testInstrumentationRunner = "com.rex.rexy.IsolatedInstrumentationRunner"
     }
 
+    testBuildType = "instrumented"
+
     buildTypes {
+        create("instrumented") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".instrumented"
+            matchingFallbacks += "debug"
+        }
         release {
             optimization {
                 enable = true
@@ -34,6 +49,14 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType("debug")) { variant ->
+        // Keep debug JVM tests available when instrumentation targets a different build type.
+        variant.hostTests.getValue(HostTestBuilder.UNIT_TEST_TYPE).enable = true
     }
 }
 
@@ -57,6 +80,8 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    "instrumentedImplementation"(libs.androidx.compose.ui.test.manifest)
+    "instrumentedImplementation"(libs.androidx.compose.ui.tooling)
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
     implementation("androidx.room:room-runtime:2.8.5")

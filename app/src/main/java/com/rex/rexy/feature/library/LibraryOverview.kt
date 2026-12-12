@@ -25,8 +25,8 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun LibraryOverview(
     songCount: Int?,
-    favoriteCount: Int,
-    playlistCount: Int,
+    favoriteCount: Int?,
+    playlistCount: Int?,
     albumCount: Int?,
     artistCount: Int?,
     localStatus: String,
@@ -67,7 +67,7 @@ fun LibraryOverview(
             ) {
                 LibraryNavigationRow(
                     title = "Playlists",
-                    subtitle = libraryCount(playlistCount, "playlist"),
+                    subtitle = playlistCount?.let { libraryCount(it, "playlist") } ?: "Loading…",
                     icon = "playlist",
                     onClick = { onOpen("playlists") }
                 )
@@ -76,7 +76,7 @@ fun LibraryOverview(
 
                 LibraryNavigationRow(
                     title = "Favorites",
-                    subtitle = libraryCount(favoriteCount, "song"),
+                    subtitle = favoriteCount?.let { libraryCount(it, "song") } ?: "Loading…",
                     icon = "heart",
                     onClick = { onOpen("favorites") }
                 )

@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.R
+import com.rex.rexy.ui.DragVelocityTracker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -152,8 +153,10 @@ fun RexyBottomBar(
         val tabWidthPx = with(density) { tabWidth.toPx() }
         val textMeasurer = rememberTextMeasurer()
         val labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-        val labelWidths = tabs.map { tab ->
-            with(density) { textMeasurer.measure(tab.title, labelStyle, maxLines = 1).size.width.toDp() }
+        val labelWidths = remember(textMeasurer, labelStyle, density) {
+            tabs.map { tab ->
+                with(density) { textMeasurer.measure(tab.title, labelStyle, maxLines = 1).size.width.toDp() }
+            }
         }
         val pillWidths = labelWidths.mapIndexed { index, labelWidth ->
             val available = if (index == 0 || index == tabs.lastIndex) {
@@ -315,25 +318,35 @@ fun RexyBottomBar(
                         }
 
                         startPillLift()
+                        val velocityTracker = DragVelocityTracker()
                         var completed = false
                         try {
                             val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
                                 settleJob?.cancel()
                                 indicatorVelocity = 0f
                                 isDragging = true
+                                velocityTracker.addDelta(
+                                    change.uptimeMillis, down.uptimeMillis, change.position.x - down.position.x
+                                )
                                 dragBy(overSlop)
                                 change.consume()
                             } ?: return@awaitEachGesture
 
                             completed = horizontalDrag(dragStart.id) { change ->
-                                if (isDragging) dragBy(change.positionChange().x)
+                                val delta = change.positionChange().x
+                                velocityTracker.addDelta(change.uptimeMillis, change.previousUptimeMillis, delta)
+                                dragBy(delta)
                                 change.consume()
                             }
                         } finally {
                             releasePillLift()
                             if (isDragging) {
                                 if (completed) {
-                                    commit(tabs[indicatorPosition.roundToInt()])
+                                    val releaseTime = currentEvent.changes.first().uptimeMillis
+                                    indicatorVelocity = direction * velocityTracker.velocity(releaseTime) / tabWidthPx
+                                    val projected = indicatorPosition +
+                                        (indicatorVelocity * 0.12f).coerceIn(-0.65f, 0.65f)
+                                    commit(tabs[projected.coerceIn(0f, maxPosition).roundToInt()])
                                 } else {
                                     settleTo(latestSelectedTab)
                                 }

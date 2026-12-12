@@ -1,8 +1,5 @@
 package com.rex.rexy.feature.library
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
@@ -24,15 +21,17 @@ import com.rex.rexy.data.local.FavoritesStore
 import com.rex.rexy.data.local.PlaylistStore
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.LocalSong
-import com.rex.rexy.data.local.LocalSongReader
+import com.rex.rexy.ui.components.ArtistPortrait
 import com.rex.rexy.ui.components.LocalSongArtwork
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withContext
 import com.rex.rexy.feature.home.FavoritesScreen
 @Composable
 fun LibraryScreen(
     page: String,
+    localSongs: List<LocalSong>?,
+    permissionGranted: Boolean,
+    isLoading: Boolean,
+    hasError: Boolean,
+    onRequestMusicPermission: () -> Unit,
     onPageChange: (String) -> Unit,
     currentSong: LocalSong?,
     isPlaying: Boolean,
@@ -47,92 +46,44 @@ fun LibraryScreen(
     val favorites by FavoritesStore.songs.collectAsState()
     val history by ListeningHistoryStore.songs.collectAsState()
     val playlistFlow = remember(context) { PlaylistStore.observe(context.applicationContext) }
-    val playlists by playlistFlow.collectAsState(initial = emptyList())
+    val summaries by playlistFlow.collectAsState(initial = null)
+    val playlists = summaries.orEmpty()
+    val collectionsReady by com.rex.rexy.data.local.MusicCollections.libraryReady.collectAsState()
 
     var selectedGroup by rememberSaveable {
         mutableStateOf("")
     }
 
-    var localSongs by remember {
-        mutableStateOf<List<LocalSong>?>(null)
+    val localStatus = when {
+        !permissionGranted -> "Music access required"
+        hasError -> "Unable to load"
+        else -> "Loading…"
     }
+    val libraryByUri = remember(localSongs) { localSongs.orEmpty().associateBy { it.uri } }
+    val displayedFavorites = remember(favorites, libraryByUri) { favorites.map { libraryByUri[it.uri] ?: it } }
+    val displayedHistory = remember(history, libraryByUri) { history.map { libraryByUri[it.uri] ?: it } }
 
-    var localStatus by remember {
-        mutableStateOf("Loading…")
-    }
-
-    LaunchedEffect(context) {
-        FavoritesStore.initialize(context.applicationContext)
-        ListeningHistoryStore.initialize(context.applicationContext)
-    }
-
-    // Refresh after returning from Local Files,
-    // where the user can grant music access.
-    LaunchedEffect(context, page == "local") {
-        if (page == "local") return@LaunchedEffect
-
-        val permission = if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-        ) {
-            Manifest.permission.READ_MEDIA_AUDIO
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
+    val groups by produceState<Pair<List<LibraryGroup>, List<LibraryGroup>>?>(null, localSongs) {
+        if (localSongs == null) {
+            value = null
+            return@produceState
         }
-
-        if (
-            context.checkSelfPermission(permission) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            localSongs = null
-            localStatus = "Music access required"
-            return@LaunchedEffect
-        }
-
-        try {
-            localSongs = withContext(Dispatchers.IO) {
-                LocalSongReader.read(context.applicationContext)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            localSongs = null
-            localStatus = "Unable to load"
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val albums = localSongs.asSequence()
+                .filter { it.displayAlbum != "Unknown album" }
+                .groupBy { it.displayAlbumKey }
+                .map { (key, songs) -> LibraryGroup(key = key, title = songs.first().displayAlbum, songs = songs) }
+                .sortedBy { it.title.lowercase() }
+            val artists = localSongs.asSequence()
+                .filter { it.displayArtist != "Unknown artist" }
+                .groupBy { it.displayArtist }
+                .map { (key, songs) -> LibraryGroup(key = key, title = key, songs = songs) }
+                .sortedBy { it.title.lowercase() }
+            albums to artists
         }
     }
-
-    val albums = remember(localSongs) {
-        localSongs.orEmpty()
-            .filter { it.album != "Unknown album" }
-            .groupBy {
-                if (it.albumId > 0L) {
-                    "id:${it.albumId}"
-                } else {
-                    "${it.album}:${it.artist}"
-                }
-            }
-            .map { (key, songs) ->
-                LibraryGroup(
-                    key = key,
-                    title = songs.first().album,
-                    songs = songs
-                )
-            }
-            .sortedBy { it.title.lowercase() }
-    }
-
-    val artists = remember(localSongs) {
-        localSongs.orEmpty()
-            .filter { it.artist != "Unknown artist" }
-            .groupBy { it.artist }
-            .map { (key, songs) ->
-                LibraryGroup(
-                    key = key,
-                    title = key,
-                    songs = songs
-                )
-            }
-            .sortedBy { it.title.lowercase() }
-    }
+    val albums = groups?.first.orEmpty()
+    val artists = groups?.second.orEmpty()
 
     fun goBack() {
         onPageChange(
@@ -175,10 +126,10 @@ fun LibraryScreen(
         when (screen) {
             "overview" -> LibraryOverview(
                 songCount = localSongs?.size,
-                favoriteCount = favorites.size,
-                playlistCount = playlists.size,
-                albumCount = localSongs?.let { albums.size },
-                artistCount = localSongs?.let { artists.size },
+                favoriteCount = favorites.size.takeIf { collectionsReady && !isLoading },
+                playlistCount = summaries?.size,
+                albumCount = groups?.first?.size,
+                artistCount = groups?.second?.size,
                 localStatus = localStatus,
                 onOpen = onPageChange
             )
@@ -214,11 +165,16 @@ fun LibraryScreen(
                 active = activeCollectionId == "local",
                 isPlaying = isPlaying,
                 onPlay = { onToggleCollection("local", it) },
-                onShuffle = { onShuffleCollection("local", it) }
+                onShuffle = { onShuffleCollection("local", it) },
+                songs = localSongs.orEmpty(),
+                permissionGranted = permissionGranted,
+                isLoading = isLoading,
+                hasError = hasError,
+                onRequestMusicPermission = onRequestMusicPermission
             )
 
             "favorites" -> FavoritesScreen(
-                songs = favorites,
+                songs = displayedFavorites,
                 currentSong = currentSong,
                 isPlaying = isPlaying,
                 onBack = { onPageChange("overview") },
@@ -232,8 +188,8 @@ fun LibraryScreen(
                 title = "History",
                 sortKey = "history",
                 defaultSort = LibrarySort.Recent,
-                songs = history,
-                emptyMessage = "Your recently played songs will appear here.",
+                songs = displayedHistory,
+                emptyMessage = if (isLoading || !collectionsReady) localStatus else "Your recently played songs will appear here.",
                 onBack = { goBack() },
                 onSongSelected = onSongSelected,
                 currentSong = currentSong
@@ -248,7 +204,7 @@ fun LibraryScreen(
                     defaultSort = LibrarySort.Name,
                     groups = if (isAlbum) albums else artists,
                     artistArt = !isAlbum,
-                    emptyMessage = if (localSongs == null) {
+                    emptyMessage = if (groups == null) {
                         localStatus
                     } else if (isAlbum) {
                         "No albums found."
@@ -271,13 +227,13 @@ fun LibraryScreen(
             }
 
             "albumTracks", "artistTracks" -> {
-                val groups = if (screen == "albumTracks") {
+                val candidates = if (screen == "albumTracks") {
                     albums
                 } else {
                     artists
                 }
 
-                val group = groups.firstOrNull {
+                val group = candidates.firstOrNull {
                     it.key == selectedGroup
                 }
 
@@ -293,7 +249,7 @@ fun LibraryScreen(
                     isPlaying = isPlaying,
                     onPlay = { onToggleCollection("$screen:$selectedGroup", it) },
                     onShuffle = { onShuffleCollection("$screen:$selectedGroup", it) },
-                    emptyMessage = "No songs found.",
+                    emptyMessage = if (groups == null) localStatus else "No songs found.",
                     onBack = { goBack() },
                     onSongSelected = { song, queue -> onCollectionTrackSelected("$screen:$selectedGroup", song, queue) }
                 )
@@ -356,11 +312,12 @@ private fun LibraryCollectionScreen(
     LibraryDetailList(onBack) {
         item {
             if (showCover && songs.isNotEmpty()) {
-                LocalSongArtwork(
-                    song = songs.first(),
-                    iconSize = 42.dp,
-                    modifier = Modifier.padding(bottom = 16.dp).size(136.dp).clip(artworkShape)
-                )
+                val artwork = Modifier.padding(bottom = 16.dp).size(136.dp).clip(artworkShape)
+                if (artistArt) {
+                    ArtistPortrait(title, songs, 42.dp, artwork)
+                } else {
+                    LocalSongArtwork(songs.first(), 42.dp, artwork)
+                }
             }
             LibraryPageTitle(
                 title,
@@ -368,7 +325,11 @@ private fun LibraryCollectionScreen(
                     groups == null -> "song"
                     artistArt -> "artist"
                     else -> "album"
-                })
+                }) + (if (showCover && !artistArt) {
+                    songs.mapNotNull { song ->
+                        song.enrichedMetadata?.takeIf { it.album.equals(title, ignoreCase = true) }?.releaseYear
+                    }.distinct().singleOrNull()?.let { " · $it" }.orEmpty()
+                } else "")
             )
             if (count == 0) {
                 Text(emptyMessage, Modifier.padding(top = 12.dp), color = colors.onSurfaceVariant)
@@ -387,11 +348,12 @@ private fun LibraryCollectionScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    LocalSongArtwork(
-                        song = group.songs.first(),
-                        iconSize = 22.dp,
-                        modifier = Modifier.size(48.dp).clip(artworkShape)
-                    )
+                    val artwork = Modifier.size(48.dp).clip(artworkShape)
+                    if (artistArt) {
+                        ArtistPortrait(group.title, group.songs, 22.dp, artwork, onClick = { onGroupSelected(group) })
+                    } else {
+                        LocalSongArtwork(group.songs.first(), 22.dp, artwork)
+                    }
                     Column(Modifier.weight(1f)) {
                         Text(group.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(libraryCount(group.songs.size, "song"), style = MaterialTheme.typography.bodySmall,

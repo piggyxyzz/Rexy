@@ -43,6 +43,31 @@ class ArtworkCacheTest {
         assertNull(reopened.read("partial") { it.length() })
     }
 
+    @Test fun lastConsumerCancelsObsoleteWork() = runBlocking<Unit> {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val entered = CompletableDeferred<Unit>()
+            val stopped = CompletableDeferred<Unit>()
+            val flights = ArtworkFlights<String, Int>(scope) {}
+            val consumer = async {
+                flights.load("cover") {
+                    entered.complete(Unit)
+                    try {
+                        kotlinx.coroutines.awaitCancellation()
+                    } finally {
+                        stopped.complete(Unit)
+                    }
+                }
+            }
+            withTimeout(3000) { entered.await() }
+            consumer.cancel()
+            withTimeout(3000) { stopped.await() }
+            assertEquals(9, flights.load("cover") { 9 })
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test fun consumersShareWorkEvenIfFirstConsumerCancels() = runBlocking<Unit> {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {

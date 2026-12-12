@@ -19,6 +19,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.rex.rexy.data.lyrics.LyricsSyncDraft
 import com.rex.rexy.data.lyrics.lrcTimestamp
+import com.rex.rexy.feature.library.PlaylistConfirmSheet
 import com.rex.rexy.ui.theme.RexyFontFamily
 
 @Composable
@@ -135,8 +136,31 @@ internal fun LyricsSyncEditor(
         }
     }
     if (confirmClose) {
-        AlertDialog(containerColor = panelTint.value.copy(alpha = 1f), tonalElevation = 0.dp, onDismissRequest = { confirmClose = false }, title = { Text("Keep your draft?") }, text = { Text("Your existing lyrics won't change until you save the completed synchronization.") },
-            confirmButton = { TextButton(onClick = { confirmClose = false; onKeep(draft) }) { Text("Keep draft") } },
-            dismissButton = { TextButton(onClick = { confirmClose = false; onDismiss() }) { Text("Discard changes") } })
+        var keepDraftOnClose by remember { mutableStateOf<Boolean?>(null) }
+        PlaylistConfirmSheet(
+            title = "Keep your draft?",
+            message = "Your existing lyrics won't change until you save the completed synchronization.",
+            action = "Keep draft",
+            busy = saving,
+            error = null,
+            panelTint = panelTint,
+            secondaryLabel = "Discard changes",
+            destructive = false,
+            onDismiss = {
+                confirmClose = false
+                when (keepDraftOnClose) {
+                    true -> onKeep(draft)
+                    false -> onDismiss()
+                    null -> Unit
+                }
+            },
+            onSecondaryAction = { close ->
+                keepDraftOnClose = false
+                close()
+            }
+        ) { close ->
+            keepDraftOnClose = true
+            close()
+        }
     }
 }

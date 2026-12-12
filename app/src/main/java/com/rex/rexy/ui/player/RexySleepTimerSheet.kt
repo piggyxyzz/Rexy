@@ -141,6 +141,7 @@ internal fun RexySleepTimerSheet(
     sourceIconTint: Color,
     timer: SleepTimerState,
     playback: PlaybackUiState,
+    playbackPosition: State<Long>,
     maxHeight: Dp,
     onDismiss: () -> Unit
 ) {
@@ -252,7 +253,7 @@ internal fun RexySleepTimerSheet(
     }
 
     val remaining = if (timer.endOfSong) {
-        (playback.durationMs - playback.positionMs)
+        (playback.durationMs - playbackPosition.value)
             .coerceAtLeast(0L)
     } else {
         timer.remainingMs(now)

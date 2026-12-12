@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -87,16 +88,22 @@ internal fun PlaylistConfirmSheet(
     busy: Boolean,
     error: String?,
     onDismiss: () -> Unit,
+    panelTint: State<Color> = rememberUpdatedState(MaterialTheme.colorScheme.surfaceContainerHigh),
+    secondaryLabel: String = "Cancel",
+    destructive: Boolean = true,
+    onSecondaryAction: (close: () -> Unit) -> Unit = { it() },
     onConfirm: (() -> Unit) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     RexyPlayerSheet(
-        title, rememberUpdatedState(colors.surfaceContainerHigh), onDismiss, dismissEnabled = !busy,
+        title, panelTint, onDismiss, dismissEnabled = !busy,
         actions = { close ->
-            TextButton(onClick = close, enabled = !busy) { Text("Cancel") }
+            TextButton(onClick = { onSecondaryAction(close) }, enabled = !busy) { Text(secondaryLabel) }
             Button(
                 onClick = { onConfirm(close) }, enabled = !busy,
-                colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError)
+                colors = if (destructive) {
+                    ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError)
+                } else ButtonDefaults.buttonColors()
             ) { Text(action) }
         }
     ) {
@@ -121,7 +128,7 @@ internal fun PlaylistSongPicker(
     }
     val visible = remember(candidates, query) {
         val term = query.trim()
-        candidates.filter { it.title.contains(term, true) || it.artist.contains(term, true) }
+        candidates.filter { it.displayTitle.contains(term, true) || it.displayArtist.contains(term, true) }
     }
     val selection = remember(candidates, selectedKeys) {
         val keys = selectedKeys.toHashSet()
@@ -165,8 +172,8 @@ internal fun PlaylistSongPicker(
                 ) {
                     LocalSongArtwork(song, 22.dp, Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)))
                     Column(Modifier.weight(1f)) {
-                        Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(song.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        Text(song.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(song.displayArtist, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                     Box(

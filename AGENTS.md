@@ -7,6 +7,24 @@
 - Improve shared interactions in the canonical component. Document new reusable components with their location and intended usage.
 - Verify new UI against comparable Rexy screens in both Light and Dark appearances.
 
+## Interaction Design Standards
+
+- Start with the canonical Rexy component or a native Compose control. Preserve click and selection semantics, keyboard and accessibility actions, enabled states, and touch targets. Keep press feedback on the same interaction source as the action.
+- Give press feedback promptly and let it cancel when scrolling wins. Use compression on bounded controls where the shape benefits from it. Use a subtle tonal response where compression would disturb dense content.
+- During direct manipulation, draw from the current gesture position. Claim the intended axis after slop where gestures compete. On release, settle from the rendered position with recent velocity when momentum informs the result. Allow a new gesture to interrupt the settle. Resolve cancellation without committing and provide an accessible equivalent for gesture-only actions.
+- Use springs for interruptible physical movement and timed curves for fades, color changes, and content transitions where timing aids clarity. Respect the system animation scale and keep actions usable with animations disabled.
+- Keep haptics sparse and tied to meaningful events. Use the platform feedback appropriate to the event, emit once per event, and respect system settings. Keep visual and semantic feedback available on devices with limited haptics.
+- Preserve scroll and focus by stable destination and item identity where users expect to return. Keep optimistic changes visible until the authoritative result or a handled failure. Preserve valid artwork during same-item refreshes when cache and privacy rules permit.
+- Keep hot state reads close to their consumers and defer visual updates to layout or drawing where practical. Move expensive data work off the UI thread. Verify rapid input, cancellation, Back, and restoration in Light and Dark, with accessibility enabled and on a lower-end device.
+- Use `DragVelocityTracker` in `app/src/main/java/com/rex/rexy/ui/DragVelocityTracker.kt` when sampling one axis of a drag on a moving surface. Feed it pointer deltas and keep destination decisions in the gesture owner.
+
+## Android verification and personal data
+
+- Keep personal debug and release builds on `com.rex.rexy`. Preserve the signing identity and use in-place updates. If an update requires an uninstall or data clear, stop and obtain explicit user permission for that action.
+- Run connected instrumentation only through `:app:connectedInstrumentedAndroidTest` or an equivalent invocation that targets `com.rex.rexy.instrumented` with runner package `com.rex.rexy.instrumented.test`. Before running, verify both APK IDs and the merged instrumentation target. Keep backup disabled in the instrumentation build.
+- Restrict automated test installation, cleanup, and data resets to the two exact instrumentation IDs. Never use prefix matches or run tests against the personal package. A connected test run can uninstall its target app during cleanup.
+- Never uninstall `com.rex.rexy`, clear its data, or remove its databases, preferences, or backup exports without explicit user permission. Treat a physical device as containing personal Rexy data.
+
 ## Settings UI
 
 The shared components live in `app/src/main/java/com/rex/rexy/feature/settings/`.
@@ -34,6 +52,8 @@ The shared components live in `app/src/main/java/com/rex/rexy/feature/settings/`
 
 ## Player menus and sheets
 
+- Use `RexyCircularPlayerButton` in `app/src/main/java/com/rex/rexy/ui/player/RexyAnimatedPopup.kt` for compact player header actions that match the overflow button's size and press feedback.
+
 - Use `RexyOverflowMenu` in `app/src/main/java/com/rex/rexy/ui/player/RexyAnimatedPopup.kt` for the circular player overflow, and `RexyAnimatedPopup` with `rememberRexyPopupState` for contextual anchors. Compose actions with `RexyPopupItem` to reuse spacing, separators, typography, and dismissal behavior. Supply the player’s `panelTint`.
 - Use `RexyPlayerSheet` in `app/src/main/java/com/rex/rexy/ui/player/RexyPlayerSheet.kt` for bottom-aligned player forms and lists. Supply the player’s `panelTint`, keep scrollable content in the body slot, and put primary actions in the footer. Use its close callback to preserve the dismissal animation. The sheet handles system bars, keyboard insets, scrim, and motion.
 
@@ -51,3 +71,16 @@ The shared components live in `app/src/main/java/com/rex/rexy/feature/settings/`
 - Use `RexyFloatingButton` in `app/src/main/java/com/rex/rexy/ui/components/RexyFloatingButton.kt` for standalone circular controls over scrolling content and headers.
 - Use `LibrarySortMenu` and `rememberLibrarySort` in `app/src/main/java/com/rex/rexy/feature/library/LibrarySortMenu.kt` for animated Library sorting. Supply the options supported by the collection and a stable screen key.
 - Use the name, confirmation, and song picker sheets in `app/src/main/java/com/rex/rexy/feature/library/PlaylistSheets.kt` for playlist management. Close the sheet after a successful save so it can animate out.
+
+## Rexy reactions
+
+- Use `RexyReaction` in `app/src/main/java/com/rex/rexy/ui/components/RexyReaction.kt` for decorative character reactions beside screen copy. Extend `RexyExpression` to reuse the illustration and blink animation with a different expression.
+
+## Artist portraits
+
+- Use `ArtistPortrait` in `app/src/main/java/com/rex/rexy/ui/components/ArtistPortrait.kt` for artist-only images. Pass the artist's local songs for album matching and fallback art, and preserve the host's size and shape. The component handles cached portraits and photo credits.
+
+## Music metadata
+
+- Keep original MediaStore tags on `LocalSong` for identity and persistence. Use its display fields for enriched Library metadata. Enrichment lives under `app/src/main/java/com/rex/rexy/data/metadata/` and uses a separate Room table.
+- Configure the MusicBrainz API User-Agent with the Gradle property `rexyMusicBrainzContact` using a public HTTPS contact page or email address. Leave it unset to keep live MusicBrainz lookup paused. Use mocked responses for testing without a configured project contact.

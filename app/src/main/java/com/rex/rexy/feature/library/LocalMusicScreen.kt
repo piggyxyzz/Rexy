@@ -1,10 +1,5 @@
 package com.rex.rexy.feature.library
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,11 +17,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,15 +25,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.data.local.LocalSong
-import com.rex.rexy.data.local.LocalSongReader
 import com.rex.rexy.ui.components.LocalSongArtwork
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 fun LocalMusicScreen(
@@ -52,69 +39,22 @@ fun LocalMusicScreen(
     active: Boolean,
     isPlaying: Boolean,
     onPlay: (List<LocalSong>) -> Unit,
-    onShuffle: (List<LocalSong>) -> Unit
+    onShuffle: (List<LocalSong>) -> Unit,
+    songs: List<LocalSong>,
+    permissionGranted: Boolean,
+    isLoading: Boolean,
+    hasError: Boolean,
+    onRequestMusicPermission: () -> Unit
 ) {
-    val context = LocalContext.current
-
-    val permission = if (
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    ) {
-        Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
-    }
-
-    var permissionGranted by remember {
-        mutableStateOf(
-            context.checkSelfPermission(permission) ==
-                    PackageManager.PERMISSION_GRANTED
-        )
-    }
-
-    var songs by remember {
-        mutableStateOf<List<LocalSong>>(emptyList())
-    }
-
-    var isLoading by remember {
-        mutableStateOf(permissionGranted)
-    }
-
-    var hasError by remember {
-        mutableStateOf(false)
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        permissionGranted = granted
-    }
-
-    LaunchedEffect(permissionGranted) {
-        if (permissionGranted) {
-            isLoading = true
-
-            try {
-                songs = withContext(Dispatchers.IO) {
-                    LocalSongReader.read(context.applicationContext)
-                }
-                hasError = false
-            } catch (e: Exception) {
-                hasError = true
-            }
-
-            isLoading = false
-        }
-    }
-
     val sort = rememberLibrarySort("local", LibrarySort.Title)
     val ordered = remember(songs, sort.value) { songs.sortedForLibrary(sort.value) }
     val sections = remember(ordered, sort.value) {
         if (sort.value == LibrarySort.Duration) listOf(null to ordered)
         else ordered.groupBy {
             initialOf(when (sort.value) {
-                LibrarySort.Artist -> it.artist
-                LibrarySort.Album -> it.album
-                else -> it.title
+                LibrarySort.Artist -> it.displayArtist
+                LibrarySort.Album -> it.displayAlbum
+                else -> it.displayTitle
             })
         }.toList()
     }
@@ -128,7 +68,7 @@ fun LocalMusicScreen(
                     Text("Allow Rexy to find music stored on your phone.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(16.dp))
-                    Button(onClick = { permissionLauncher.launch(permission) }) { Text("Allow music access") }
+                    Button(onClick = onRequestMusicPermission) { Text("Allow music access") }
                 }
                 isLoading -> CircularProgressIndicator()
                 hasError -> Text("Unable to read your music library.")
@@ -170,14 +110,16 @@ internal fun LocalSongRow(
     song: LocalSong,
     onClick: () -> Unit,
     isCurrent: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showDuration: Boolean = true,
+    trailingContent: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
 
-    val subtitle = if (song.album != "Unknown album") {
-        "${song.artist} · ${song.album}"
+    val subtitle = if (song.displayAlbum != "Unknown album") {
+        "${song.displayArtist} · ${song.displayAlbum}"
     } else {
-        song.artist
+        song.displayArtist
     }
 
     Row(
@@ -201,7 +143,7 @@ internal fun LocalSongRow(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
-                text = song.title,
+                text = song.displayTitle,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (isCurrent) {
                     FontWeight.Bold
@@ -224,13 +166,14 @@ internal fun LocalSongRow(
 
         if (isCurrent) {
             NowPlayingBars(color = colors.onSurface)
-        } else {
+        } else if (showDuration) {
             Text(
                 text = formatDuration(song.durationMs),
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant
             )
         }
+        trailingContent?.invoke()
     }
 }
 

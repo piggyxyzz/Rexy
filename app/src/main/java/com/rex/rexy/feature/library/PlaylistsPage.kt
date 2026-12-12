@@ -157,11 +157,11 @@ internal fun PlaylistTracksPage(
     val list = rememberLazyListState()
     val reorder = remember(list, playlistId) { PlaylistReorder(list) }
     val sort = rememberLibrarySort("playlist:$playlistId", LibrarySort.Custom)
-    val ordered = remember(tracks, sort.value) {
+    val ordered = remember(tracks, sort.value, libraryByKey) {
         when (sort.value) {
-            LibrarySort.Title -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-            LibrarySort.Artist -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
-            LibrarySort.Album -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.album })
+            LibrarySort.Title -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { libraryByKey[it.songKey]?.displayTitle ?: it.title })
+            LibrarySort.Artist -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { libraryByKey[it.songKey]?.displayArtist ?: it.artist })
+            LibrarySort.Album -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { libraryByKey[it.songKey]?.displayAlbum ?: it.album })
             LibrarySort.Duration -> tracks.sortedBy { it.durationMs }
             else -> tracks
         }
@@ -193,15 +193,16 @@ internal fun PlaylistTracksPage(
         scope.launch {
             try {
                 action()
-                if (close == null) busy = false else close()
+                close?.invoke()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val message = "Couldn't save changes. Please try again."
                 if (close == null) {
-                    pendingOrder = null
                     error = message
                 } else sheetError = message
+            } finally {
+                pendingOrder = null
                 busy = false
             }
         }
@@ -310,8 +311,8 @@ internal fun PlaylistTracksPage(
                             contentAlignment = Alignment.Center) { LibraryGlyph("playlist", MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (song != null && song.uri == currentSong?.uri) FontWeight.Bold else FontWeight.Medium)
-                        Text(track.artist + if (song == null) " · Unavailable" else "", maxLines = 1,
+                        Text(song?.displayTitle ?: track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (song != null && song.uri == currentSong?.uri) FontWeight.Bold else FontWeight.Medium)
+                        Text((song?.displayArtist ?: track.artist) + if (song == null) " · Unavailable" else "", maxLines = 1,
                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

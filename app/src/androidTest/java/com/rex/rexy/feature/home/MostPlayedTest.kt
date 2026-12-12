@@ -69,7 +69,7 @@ class MostPlayedTest {
             }
 
             val ranked = observeMostPlayed(library) { dao }
-            assertEquals(listOf(21L, 2L, 4L), withTimeout(5_000) { ranked.first().map { it.id } })
+            assertEquals(listOf(21L), withTimeout(5_000) { ranked.first().map { it.id } })
 
             val subscribed = CompletableDeferred<Unit>()
             val updated = async {
@@ -79,15 +79,16 @@ class MostPlayedTest {
             }
             withTimeout(5_000) { subscribed.await() }
             withContext(Dispatchers.IO) { dao.record(songB, now - 500L, 15_000L) }
-            assertEquals(listOf(2L, 21L, 4L), updated.await().map { it.id })
+            assertEquals(listOf(2L, 21L), updated.await().map { it.id })
 
             library.value = listOf(songC)
-            assertEquals(listOf(songC), withTimeout(5_000) { ranked.first() })
+            assertEquals(emptyList<LocalSong>(), withTimeout(5_000) { ranked.first() })
 
             val expiring = song(5L, "About to expire")
             library.value = listOf(expiring)
             withContext(Dispatchers.IO) {
                 dao.record(expiring, System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30) + 2_000L, 30_000L)
+                dao.record(expiring, System.currentTimeMillis() - 1_000L, 30_000L)
             }
             var sawExpiringSong = false
             withTimeout(6_000) {

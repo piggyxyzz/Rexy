@@ -13,9 +13,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import kotlin.math.roundToLong
 
@@ -38,9 +41,17 @@ sealed interface LyricsResult {
         val text: String
     ) : LyricsResult
 
-    data class Unavailable(
-        val message: String
-    ) : LyricsResult
+    data class Unavailable(val reason: LyricsFailure) : LyricsResult
+}
+
+enum class LyricsFailure(val message: String) {
+    Offline("You’re offline. Connect to the internet to try again."),
+    ServiceUnavailable("The lyrics service couldn’t be reached. Try again shortly."),
+    Timeout("The lyrics service took too long to respond."),
+    NoMatch("No matching lyrics were found for this track."),
+    Instrumental("This track is instrumental."),
+    RateLimited("The lyrics service is busy. Try again in a little while."),
+    LoadFailed("Something went wrong while loading lyrics. Try again.")
 }
 
 object LyricsRepository {
@@ -352,9 +363,7 @@ object LyricsRepository {
 
     private fun decode(json: JSONObject): LyricsResult {
         if (json.optBoolean("instrumental")) {
-            return LyricsResult.Unavailable(
-                "This track is instrumental."
-            )
+            return LyricsResult.Unavailable(LyricsFailure.Instrumental)
         }
 
         val synced = if (json.isNull("syncedLyrics")) {
@@ -379,9 +388,7 @@ object LyricsRepository {
             return LyricsResult.Plain(plain)
         }
 
-        return LyricsResult.Unavailable(
-            "No lyrics available for this song."
-        )
+        return LyricsResult.Unavailable(LyricsFailure.NoMatch)
     }
 
     suspend fun load(
@@ -406,6 +413,10 @@ object LyricsRepository {
         // Cached lyrics are available in both fetching modes.
         if (!allowNetwork) {
             return@withContext LyricsResult.ManualFetchRequired
+        }
+
+        if (!context.hasLyricsNetwork()) {
+            return@withContext LyricsResult.Unavailable(LyricsFailure.Offline)
         }
 
         val request = Uri.parse(
@@ -449,82 +460,68 @@ object LyricsRepository {
                 "application/json"
             )
 
-            when (http.responseCode) {
-                200 -> {
-                    val body = http.inputStream
-                        .bufferedReader()
-                        .use { it.readText() }
-
-                    val result = decode(JSONObject(body))
-
-                    if (
-                        result is LyricsResult.Synced ||
-                        result is LyricsResult.Plain
-                    ) {
-                        // Keep user/embedded rows untouched. If full library metadata
-                        // is unavailable, show the result without inventing a portable key.
-                        if (canonical != null) {
-                            lock.withLock {
-                                val db = database(context)
-                                db.lyrics().put(
-                                    LyricsEntry(
-                                        songKey = canonical.stableKey,
-                                        source = FETCHED,
-                                        title = canonical.title,
-                                        artist = canonical.artist,
-                                        album = canonical.album,
-                                        durationMs = canonical.durationMs,
-                                        payload = body,
-                                        isSynced = result is LyricsResult.Synced,
-                                        legacyUri = null
-                                    )
-                                )
-                                preferred(db, canonical.stableKey, false)
-                            }?.let { return@withContext it }
-                        }
-                    }
-
-                    result
-                }
-
-                404 -> LyricsResult.Unavailable(
-                    "No matching lyrics found."
-                )
-
-                429 -> LyricsResult.Unavailable(
-                    "Too many requests. Try again later."
-                )
-
-                else -> LyricsResult.Unavailable(
-                    "Lyrics service is unavailable."
-                )
+            val status = http.responseCode
+            if (status != HttpURLConnection.HTTP_OK) {
+                android.util.Log.w("RexyLyrics", "LRCLIB returned HTTP $status")
+                return@withContext LyricsResult.Unavailable(lyricsHttpFailure(status))
             }
+
+            val body = http.inputStream
+                .bufferedReader()
+                .use { it.readText() }
+
+            ensureActive()
+            val result = decode(JSONObject(body))
+
+            if (
+                result is LyricsResult.Synced ||
+                result is LyricsResult.Plain
+            ) {
+                // Keep user/embedded rows untouched. If full library metadata
+                // is unavailable, show the result without inventing a portable key.
+                if (canonical != null) {
+                    lock.withLock {
+                        val db = database(context)
+                        db.lyrics().put(
+                            LyricsEntry(
+                                songKey = canonical.stableKey,
+                                source = FETCHED,
+                                title = canonical.title,
+                                artist = canonical.artist,
+                                album = canonical.album,
+                                durationMs = canonical.durationMs,
+                                payload = body,
+                                isSynced = result is LyricsResult.Synced,
+                                legacyUri = null
+                            )
+                        )
+                        preferred(db, canonical.stableKey, false)
+                    }?.let { return@withContext it }
+                }
+            }
+            result
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.e(
-                "RexyLyrics",
-                "Lyrics request failed",
-                e
-            )
-
+            ensureActive()
+            android.util.Log.w("RexyLyrics", "LRCLIB request failed: ${e.javaClass.simpleName}")
             LyricsResult.Unavailable(
-                when (e) {
-                    is java.net.UnknownHostException ->
-                        "Couldn't reach the lyrics service. Check your internet connection."
-
-                    is java.net.SocketTimeoutException ->
-                        "The lyrics service took too long to respond."
-
-                    is java.io.IOException ->
-                        "Couldn't connect to the lyrics service."
-
-                    else ->
-                        "Couldn't load lyrics. Please try again."
+                when {
+                    e is IOException && !context.hasLyricsNetwork() -> LyricsFailure.Offline
+                    e is SocketTimeoutException -> LyricsFailure.Timeout
+                    e is IOException -> LyricsFailure.ServiceUnavailable
+                    else -> LyricsFailure.LoadFailed
                 }
             )
         } finally {
             connection?.disconnect()
         }
     }
+}
+
+internal fun lyricsHttpFailure(status: Int): LyricsFailure = when (status) {
+    404 -> LyricsFailure.NoMatch
+    408, 504 -> LyricsFailure.Timeout
+    429 -> LyricsFailure.RateLimited
+    else -> LyricsFailure.ServiceUnavailable
 }

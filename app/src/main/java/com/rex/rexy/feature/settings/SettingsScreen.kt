@@ -11,9 +11,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -22,6 +24,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.R
+import com.rex.rexy.data.metadata.MusicBrainzHttp
 import com.rex.rexy.data.settings.Appearance
 import com.rex.rexy.data.settings.RexySettings
 
@@ -36,6 +39,12 @@ fun SettingsScreen(
     val context = LocalContext.current
     var keepAwake by remember(context) { mutableStateOf(RexySettings.keepLyricsScreenAwake(context)) }
     var autoFetch by remember(context) { mutableStateOf(RexySettings.autoFetchLyrics(context)) }
+    var feedbackOpen by rememberSaveable { mutableStateOf(false) }
+
+    val enrichLibrary by remember(context) { RexySettings.observeAutoEnrichMusicLibrary(context) }
+        .collectAsState(initial = RexySettings.autoEnrichMusicLibrary(context))
+    val artistDownloads by remember(context) { RexySettings.observeDownloadArtistProfiles(context) }
+        .collectAsState(initial = RexySettings.downloadArtistProfiles(context))
 
     Column(
         modifier = Modifier.fillMaxWidth()
@@ -80,10 +89,28 @@ fun SettingsScreen(
         }
 
         SettingsSection(title = "Library & Data") {
+            SettingsToggleRow(
+                icon = R.drawable.rexy_library_album,
+                title = "Automatically enrich music library",
+                subtitle = if (MusicBrainzHttp.configured) {
+                    "Match track tags with MusicBrainz. Saved metadata stays available offline."
+                } else {
+                    "MusicBrainz lookup is paused until a project contact is configured."
+                },
+                checked = enrichLibrary
+            ) { RexySettings.setAutoEnrichMusicLibrary(context, it) }
+            SettingsDivider()
+            SettingsToggleRow(
+                icon = R.drawable.rexy_library_artist,
+                title = "Download artist profiles",
+                subtitle = "Match artist and album names on Wikimedia. Saved portraits stay available offline.",
+                checked = artistDownloads
+            ) { RexySettings.setDownloadArtistProfiles(context, it) }
+            SettingsDivider()
             SettingsNavigationRow(
                 icon = R.drawable.rexy_library_folder,
                 title = "Cache & Storage",
-                subtitle = "View storage usage and manage saved lyrics.",
+                subtitle = "View cache usage and manage downloads.",
                 onClick = onOpenStorage
             )
             SettingsDivider()
@@ -94,5 +121,18 @@ fun SettingsScreen(
                 onClick = onOpenBackup
             )
         }
+
+        SettingsSection(title = "Support") {
+            SettingsNavigationRow(
+                icon = R.drawable.rexy_feedback_email,
+                title = "Send feedback",
+                subtitle = "Share a bug report, feature idea, or other feedback.",
+                onClick = { feedbackOpen = true }
+            )
+        }
+    }
+
+    if (feedbackOpen) {
+        SettingsFeedbackSheet(onDismiss = { feedbackOpen = false })
     }
 }

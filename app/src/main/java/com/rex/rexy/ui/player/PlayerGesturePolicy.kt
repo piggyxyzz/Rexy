@@ -56,13 +56,18 @@ internal object PlayerGesturePolicy {
     fun trackDelta(drag: Float, deltaX: Float, limit: Float): Float =
         (drag + deltaX).coerceIn(-limit, limit)
 
-    fun trackTarget(drag: Float, threshold: Float, completed: Boolean): PlayerTrackDirection? =
-        when {
-            !completed -> null
-            drag <= -threshold -> PlayerTrackDirection.Next
-            drag >= threshold -> PlayerTrackDirection.Previous
+    fun trackTarget(
+        drag: Float, threshold: Float, completed: Boolean, velocity: Float
+    ): PlayerTrackDirection? {
+        if (!completed || abs(drag) < threshold * 0.25f) return null
+        val maxProjection = threshold * 0.75f
+        val projected = drag + (velocity * 0.12f).coerceIn(-maxProjection, maxProjection)
+        return when {
+            drag < 0f && projected <= -threshold -> PlayerTrackDirection.Next
+            drag > 0f && projected >= threshold -> PlayerTrackDirection.Previous
             else -> null
         }
+    }
 
     fun lyricsProgress(initial: Float, totalY: Float, travel: Float): Float =
         (initial - totalY / travel).coerceIn(0f, 1f)

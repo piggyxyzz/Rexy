@@ -73,31 +73,52 @@ internal fun RexyOverflowMenu(
 ) {
     val state = rememberRexyPopupState()
     val colors = MaterialTheme.colorScheme
+    RexyCircularPlayerButton(
+        description = description,
+        onClick = state::open,
+        modifier = modifier,
+        faceVisible = { !state.visible || !state.anchorReady },
+        overlay = { RexyAnimatedPopup(state, panelTint, content) }
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            repeat(3) { Box(Modifier.size(3.dp).background(colors.onSurface.copy(alpha = 0.94f), CircleShape)) }
+        }
+    }
+}
+
+@Composable
+internal fun RexyCircularPlayerButton(
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    faceVisible: () -> Boolean = { true },
+    overlay: @Composable () -> Unit = {},
+    icon: @Composable () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val glow by animateFloatAsState(
         targetValue = if (pressed) 0.20f else 0.09f,
         animationSpec = tween(if (pressed) 100 else 220),
-        label = "Overflow press"
+        label = "Circular player button press"
     )
     Box(
         modifier.size(48.dp).semantics { contentDescription = description }
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = state::open),
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier.matchParentSize()
-                    .graphicsLayer { alpha = if (state.visible && state.anchorReady) 0f else 1f }
+                    .graphicsLayer { alpha = if (faceVisible()) 1f else 0f }
                     .background(colors.onSurface.copy(alpha = glow), CircleShape)
                     .border(1.dp, colors.onSurface.copy(alpha = 0.07f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    repeat(3) { Box(Modifier.size(3.dp).background(colors.onSurface.copy(alpha = 0.94f), CircleShape)) }
-                }
+                icon()
             }
-            RexyAnimatedPopup(state, panelTint, content)
+            overlay()
         }
     }
 }

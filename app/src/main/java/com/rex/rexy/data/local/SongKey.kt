@@ -38,7 +38,7 @@ object SongKey {
             .digest(canonical.toByteArray(Charsets.UTF_8))
 
         // 96 bits is plenty for a personal library and keeps rows small.
-        return digest.take(12).joinToString("") { "%02x".format(it) }
+        return digest.lowerHex(12)
     }
 
     internal fun normalize(value: String): String =
@@ -49,4 +49,13 @@ object SongKey {
 }
 
 val LocalSong.stableKey: String
-    get() = SongKey.of(title, artist, album, durationMs)
+    get() = identityKey
+
+internal fun ByteArray.lowerHex(count: Int = size): String = buildString(count * 2) {
+    val digits = "0123456789abcdef"
+    repeat(count) { index ->
+        val byte = this@lowerHex[index].toInt()
+        append(digits[(byte ushr 4) and 15])
+        append(digits[byte and 15])
+    }
+}

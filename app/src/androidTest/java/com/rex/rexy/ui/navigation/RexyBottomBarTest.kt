@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rex.rexy.ui.theme.RexyTheme
 import org.junit.Assert.assertEquals
@@ -86,6 +87,17 @@ class RexyBottomBarTest {
         bar.performTouchInput { up() }
         tab(RexyTab.Search).assertIsSelected()
         tab(RexyTab.Home).assertIsNotSelected()
+    }
+
+    @Test
+    fun shortFlickFromPillSelectsTheNextTab() {
+        val home = tabCenter(RexyTab.Home)
+        val discover = tabCenter(RexyTab.Discover)
+        val release = home + (discover - home) * 0.42f
+
+        bar.performTouchInput { swipe(home, release, durationMillis = 64L) }
+
+        tab(RexyTab.Discover).assertIsSelected()
     }
 
     @Test

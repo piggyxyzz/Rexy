@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.R
+import com.rex.rexy.data.artist.ArtistProfileRepository
 import com.rex.rexy.data.local.LocalArtworkReader
 import com.rex.rexy.data.lyrics.LyricsRepository
 import com.rex.rexy.data.lyrics.LyricsRepository.SavedLyricsEntry
@@ -43,6 +44,10 @@ fun CacheStorageScreen(onBack: () -> Unit) {
     var artwork by remember { mutableStateOf<ArtworkUsage?>(null) }
     var lyricsBusy by remember { mutableStateOf(false) }
     var artworkBusy by remember { mutableStateOf(false) }
+    val artistRepository = remember(context) { ArtistProfileRepository.get(context) }
+    var artistBytes by remember { mutableStateOf<Long?>(null) }
+    var artistBusy by remember { mutableStateOf(false) }
+    var confirmClearArtists by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
 
     fun updateLyrics(errorMessage: String, mutation: (suspend () -> Unit)? = null) {
@@ -82,8 +87,30 @@ fun CacheStorageScreen(onBack: () -> Unit) {
         }
     }
 
+    fun updateArtistStorage(clear: Boolean = false) {
+        if (artistBusy) return
+        artistBusy = true
+        scope.launch {
+            try {
+                if (clear) artistRepository.clear()
+                artistBytes = artistRepository.diskSizeBytes()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                scope.launch { snackbar.showSnackbar("Could not update artist profile storage.") }
+            } finally {
+                artistBusy = false
+            }
+        }
+    }
+
     LaunchedEffect(context) { updateLyrics("Could not load downloaded lyrics.") }
-    LaunchedEffect(showDownloads) { if (!showDownloads) updateArtwork() }
+    LaunchedEffect(showDownloads) {
+        if (!showDownloads) {
+            updateArtwork()
+            updateArtistStorage()
+        }
+    }
     BackHandler(enabled = showDownloads) { showDownloads = false }
 
     Box(Modifier.fillMaxSize()) {
@@ -113,12 +140,28 @@ fun CacheStorageScreen(onBack: () -> Unit) {
                         onClearLyrics = { confirmClear = true },
                         onRefreshArtwork = { updateArtwork() },
                         onClearArtwork = { updateArtwork(clear = true) },
+                        artistBytes = artistBytes,
+                        artistBusy = artistBusy,
+                        onClearArtists = { confirmClearArtists = true },
                         onBack = onBack
                     )
                 }
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+    }
+
+    if (confirmClearArtists) {
+        LyricsRemovalDialog(
+            title = "Clear artist profiles?",
+            message = "Rexy will remove downloaded portraits and their credits from this device.",
+            action = "Clear artist profiles",
+            onDismiss = { confirmClearArtists = false },
+            onConfirm = {
+                confirmClearArtists = false
+                updateArtistStorage(clear = true)
+            }
+        )
     }
 
     if (confirmClear) {
@@ -146,6 +189,9 @@ private fun StorageOverview(
     onClearLyrics: () -> Unit,
     onRefreshArtwork: () -> Unit,
     onClearArtwork: () -> Unit,
+    artistBytes: Long?,
+    artistBusy: Boolean,
+    onClearArtists: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -208,6 +254,20 @@ private fun StorageOverview(
                         TextButton(onClick = onRefreshArtwork, enabled = !artworkBusy) { Text("Refresh usage") }
                         TextButton(onClick = onClearArtwork, enabled = !artworkBusy) { Text("Clear artwork cache") }
                     }
+                }
+            }
+            item("artist-profiles") {
+                SettingsSection("Artist profiles") {
+                    Text(
+                        "Disk  ${artistBytes?.let { Formatter.formatShortFileSize(context, it) } ?: "—"}",
+                        Modifier.padding(16.dp)
+                    )
+                    SettingsDivider(afterIcon = false)
+                    TextButton(
+                        onClick = onClearArtists,
+                        enabled = !artistBusy && (artistBytes ?: 0L) > 0L,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) { Text("Clear artist profiles") }
                 }
             }
         }

@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val COLLECTION_ID = "com.rex.rexy.collectionId"
 
@@ -94,19 +95,21 @@ class RexyPlaybackController(context: Context) {
         }
     }
 
-    private val controllerFuture = MediaController.Builder(
-        appContext,
-        SessionToken(
-            appContext,
-            ComponentName(
-                appContext,
-                RexyPlaybackService::class.java
-            )
-        )
-    ).buildAsync()
+    private var disconnect: (() -> Unit)? = null
 
     init {
-        // The MediaController connects asynchronously.
+        scope.launch {
+            // SessionToken resolves the service through PackageManager.
+            val token = withContext(Dispatchers.IO) {
+                SessionToken(appContext, ComponentName(appContext, RexyPlaybackService::class.java))
+            }
+            connect(token)
+        }
+    }
+
+    private fun connect(token: SessionToken) {
+        val controllerFuture = MediaController.Builder(appContext, token).buildAsync()
+        disconnect = { MediaController.releaseFuture(controllerFuture) }
         controllerFuture.addListener(
             {
                 if (!released) {
@@ -448,7 +451,8 @@ class RexyPlaybackController(context: Context) {
         controller = null
 
         // Disconnect the UI, not the service's ExoPlayer.
-        MediaController.releaseFuture(controllerFuture)
+        disconnect?.invoke()
+        disconnect = null
     }
 }
 

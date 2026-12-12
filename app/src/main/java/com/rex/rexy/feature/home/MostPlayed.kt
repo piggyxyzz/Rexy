@@ -80,7 +80,7 @@ private fun MostPlayedSong(song: LocalSong, modifier: Modifier, onSelect: () -> 
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = song.title,
+                text = song.displayTitle,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.onSurface,
@@ -88,7 +88,7 @@ private fun MostPlayedSong(song: LocalSong, modifier: Modifier, onSelect: () -> 
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = song.artist,
+                text = song.displayArtist,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,

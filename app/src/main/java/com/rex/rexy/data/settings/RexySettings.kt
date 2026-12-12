@@ -57,6 +57,48 @@ object RexySettings {
         preferences(context).edit().putString(APPEARANCE, appearance.preferenceValue).apply()
     }
 
+    private const val DOWNLOAD_ARTIST_PROFILES = "download_artist_profiles"
+
+    fun downloadArtistProfiles(context: Context): Boolean =
+        preferences(context).getBoolean(DOWNLOAD_ARTIST_PROFILES, true)
+
+    fun observeDownloadArtistProfiles(context: Context) = callbackFlow {
+        val prefs = preferences(context)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == DOWNLOAD_ARTIST_PROFILES || key == null) {
+                trySend(prefs.getBoolean(DOWNLOAD_ARTIST_PROFILES, true))
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        trySend(prefs.getBoolean(DOWNLOAD_ARTIST_PROFILES, true))
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.distinctUntilChanged()
+
+    fun setDownloadArtistProfiles(context: Context, enabled: Boolean) {
+        preferences(context).edit().putBoolean(DOWNLOAD_ARTIST_PROFILES, enabled).apply()
+    }
+
+    private const val AUTO_ENRICH_MUSIC_LIBRARY = "auto_enrich_music_library"
+
+    fun autoEnrichMusicLibrary(context: Context): Boolean =
+        preferences(context).getBoolean(AUTO_ENRICH_MUSIC_LIBRARY, true)
+
+    fun observeAutoEnrichMusicLibrary(context: Context) = callbackFlow {
+        val prefs = preferences(context)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == AUTO_ENRICH_MUSIC_LIBRARY || key == null) {
+                trySend(prefs.getBoolean(AUTO_ENRICH_MUSIC_LIBRARY, true))
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        trySend(prefs.getBoolean(AUTO_ENRICH_MUSIC_LIBRARY, true))
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.distinctUntilChanged()
+
+    fun setAutoEnrichMusicLibrary(context: Context, enabled: Boolean) {
+        preferences(context).edit().putBoolean(AUTO_ENRICH_MUSIC_LIBRARY, enabled).apply()
+    }
+
     fun autoFetchLyrics(context: Context): Boolean {
         return preferences(context)
             .getBoolean(AUTO_FETCH_LYRICS, true)

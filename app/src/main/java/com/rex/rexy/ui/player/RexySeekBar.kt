@@ -26,7 +26,7 @@ import kotlin.math.abs
 
 @Composable
 fun RexySeekBar(
-    progress: Float,
+    playbackPosition: State<Long>,
     durationMs: Long,
     expansion: Float,
     onSeek: (Long) -> Unit,
@@ -34,6 +34,7 @@ fun RexySeekBar(
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
+    val progress = playbackProgress(playbackPosition.value, durationMs)
 
     var isScrubbing by remember {
         mutableStateOf(false)
@@ -233,3 +234,6 @@ private fun fractionAt(
     return (x / width.coerceAtLeast(1).toFloat())
         .coerceIn(0f, 1f)
 }
+
+internal fun playbackProgress(positionMs: Long, durationMs: Long): Float =
+    if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f

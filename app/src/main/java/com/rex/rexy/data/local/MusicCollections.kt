@@ -35,12 +35,23 @@ internal object MusicCollections {
     private var libraryByUri: Map<Uri, LocalSong> = emptyMap()
     private var libraryByKey: Map<String, List<LocalSong>> = emptyMap()
 
+    private val _libraryReady = MutableStateFlow(false)
+    val libraryReady = _libraryReady.asStateFlow()
+
     fun updateLibrary(context: Context, songs: List<LocalSong>) {
-        submit(context) { db ->
-            libraryByUri = songs.associateBy { it.uri }
-            libraryByKey = songs.groupBy { it.stableKey }
-            reconcileFavorites(db)
-            publishHistory(db)
+        val app = context.applicationContext
+        worker.execute {
+            try {
+                libraryByUri = songs.associateBy { it.uri }
+                libraryByKey = songs.groupBy { it.stableKey }
+                val db = getDatabase(app)
+                reconcileFavorites(db)
+                publishHistory(db)
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not refresh music collections", error)
+            } finally {
+                _libraryReady.value = true
+            }
         }
     }
 
@@ -157,10 +168,6 @@ internal object MusicCollections {
                 dao.markImported(LegacyImport(migrationName))
             }
         })
-        publishFavorites(db)
-
-        publishHistory(db)
-
         database = db
         return db
     }
@@ -270,6 +277,11 @@ internal object MusicCollections {
 
     private fun reconcileFavorites(db: RexyDatabase) {
         val dao = db.favorites()
+        val current = dao.readAll()
+        if (current.none { it.legacy }) {
+            publishFavorites(db, current)
+            return
+        }
         db.runInTransaction(Runnable {
             val entries = dao.readAll().associateBy { it.songKey }.toMutableMap()
             entries.values.toList().filter { it.legacy }.forEach { original ->
@@ -296,13 +308,12 @@ internal object MusicCollections {
         publishFavorites(db)
     }
 
-    private fun publishFavorites(db: RexyDatabase) {
-        val entries = db.favorites().readAll()
+    private fun publishFavorites(db: RexyDatabase, entries: List<FavoriteEntry> = db.favorites().readAll()) {
         val matches = entries.mapNotNull { libraryByKey[it.songKey] }
         // A favorite identity may have multiple identical local copies. Show one
         // playable representative, but mark every copy as favorited.
         _favorites.value = matches.mapNotNull { it.firstOrNull() }
-        _favoriteUris.value = matches.flatten().map { it.uri }.toSet()
+        _favoriteUris.value = buildSet { matches.forEach { copies -> copies.forEach { add(it.uri) } } }
     }
 
     fun toggleFavorite(context: Context, song: LocalSong) {

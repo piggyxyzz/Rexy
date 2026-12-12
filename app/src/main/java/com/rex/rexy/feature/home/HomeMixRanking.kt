@@ -4,6 +4,10 @@ import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.PlayEvent
@@ -15,6 +19,8 @@ import com.rex.rexy.feature.discover.slotFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import com.rex.rexy.data.local.MusicCollections
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 import kotlin.random.Random
@@ -30,16 +36,31 @@ private class SlotListening {
 }
 
 @Composable
-internal fun rememberHomeMixes(library: List<LocalSong>): List<HomeMix> {
-    val context = LocalContext.current.applicationContext
-    val mixes by produceState(emptyList<HomeMix>(), context, library) {
-        if (library.isEmpty()) {
-            value = emptyList()
-            return@produceState
+internal fun currentGreeting(): String {
+    val initial = remember { slotFor(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)).greeting }
+    val greeting by produceState(initial) {
+        while (true) {
+            val now = Calendar.getInstance()
+            value = slotFor(now.get(Calendar.HOUR_OF_DAY)).greeting
+            delay(60_000L - Math.floorMod(now.timeInMillis, 60_000L))
         }
+    }
+    return greeting
+}
 
-        val songsByKey = withContext(Dispatchers.Default) { library.associateBy(LocalSong::stableKey) }
-        var previousDay: Long? = null
+@Composable
+internal fun rememberHomeMixes(library: List<LocalSong>, active: Boolean = true): List<HomeMix> {
+    val context = LocalContext.current.applicationContext
+    var mixes by remember { mutableStateOf(emptyList<HomeMix>()) }
+    var previousDay by remember(library) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(context, library, active) {
+        if (library.isEmpty()) {
+            mixes = emptyList()
+            return@LaunchedEffect
+        }
+        if (!active) return@LaunchedEffect
+        // Wait for the favorites migration before reading the daily mix inputs.
+        MusicCollections.libraryReady.first { it }
         while (true) {
             val now = Calendar.getInstance()
             val today = (now.clone() as Calendar).apply {
@@ -64,7 +85,8 @@ internal fun rememberHomeMixes(library: List<LocalSong>): List<HomeMix> {
                         emptyList<PlayEvent>() to emptySet()
                     }
                 }
-                value = withContext(Dispatchers.Default) {
+                mixes = withContext(Dispatchers.Default) {
+                    val songsByKey = library.associateBy(LocalSong::stableKey)
                     rankHomeMixes(songsByKey.keys, events, favorites, today).map { (slot, keys) ->
                         HomeMix(slot, keys.map(songsByKey::getValue), dailyMixSeed(today, slot))
                     }

@@ -9,7 +9,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -98,6 +100,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.lyrics.LyricLine
+import com.rex.rexy.data.lyrics.LyricsFailure
+import com.rex.rexy.data.lyrics.observeLyricsConnectivity
 import com.rex.rexy.data.lyrics.LyricsRepository
 import com.rex.rexy.data.lyrics.LyricsResult
 import com.rex.rexy.data.lyrics.LyricsTimingStore
@@ -105,6 +109,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
 import com.rex.rexy.ui.theme.RexyFontFamily
 import java.util.Locale
@@ -119,7 +124,8 @@ import com.rex.rexy.data.settings.RexySettings
 internal fun RexyLyrics(
     song: LocalSong,
     panelTint: State<Color>,
-    positionMs: Long,
+    playbackPosition: State<Long>,
+    isOpen: Boolean,
     durationMs: Long,
     onSeek: (Long) -> Unit,
     isPlaying: Boolean,
@@ -185,6 +191,37 @@ internal fun RexyLyrics(
         mutableStateOf(false)
     }
 
+    var manualRequest by remember(song.uri, durationMs) { mutableStateOf(false) }
+    var lastFailure by remember(song.uri, durationMs) { mutableStateOf<LyricsFailure?>(null) }
+    var retriedAfterReconnect by remember(song.uri) { mutableStateOf(false) }
+
+    fun requestRefresh(manual: Boolean) {
+        if (isRefreshing || durationMs <= 0L) return
+        isRefreshing = true
+        lastFailure = null
+        manualRequest = manual
+        retry++
+    }
+
+    LaunchedEffect(song.uri, durationMs, isOpen, lastFailure) {
+        val canRetryOnReconnect = when (lastFailure) {
+            LyricsFailure.Offline, LyricsFailure.Timeout, LyricsFailure.ServiceUnavailable -> true
+            else -> false
+        }
+        if (!isOpen || retriedAfterReconnect || !canRetryOnReconnect ||
+            !RexySettings.autoFetchLyrics(context)) return@LaunchedEffect
+
+        var wasOffline = lastFailure == LyricsFailure.Offline
+        context.applicationContext.observeLyricsConnectivity().firstOrNull { connected ->
+            if (!connected) wasOffline = true
+            connected && wasOffline
+        } ?: return@LaunchedEffect
+        if (!isRefreshing && RexySettings.autoFetchLyrics(context)) {
+            retriedAfterReconnect = true
+            requestRefresh(manual = false)
+        }
+    }
+
     var editorDraft by remember(timingKey) { mutableStateOf<LyricsSyncDraft?>(null) }
     var editorBusy by remember(timingKey) { mutableStateOf(false) }
     var hasSyncDraft by remember(timingKey) { mutableStateOf(false) }
@@ -213,6 +250,10 @@ internal fun RexyLyrics(
         if (durationMs <= 0L) {
             return@LaunchedEffect
         }
+        if (retry > 0 && !manualRequest && !isOpen) {
+            isRefreshing = false
+            return@LaunchedEffect
+        }
 
         val hasExistingLyrics =
             result is LyricsResult.Synced ||
@@ -220,19 +261,21 @@ internal fun RexyLyrics(
 
         isRefreshing = true
 
-        if (!hasExistingLyrics) {
-            result = LyricsResult.Loading
+        val updatedLyrics = try {
+            LyricsRepository.load(
+                context.applicationContext,
+                song,
+                durationMs,
+                forceRefresh = retry > 0,
+                allowNetwork = RexySettings.autoFetchLyrics(context) || manualRequest
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("RexyLyrics", "Could not load saved lyrics: ${e.javaClass.simpleName}")
+            LyricsResult.Unavailable(LyricsFailure.LoadFailed)
         }
-
-        val updatedLyrics = LyricsRepository.load(
-            context.applicationContext,
-            song,
-            durationMs,
-            forceRefresh = retry > 0,
-            allowNetwork =
-                RexySettings.autoFetchLyrics(context) ||
-                        retry > 0
-        )
+        lastFailure = (updatedLyrics as? LyricsResult.Unavailable)?.reason
 
         if (
             updatedLyrics is LyricsResult.Unavailable &&
@@ -268,13 +311,15 @@ internal fun RexyLyrics(
 
     Box(modifier = modifier) {
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = 76.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            when (val lyrics = result) {
+        AnimatedContent(
+            targetState = result,
+            contentKey = { it::class },
+            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
+            modifier = Modifier.fillMaxSize().padding(top = 76.dp),
+            contentAlignment = Alignment.Center,
+            label = "Lyrics content"
+        ) { lyrics ->
+            when (lyrics) {
 
                 LyricsResult.ManualFetchRequired -> {
                     Column(
@@ -301,7 +346,8 @@ internal fun RexyLyrics(
                         Spacer(Modifier.height(6.dp))
 
                         Surface(
-                            onClick = { retry++ },
+                            onClick = { requestRefresh(manual = true) },
+                            enabled = !isRefreshing,
                             shape = RoundedCornerShape(50),
                             color = colors.onSurface.copy(alpha = 0.12f),
                             border = androidx.compose.foundation.BorderStroke(
@@ -349,7 +395,7 @@ internal fun RexyLyrics(
                         SyncedLyrics(
                             lines = lyrics.lines,
                             positionMs =
-                                positionMs - effectiveOffsetMs,
+                                playbackPosition.value - effectiveOffsetMs,
                             onSeek = { timestamp ->
                                 onSeek(lyricPlaybackPosition(timestamp, effectiveOffsetMs, durationMs))
                             },
@@ -404,31 +450,12 @@ internal fun RexyLyrics(
                     }
                 }
 
-                is LyricsResult.Unavailable -> {
-                    Column(
-                        horizontalAlignment =
-                            Alignment.CenterHorizontally,
-                        verticalArrangement =
-                            Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(20.dp)
-                    ) {
-                        Text(
-                            text = lyrics.message,
-                            color = colors.onSurface.copy(alpha = 0.75f),
-                            textAlign = TextAlign.Center,
-                            fontSize = 15.sp
-                        )
-
-                        TextButton(
-                            onClick = { retry++ }
-                        ) {
-                            Text(
-                                text = "Try again",
-                                color = colors.onSurface
-                            )
-                        }
-                    }
-                }
+                is LyricsResult.Unavailable -> LyricsUnavailableState(
+                    failure = lyrics.reason,
+                    panelTint = panelTint.value,
+                    retrying = isRefreshing,
+                    onRetry = { requestRefresh(manual = true) }
+                )
             }
         }
 
@@ -529,9 +556,7 @@ internal fun RexyLyrics(
                 },
                 enabled = !isRefreshing &&
                         result !is LyricsResult.Loading,
-                onClick = {
-                    retry++
-                }
+                onClick = { requestRefresh(manual = true) }
             )
         }
     }
@@ -541,7 +566,7 @@ internal fun RexyLyrics(
             LyricsSyncEditor(
                 initial = draft,
                 panelTint = panelTint,
-                positionMs = positionMs,
+                positionMs = playbackPosition.value,
                 durationMs = durationMs,
                 isPlaying = isPlaying,
                 readPosition = readPosition,
@@ -624,6 +649,70 @@ internal fun RexyLyrics(
     }
 }
 
+
+@Composable
+internal fun LyricsUnavailableState(
+    failure: LyricsFailure,
+    panelTint: Color,
+    retrying: Boolean,
+    onRetry: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.widthIn(max = 320.dp).padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.rexy_lyrics_cloud_off),
+            contentDescription = null,
+            tint = colors.onSurfaceVariant.copy(alpha = 0.75f),
+            modifier = Modifier.size(28.dp)
+        )
+        Text(
+            text = when (failure) {
+                LyricsFailure.NoMatch -> "No matching lyrics"
+                LyricsFailure.Instrumental -> "Instrumental track"
+                else -> "Lyrics temporarily unavailable"
+            },
+            style = MaterialTheme.typography.titleMedium,
+            color = colors.onSurface,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = failure.message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Surface(
+            onClick = onRetry,
+            enabled = !retrying,
+            shape = CircleShape,
+            color = panelTint,
+            contentColor = colors.onSurface,
+            border = BorderStroke(1.dp, colors.onSurface.copy(alpha = 0.12f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (retrying) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = colors.onSurfaceVariant,
+                        strokeWidth = 2.dp
+                    )
+                }
+                Text(
+                    text = if (retrying) "Retrying…" else "Try again",
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    }
+}
 
 internal fun lyricPlaybackPosition(timestampMs: Long, offsetMs: Int, durationMs: Long): Long =
     (timestampMs + offsetMs).coerceIn(0L, durationMs.coerceAtLeast(0L))
