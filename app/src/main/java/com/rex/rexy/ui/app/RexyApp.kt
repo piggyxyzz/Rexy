@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.app
 
+import com.rex.rexy.ui.navigation.detailTransition
 import com.rex.rexy.ui.navigation.RexyBottomChrome
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import androidx.compose.runtime.CompositionLocalProvider
@@ -30,12 +31,12 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.LocalSongReader
+import com.rex.rexy.data.local.SongFileIdentities
 import com.rex.rexy.data.local.LocalArtworkReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.scaleOut
@@ -68,7 +69,6 @@ import com.rex.rexy.data.settings.Appearance
 import com.rex.rexy.data.settings.RexySettings
 import com.rex.rexy.data.metadata.MusicBrainzHttp
 import com.rex.rexy.data.metadata.MusicMetadataRepository
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import androidx.compose.runtime.produceState
 import com.rex.rexy.ui.awaitUiIdle
@@ -226,6 +226,9 @@ fun RexyApp(
     }
 
     var sourceRevision by remember(context) { mutableIntStateOf(0) }
+    LaunchedEffect(context) {
+        SongFileIdentities.libraryChanges.collect { sourceRevision++ }
+    }
     // Refresh on local music additions, deletions, and metadata changes.
     DisposableEffect(context, musicPermissionGranted) {
         if (musicPermissionGranted) {
@@ -290,7 +293,6 @@ fun RexyApp(
         }
     }
 
-    val rawLibrary = remember(context) { snapshotFlow { musicSongs } }
     val hasSongs = !musicSongs.isNullOrEmpty()
     val metadata by produceState<MusicMetadataRepository?>(null, context, hasSongs) {
         if (!hasSongs) return@produceState
@@ -299,31 +301,29 @@ fun RexyApp(
         }
     }
     val rawSongs = musicSongs
-    var librarySongs by remember(rawSongs) { mutableStateOf(rawSongs) }
+    var metadataSongs by remember(rawSongs) { mutableStateOf<List<LocalSong>?>(null) }
     LaunchedEffect(rawSongs, metadata) {
         if (!rawSongs.isNullOrEmpty()) {
-            metadata?.observeLibrary(flowOf(rawSongs))?.collect { librarySongs = it }
+            metadata?.observeLibrary(flowOf(rawSongs))?.collect { metadataSongs = it }
         }
     }
+    val librarySongs = metadataSongs ?: rawSongs
     val libraryLifecycle = findLifecycleOwner(context)?.lifecycle
-    LaunchedEffect(metadata, rawLibrary, libraryLifecycle) {
+    // A match updates the display. Library tag changes restart identification.
+    LaunchedEffect(metadata, rawSongs, libraryLifecycle) {
         val repository = metadata ?: return@LaunchedEffect
+        val songs = rawSongs ?: return@LaunchedEffect
         if (!MusicBrainzHttp.configured) return@LaunchedEffect
         libraryLifecycle?.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            combine(rawLibrary, RexySettings.observeAutoEnrichMusicLibrary(context)) { songs, enabled ->
-                if (enabled) songs.orEmpty() else emptyList()
-            }.collectLatest { songs ->
-                if (songs.isNotEmpty()) {
-                    try {
-                        com.rex.rexy.data.local.MusicCollections.libraryReady.first { it }
-                        awaitUiIdle()
-                        repository.enrich(songs)
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
-                        android.util.Log.w("RexyMetadata", "Could not update music metadata", error)
-                    }
+            try {
+                repository.enrichWhenEnabled(songs, RexySettings.observeAutoEnrichMusicLibrary(context)) {
+                    com.rex.rexy.data.local.MusicCollections.libraryReady.first { it }
+                    awaitUiIdle()
                 }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                android.util.Log.w("RexyMetadata", "Could not update music metadata", error)
             }
         }
     }
@@ -393,6 +393,7 @@ fun RexyApp(
         mutableStateOf(false)
     }
 
+    var libraryGroup by rememberSaveable { mutableStateOf("") }
     var libraryPage by rememberSaveable {
         mutableStateOf("overview")
     }
@@ -606,6 +607,8 @@ fun RexyApp(
                     )
                     RexyTab.Library -> LibraryScreen(
                         page = libraryPage,
+                        selectedGroup = libraryGroup,
+                        onSelectGroup = { libraryGroup = it },
                         localSongs = librarySongs,
                         permissionGranted = musicPermissionGranted,
                         isLoading = musicLoading,
@@ -638,7 +641,18 @@ fun RexyApp(
             enter = fadeIn(tween(280)),
             exit = fadeOut(tween(180))
         ) {
+            val currentUri = playbackState.song?.uri
+            val librarySong = remember(librarySongs, currentUri) {
+                librarySongs?.firstOrNull { it.uri == currentUri }
+            }
             RexyPlayerHost(
+                librarySong = librarySong,
+                library = librarySongs.orEmpty(),
+                onOpenGroup = { page, key ->
+                    selectTab(RexyTab.Library)
+                    libraryGroup = key
+                    libraryPage = page
+                },
                 state = playbackState,
                 playbackPosition = playbackPosition,
                 openRequest = 0,
@@ -652,6 +666,12 @@ fun RexyApp(
                 onQueueTrackMoved = playbackController::moveQueueTrack,
                 onDetailedProgressChanged = onDetailedProgressChanged,
                 bottomBarVisible = bottomBarVisible,
+                onTagsSaved = { updated ->
+                    musicSongs = musicSongs?.map {
+                        if (it.mediaPath == updated.mediaPath && it.mediaPath != null) updated else it
+                    }?.also { FavoritesStore.updateLibrary(context.applicationContext, it) }
+                    sourceRevision++
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -684,16 +704,6 @@ fun RexyApp(
 
     }
 }
-
-private fun detailTransition(direction: Int): ContentTransform =
-    (slideInHorizontally(
-        initialOffsetX = { direction * it / 5 },
-        animationSpec = tween(260)
-    ) + fadeIn(tween(220))) togetherWith
-        (slideOutHorizontally(
-            targetOffsetX = { -direction * it / 5 },
-            animationSpec = tween(220)
-        ) + fadeOut(tween(190)))
 
 private tailrec fun findLifecycleOwner(context: Context): LifecycleOwner? = when {
     context is LifecycleOwner -> context

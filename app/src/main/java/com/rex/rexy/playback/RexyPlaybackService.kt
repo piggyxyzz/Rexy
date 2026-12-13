@@ -93,7 +93,8 @@ class RexyPlaybackService : MediaSessionService() {
                     mediaId = item.mediaId,
                     uri = uri.toString(),
                     title = item.mediaMetadata.title?.toString().orEmpty(),
-                    artist = item.mediaMetadata.artist?.toString().orEmpty()
+                    artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                    songKey = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY)
                 )
             )
         }
@@ -145,6 +146,9 @@ class RexyPlaybackService : MediaSessionService() {
                         MediaMetadata.Builder()
                             .setTitle(entry.title)
                             .setArtist(entry.artist)
+                            .setExtras(entry.songKey?.let { key ->
+                                android.os.Bundle().apply { putString(PLAYBACK_SONG_KEY, key) }
+                            })
                             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                             .build()
                     )

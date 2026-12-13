@@ -7,6 +7,7 @@ plugins {
 }
 
 val musicBrainzContact = providers.gradleProperty("rexyMusicBrainzContact").orElse("")
+val supportUrl = providers.gradleProperty("rexySupportUrl").orElse("")
 
 android {
     namespace = "com.rex.rexy"
@@ -23,6 +24,9 @@ android {
         val contact = musicBrainzContact.get().replace("\\", "\\\\").replace("\"", "\\\"")
             .replace("\r", "").replace("\n", "")
         buildConfigField("String", "MUSICBRAINZ_CONTACT", "\"$contact\"")
+        val support = supportUrl.get().trim().replace("\\", "\\\\").replace("\"", "\\\"")
+            .replace("\r", "").replace("\n", "")
+        buildConfigField("String", "SUPPORT_URL", "\"$support\"")
 
         testApplicationId = "com.rex.rexy.instrumented.test"
         testInstrumentationRunner = "com.rex.rexy.IsolatedInstrumentationRunner"
@@ -65,6 +69,7 @@ ksp {
 }
 
 dependencies {
+    implementation("io.github.kyant0:taglib:1.0.6")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

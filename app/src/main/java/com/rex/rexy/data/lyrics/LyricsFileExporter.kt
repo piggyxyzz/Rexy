@@ -10,7 +10,7 @@ import kotlinx.coroutines.withContext
 internal object LyricsFileExporter {
     data class Document(val name: String, val text: String)
 
-    suspend fun prepare(context: Context, song: LocalSong, lines: List<LyricLine>, offsetMs: Int): Document =
+    suspend fun prepare(context: Context, song: LocalSong, lines: List<LyricLine>): Document =
         withContext(Dispatchers.IO) {
             require(lines.any { it.text.isNotBlank() }) { "No synchronized lyrics to export." }
             val displayName = try {
@@ -20,7 +20,7 @@ internal object LyricsFileExporter {
             val base = displayName?.substringBeforeLast('.') ?: song.title
             val name = base.map { if (it.isISOControl() || it in "\\/:*?\"<>|") '_' else it }
                 .joinToString("").trim().trim('.').take(180).ifBlank { "Lyrics" }
-            Document("$name.lrc", encodeLrc(lines, offsetMs))
+            Document("$name.lrc", encodeLrc(lines))
         }
 
     suspend fun write(context: Context, uri: Uri, document: Document) = withContext(Dispatchers.IO) {

@@ -35,7 +35,9 @@ sealed interface LyricsResult {
 
     data class Synced(
         val lines: List<LyricLine>
-    ) : LyricsResult
+    ) : LyricsResult {
+        internal val fingerprint by lazy { lyricFingerprint(lines) }
+    }
 
     data class Plain(
         val text: String
@@ -223,11 +225,13 @@ object LyricsRepository {
                     val library = readLibrary(context)
                     db.runInTransaction(Runnable { reconcile(db, library) })
                 }
+                val library = if (db.songFileIdentities().all().isEmpty()) emptyMap() else readLibrary(context).groupBy { it.stableKey }
                 db.lyrics().downloadedMetadata().map { entry ->
+                    val song = library[entry.songKey]?.singleOrNull()
                     SavedLyricsEntry(
                         songUri = entry.songKey,
-                        title = entry.title,
-                        artist = entry.artist,
+                        title = song?.displayTitle ?: entry.title,
+                        artist = song?.displayArtist ?: entry.artist,
                         isSynced = entry.isSynced,
                         sizeBytes = entry.sizeBytes,
                         cacheKeys = listOf(entry.songKey)
@@ -422,8 +426,8 @@ object LyricsRepository {
         val request = Uri.parse(
             "https://lrclib.net/api/get"
         ).buildUpon()
-            .appendQueryParameter("track_name", song.title)
-            .appendQueryParameter("artist_name", song.artist)
+            .appendQueryParameter("track_name", song.displayTitle)
+            .appendQueryParameter("artist_name", song.displayArtist)
             .apply {
                 if (song.album != "Unknown album") {
                     appendQueryParameter("album_name", song.album)

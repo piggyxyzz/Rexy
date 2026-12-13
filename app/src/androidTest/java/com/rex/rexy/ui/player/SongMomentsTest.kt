@@ -32,12 +32,13 @@ class SongMomentsTest {
         val old = SongMemory("original", songKey, "Moment test song", "Test artist", "Test album",
             120_000, "Original note", 1, 2)
         fun open() = Room.databaseBuilder(context, RexyDatabase::class.java, name)
-            .addMigrations(RexyDatabase.MIGRATION_8_9).build()
+            .addMigrations(RexyDatabase.MIGRATION_8_9, RexyDatabase.MIGRATION_9_10,
+                RexyDatabase.MIGRATION_10_11, RexyDatabase.MIGRATION_11_12).build()
 
         try {
             val initial = open()
             try { initial.memories().insert(old) } finally { initial.close() }
-            // Reconstruct the v8 memory table in an otherwise identical database.
+            // Reconstruct the tables changed since v8 in this disposable database.
             SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
                 db.execSQL("ALTER TABLE song_memories RENAME TO memories_v9")
                 db.execSQL("""
@@ -50,6 +51,9 @@ class SongMomentsTest {
                 db.execSQL("INSERT INTO song_memories SELECT id, songKey, title, artist, album, durationMs, text, createdAtMs, updatedAtMs FROM memories_v9")
                 db.execSQL("DROP TABLE memories_v9")
                 db.execSQL("CREATE INDEX index_song_memories_songKey_createdAtMs ON song_memories (songKey, createdAtMs)")
+                db.execSQL("DROP TABLE music_metadata")
+                db.execSQL("DROP TABLE lyrics_timing")
+                db.execSQL("CREATE TABLE lyrics_timing (songKey TEXT NOT NULL PRIMARY KEY, offsetMs INTEGER NOT NULL)")
                 db.version = 8
             }
 

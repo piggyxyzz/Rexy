@@ -18,13 +18,15 @@ internal data class ArtistProfileRequest(
 
     companion object {
         fun fromSongs(artist: String, songs: List<LocalSong>): ArtistProfileRequest {
-            val albums = songs.map { it.album.trim() }
+            val albums = songs.map { it.displayAlbum.trim() }
                 .filter { it.isNotEmpty() && artistMetadataKey(it) !in unknownAlbums }
                 .groupBy(::artistMetadataKey)
                 .entries.sortedWith(compareByDescending<Map.Entry<String, List<String>>> { it.value.size }
                     .thenBy { it.key })
                 .take(3).map { it.value.first() }
-            val identified = songs.mapNotNull { it.enrichedMetadata?.artistIds }.distinct()
+            val identified = songs.mapNotNull { song ->
+                song.enrichedMetadata?.takeIf { artistMetadataKey(it.artist) == artistMetadataKey(artist) }?.artistIds
+            }.distinct()
             val verified = identified.singleOrNull()?.singleOrNull()?.takeIf(MUSICBRAINZ_ID::matches)
             return ArtistProfileRequest(artist.trim(), albums, verified, identified.size > 1)
         }

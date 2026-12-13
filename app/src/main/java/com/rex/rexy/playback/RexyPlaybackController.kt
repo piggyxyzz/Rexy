@@ -12,6 +12,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.LocalSong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -317,8 +318,11 @@ class RexyPlaybackController(context: Context) {
             return
         }
 
-        val extras = id?.let { Bundle().apply { putString(COLLECTION_ID, it) } }
         val mediaItems = songs.map { track ->
+            val extras = if (id != null || track.persistentKey != null) Bundle().apply {
+                id?.let { putString(COLLECTION_ID, it) }
+                track.persistentKey?.let { putString(PLAYBACK_SONG_KEY, track.stableKey) }
+            } else null
             MediaItem.Builder()
                 .setMediaId(track.id.toString())
                 .setUri(track.uri)

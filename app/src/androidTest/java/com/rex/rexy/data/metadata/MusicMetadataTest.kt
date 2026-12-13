@@ -88,6 +88,14 @@ class MusicMetadataTest {
         Unit
     }
 
+    @Test
+    fun publicEndpointReachableFromDevice() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("rexyMusicBrainzProbe") == "true")
+        assumeTrue(MusicBrainzHttp.configured)
+        val result = MusicBrainzClient().search(MetadataQuery("We Will Rock You", "Queen", 120_000, null))
+        assertTrue(result.recordings.isNotEmpty())
+    }
+
     private suspend fun checkLibraryMatch(song: LocalSong) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, RexyDatabase::class.java).build()
@@ -116,6 +124,32 @@ class MusicMetadataTest {
         } finally {
             database.close()
         }
+    }
+
+    @Test fun ambiguousManualSearchStillOffersChoicesWithAutomaticLookupOff() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(app, RexyDatabase::class.java).build()
+        try {
+            var requests = 0
+            val client = MusicBrainzClient {
+                requests++
+                payload(recording("Edited", "Singer", 212500),
+                    recording("Edited", "Singer", 213000, "00000000-0000-0000-0000-000000000004"))
+            }
+            val repository = MusicMetadataRepository(db.musicMetadata(), client::identify, client = client)
+            val song = repository.observeLibrary(flowOf(listOf(faded))).first()!!.single()
+            repository.enrichWhenEnabled(listOf(song), flowOf(false))
+            assertEquals(0, requests)
+            val query = MetadataQuery("Edited", "Singer", song.durationMs, null)
+            val choices = repository.candidates(query)
+            assertEquals(1, requests)
+            assertEquals(2, choices.size)
+            assertNull(matchMusicBrainz(query, choices))
+            val selected = choices.last().toMetadata(null)
+            assertEquals("Different World", selected.album)
+            assertNull(song.enrichedMetadata)
+            assertEquals(1, requests)
+        } finally { db.close() }
     }
 
     private fun payload(vararg records: JSONObject): String =

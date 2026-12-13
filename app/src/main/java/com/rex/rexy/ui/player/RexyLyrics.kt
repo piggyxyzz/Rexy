@@ -105,6 +105,8 @@ import com.rex.rexy.data.lyrics.observeLyricsConnectivity
 import com.rex.rexy.data.lyrics.LyricsRepository
 import com.rex.rexy.data.lyrics.LyricsResult
 import com.rex.rexy.data.lyrics.LyricsTimingStore
+import com.rex.rexy.data.lyrics.LyricsCalibration
+import com.rex.rexy.data.lyrics.timedLines
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -157,12 +159,15 @@ internal fun RexyLyrics(
     val timingKey = song.uri.toString()
     val timingScope = rememberCoroutineScope()
     var savedOffsetMs by remember(timingKey) { mutableIntStateOf(0) }
+    var calibration by remember(timingKey) { mutableStateOf<LyricsCalibration?>(null) }
     var timingReady by remember(timingKey) { mutableStateOf(false) }
     var timingSaving by remember(timingKey) { mutableStateOf(false) }
 
     LaunchedEffect(timingKey) {
         try {
-            savedOffsetMs = LyricsTimingStore.load(context.applicationContext, song)
+            val timing = LyricsTimingStore.load(context.applicationContext, song)
+            savedOffsetMs = timing?.offsetMs?.coerceIn(-5000, 5000) ?: 0
+            calibration = timing?.calibration
             timingReady = true
         } catch (e: CancellationException) {
             throw e
@@ -309,10 +314,18 @@ internal fun RexyLyrics(
         isRefreshing = false
     }
 
+    val source = result as? LyricsResult.Synced
+    val timedResult = remember(result, calibration, effectiveOffsetMs, durationMs) {
+        if (source == null) result else LyricsResult.Synced(
+            source.timedLines(calibration, effectiveOffsetMs, durationMs)
+        )
+    }
+    var calibrating by remember(timingKey, source) { mutableStateOf(false) }
+
     Box(modifier = modifier) {
 
         AnimatedContent(
-            targetState = result,
+            targetState = timedResult,
             contentKey = { it::class },
             transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
             modifier = Modifier.fillMaxSize().padding(top = 76.dp),
@@ -394,15 +407,14 @@ internal fun RexyLyrics(
                     key(song.uri) {
                         SyncedLyrics(
                             lines = lyrics.lines,
-                            positionMs =
-                                playbackPosition.value - effectiveOffsetMs,
+                            positionMs = playbackPosition.value,
                             onSeek = { timestamp ->
-                                onSeek(lyricPlaybackPosition(timestamp, effectiveOffsetMs, durationMs))
+                                onSeek(lyricPlaybackPosition(timestamp, 0, durationMs))
                             },
                             panelTint = panelTint,
                             captureMoment = { line ->
                                 MomentSelection(
-                                    lyricPlaybackPosition(line.timeMs, effectiveOffsetMs, durationMs),
+                                    lyricPlaybackPosition(line.timeMs, 0, durationMs),
                                     line.text
                                 )
                             },
@@ -502,12 +514,12 @@ internal fun RexyLyrics(
                     text = { Text(if (hasSyncDraft) "Resume synchronization" else if (result is LyricsResult.Plain) "Tap to synchronize" else "Edit synchronization", fontFamily = RexyFontFamily) },
                     enabled = !editorBusy && !isRefreshing && timingReady && !timingSaving && durationMs > 0L,
                     onClick = {
-                        val current = result
+                        val current = timedResult
                         editorBusy = true
                         timingScope.launch {
                             try {
                                 editorDraft = LyricsRepository.readSyncDraft(context.applicationContext, song)
-                                    ?: LyricsSyncDraft.from(current, savedOffsetMs)
+                                    ?: LyricsSyncDraft.from(current)
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) { Toast.makeText(context, e.message ?: "Couldn't open synchronization editor.", Toast.LENGTH_LONG).show() }
                             finally { editorBusy = false }
@@ -521,11 +533,11 @@ internal fun RexyLyrics(
                     text = { Text("Export LRC", fontFamily = RexyFontFamily) },
                     enabled = !exportBusy && !editorBusy && timingReady && !timingSaving && !isRefreshing,
                     onClick = {
-                        val current = result as? LyricsResult.Synced ?: return@RexyPopupItem
+                        val current = timedResult as? LyricsResult.Synced ?: return@RexyPopupItem
                         exportBusy = true
                         timingScope.launch {
                             try {
-                                val document = LyricsFileExporter.prepare(context.applicationContext, song, current.lines, savedOffsetMs)
+                                val document = LyricsFileExporter.prepare(context.applicationContext, song, current.lines)
                                 exportDocument = document
                                 exportPicker.launch(document.name)
                             } catch (e: CancellationException) { throw e }
@@ -563,7 +575,12 @@ internal fun RexyLyrics(
 
     editorDraft?.let { draft ->
         key(timingKey) {
+            val canCalibrate = remember(source) {
+                val first = source?.lines?.firstOrNull { it.text.isNotBlank() }
+                first != null && source.lines.any { it.text.isNotBlank() && it.timeMs > first.timeMs }
+            }
             LyricsSyncEditor(
+                onCalibrate = if (canCalibrate) ({ calibrating = true }) else null,
                 initial = draft,
                 panelTint = panelTint,
                 positionMs = playbackPosition.value,
@@ -581,6 +598,7 @@ internal fun RexyLyrics(
                                 val synced = withContext(NonCancellable) {
                                     LyricsRepository.saveUserSync(context.applicationContext, song, completed)
                                 }
+                                calibration = null
                                 savedOffsetMs = 0
                                 draftOffsetMs = null
                                 result = synced
@@ -611,6 +629,31 @@ internal fun RexyLyrics(
                 onDismiss = { editorDraft = null }
             )
         }
+    }
+
+    if (calibrating && source != null && editorDraft != null) {
+        LyricsCalibrationSheet(
+            source = source,
+            saved = calibration,
+            offsetMs = savedOffsetMs,
+            panelTint = panelTint,
+            position = playbackPosition,
+            durationMs = durationMs,
+            readPosition = readPosition,
+            isPlaying = isPlaying,
+            onTogglePlayback = onTogglePlayback,
+            onSeek = onSeek,
+            onSave = { marks ->
+                withContext(NonCancellable) {
+                    LyricsTimingStore.saveCalibration(context.applicationContext, song, marks)
+                    calibration = marks
+                }
+            },
+            onDismiss = { applied ->
+                calibrating = false
+                if (applied) editorDraft = null
+            }
+        )
     }
 
     draftOffsetMs?.let { offset ->

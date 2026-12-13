@@ -3,6 +3,8 @@ package com.rex.rexy.data.local
 import android.content.Context
 import android.net.Uri
 import androidx.room.Dao
+import androidx.room.Embedded
+import com.rex.rexy.data.lyrics.LyricsCalibration
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Index
@@ -44,7 +46,8 @@ data class MusicCollectionEntry(
             durationMs = durationMs,
             uri = Uri.parse(uri),
             album = album,
-            albumId = albumId
+            albumId = albumId,
+            persistentKey = uri.removePrefix("rexy://song/").takeIf { uri.startsWith("rexy://song/") }
         )
     }
 
@@ -179,7 +182,8 @@ data class PlaybackQueueEntry(
     val mediaId: String,
     val uri: String,
     val title: String,
-    val artist: String
+    val artist: String,
+    val songKey: String? = null
 )
 
 @Entity(tableName = "playback_checkpoint")
@@ -193,6 +197,9 @@ data class PlaybackCheckpoint(
 interface PlaybackPersistenceDao {
     @Query("SELECT * FROM playback_queue ORDER BY queueIndex ASC")
     fun readQueue(): List<PlaybackQueueEntry>
+
+    @Query("UPDATE playback_queue SET songKey = :key WHERE uri = :uri AND songKey IS NULL")
+    fun identifyEditedTrack(uri: String, key: String)
 
     @Query("DELETE FROM playback_queue")
     fun clearQueue()
@@ -359,7 +366,8 @@ interface LyricsDao {
 @Entity(tableName = "lyrics_timing")
 data class LyricsTimingEntry(
     @PrimaryKey val songKey: String,
-    val offsetMs: Int
+    val offsetMs: Int,
+    @Embedded val calibration: LyricsCalibration? = null
 )
 
 @Dao
@@ -390,9 +398,11 @@ interface LyricsTimingDao {
         PlaylistTrack::class,
         LyricsTimingEntry::class,
         SongMemory::class,
-        MusicMetadataEntry::class
+        com.rex.rexy.data.metadata.MetadataCorrection::class,
+        MusicMetadataEntry::class,
+        SongFileIdentity::class
     ],
-    version = 10,
+    version = 13,
     exportSchema = true
 )
 abstract class RexyDatabase : RoomDatabase() {
@@ -414,6 +424,8 @@ abstract class RexyDatabase : RoomDatabase() {
     abstract fun memories(): SongMemoryDao
 
     abstract fun musicMetadata(): MusicMetadataDao
+
+    abstract fun songFileIdentities(): SongFileIdentityDao
 
     companion object {
         @Volatile
@@ -598,6 +610,46 @@ abstract class RexyDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE lyrics_timing ADD COLUMN fingerprint TEXT")
+                for (column in listOf("firstLineMs", "firstVoiceMs", "lastLineMs", "lastVoiceMs", "offsetAtMarkMs")) {
+                    db.execSQL("ALTER TABLE lyrics_timing ADD COLUMN $column INTEGER")
+                }
+            }
+        }
+
+        internal val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS metadata_corrections (
+                        originalKey TEXT NOT NULL PRIMARY KEY,
+                        correctedTitle TEXT NOT NULL,
+                        correctedArtist TEXT NOT NULL,
+                        correctedAlbum TEXT,
+                        selectedRecording TEXT,
+                        selectedArtists TEXT
+                    )
+                """.trimIndent())
+            }
+        }
+
+        internal val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE playback_queue ADD COLUMN songKey TEXT")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS song_file_identities (
+                        songKey TEXT NOT NULL PRIMARY KEY,
+                        path TEXT NOT NULL,
+                        tagKey TEXT NOT NULL,
+                        audioDigest TEXT NOT NULL,
+                        revision TEXT NOT NULL,
+                        indexStamp TEXT NOT NULL
+                    )
+                """.trimIndent())
+            }
+        }
+
         fun create(context: Context): RexyDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -605,7 +657,7 @@ abstract class RexyDatabase : RoomDatabase() {
                     RexyDatabase::class.java,
                     "rexy.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                     .build()
                     .also { instance = it }
             }

@@ -93,7 +93,7 @@ internal object MusicCollections {
 
     private fun resolveHistory(entry: MusicCollectionEntry): LocalSong? {
         val stored = entry.toLocalSong()
-        val exact = libraryByKey[stored.stableKey]?.firstOrNull()
+        val exact = libraryByKey[stored.stableKey]?.singleOrNull()
         if (entry.uri.startsWith("rexy://song/")) return exact
         val byUri = libraryByUri[stored.uri]?.takeIf {
             SongKey.normalize(it.title) == SongKey.normalize(stored.title) &&
@@ -344,11 +344,12 @@ internal object MusicCollections {
                     it.uri == canonical.uri.toString() ||
                         (resolveHistory(it)?.stableKey ?: it.toLocalSong().stableKey) == canonical.stableKey
                 }
+                val destination = if (canonical.persistentKey != null) "rexy://song/${canonical.stableKey}" else canonical.uri.toString()
                 if (matching.size == 1 && matching.first() == entries.firstOrNull() &&
-                    matching.first().uri == canonical.uri.toString()) return@Runnable
+                    matching.first().uri == destination) return@Runnable
                 val next = dao.highestOrder(HISTORY) + 1L
                 matching.forEach { dao.remove(HISTORY, it.uri) }
-                dao.put(MusicCollectionEntry.fromSong(HISTORY, canonical, next))
+                dao.put(MusicCollectionEntry.fromSong(HISTORY, canonical, next).copy(uri = destination))
                 dao.trim(HISTORY, MAX_HISTORY)
             })
             publishHistory(db)

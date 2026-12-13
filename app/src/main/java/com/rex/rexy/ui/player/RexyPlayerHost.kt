@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rex.rexy.data.local.FavoritesStore
+import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.playback.PlaybackUiState
 import com.rex.rexy.playback.RexySleepTimer
@@ -109,6 +110,9 @@ import kotlin.math.roundToInt
 
 @Composable
 fun RexyPlayerHost(
+    librarySong: LocalSong?,
+    library: List<LocalSong>,
+    onOpenGroup: (String, String) -> Unit,
     state: PlaybackUiState,
     playbackPosition: State<Long>,
     openRequest: Int,
@@ -122,11 +126,14 @@ fun RexyPlayerHost(
     onQueueTrackMoved: (Int, Int) -> Boolean,
     onDetailedProgressChanged: (Boolean) -> Unit,
     bottomBarVisible: Boolean = true,
+    onTagsSaved: (LocalSong) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val song = state.song ?: return
+    val song = librarySong ?: state.song ?: return
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
+    var playlistSong by remember { mutableStateOf<LocalSong?>(null) }
+    var informationSong by remember { mutableStateOf<LocalSong?>(null) }
     var memoriesSong by remember { mutableStateOf<LocalSong?>(null) }
     var momentSelection by remember { mutableStateOf<MomentSelection?>(null) }
     val artworkAccent = rememberArtworkAccent(song)
@@ -581,7 +588,7 @@ fun RexyPlayerHost(
                     alpha = 1f - expansion
                 )
             ),
-            shadowElevation = (14f * (1f - expansion)).dp
+            shadowElevation = RexyBottomChrome.miniPlayerShadow(colors) * (1f - expansion)
         ) {
             // Restore normal Surface child constraints. The previous full-screen
             // measurement workaround was introduced during profiling experiments
@@ -858,7 +865,7 @@ fun RexyPlayerHost(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
-                            text = displayedSong.title,
+                            text = displayedSong.displayTitle,
                             fontSize = 22.sp,
                             lineHeight = 24.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -875,7 +882,7 @@ fun RexyPlayerHost(
                         )
 
                         Text(
-                            text = displayedSong.artist,
+                            text = displayedSong.displayArtist,
                             fontSize = 14.sp,
                             lineHeight = 24.sp,
                             fontFamily = RexyFontFamily,
@@ -1258,7 +1265,14 @@ fun RexyPlayerHost(
                             modifier = Modifier.size(20.dp).rotate(90f)
                         )
                     }
-                    SongMemoryMenu(
+                    NowPlayingMenu(
+                        librarySong = librarySong,
+                        onAdd = { playlistSong = it },
+                        onInformation = { informationSong = librarySong ?: song },
+                        onOpenGroup = { page, key ->
+                            onOpenGroup(page, key)
+                            animateExpansion(false)
+                        },
                         panelTint = panelTint,
                         modifier = Modifier.align(Alignment.TopEnd).padding(top = topInset, end = headerButtonInset),
                         onOpenMemories = {
@@ -1280,12 +1294,21 @@ fun RexyPlayerHost(
                 // Don't compose the full-screen queue machinery during normal
                 // mini/full-player expansion. Keep it composed while exiting.
                 if (queueActive) {
+                    val displayedQueue = remember(state.queue, library) {
+                        val byUri = library.associateBy { it.uri }
+                        state.queue.map { track ->
+                            val local = track.song?.uri?.let(byUri::get)
+                            if (local == null) track else track.copy(
+                                title = local.displayTitle, artist = local.displayArtist, song = local
+                            )
+                        }
+                    }
                     RexyQueueSheet(
                         sourceBounds = queueButtonBounds,
                         panelTint = panelTint,
                         progress = queueProgressProvider,
                         interactive = showQueue,
-                        state = state,
+                        state = state.copy(queue = displayedQueue),
                         onTrackMoved = onQueueTrackMoved,
                         onGrab = ::grabQueue,
                         onDragBy = ::dragQueueBy,
@@ -1319,6 +1342,16 @@ fun RexyPlayerHost(
                 onDismiss = { showSleepTimer = false }
             )
         }
+    }
+    playlistSong?.let {
+        com.rex.rexy.feature.library.AddToPlaylistSheet(it, library, panelTint) { playlistSong = null }
+    }
+    informationSong?.let {
+        val current = remember(library, it) {
+            library.firstOrNull { song -> song.uri == it.uri }
+                ?: library.singleOrNull { song -> song.mediaPath != null && song.mediaPath == it.mediaPath && song.stableKey == it.stableKey }
+        }
+        SongInformationSheet(current ?: it, panelTint, editable = current != null, onTagsSaved = onTagsSaved) { informationSong = null }
     }
     memoriesSong?.let { selectedSong ->
         SongMemoriesSheet(

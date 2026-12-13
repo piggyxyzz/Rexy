@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +27,8 @@ import com.rex.rexy.feature.home.FavoritesScreen
 fun LibraryScreen(
     page: String,
     localSongs: List<LocalSong>?,
+    selectedGroup: String,
+    onSelectGroup: (String) -> Unit,
     permissionGranted: Boolean,
     isLoading: Boolean,
     hasError: Boolean,
@@ -50,9 +51,6 @@ fun LibraryScreen(
     val playlists = summaries.orEmpty()
     val collectionsReady by com.rex.rexy.data.local.MusicCollections.libraryReady.collectAsState()
 
-    var selectedGroup by rememberSaveable {
-        mutableStateOf("")
-    }
 
     val localStatus = when {
         !permissionGranted -> "Music access required"
@@ -139,7 +137,7 @@ fun LibraryScreen(
                 library = localSongs.orEmpty(),
                 onBack = { onPageChange("overview") },
                 onOpen = { id ->
-                    selectedGroup = id
+                    onSelectGroup(id)
                     onPageChange("playlistTracks")
                 }
             )
@@ -214,7 +212,7 @@ fun LibraryScreen(
                     onBack = { goBack() },
                     onSongSelected = onSongSelected,
                     onGroupSelected = { group ->
-                        selectedGroup = group.key
+                        onSelectGroup(group.key)
                         onPageChange(
                             if (isAlbum) {
                                 "albumTracks"

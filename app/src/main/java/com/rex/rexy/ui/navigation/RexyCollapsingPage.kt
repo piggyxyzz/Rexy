@@ -17,7 +17,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,7 +36,7 @@ internal fun RexyCollapsingPage(
         topBar = {
             LargeTopAppBar(
                 title = {
-                    Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.Bold)
                 },
                 navigationIcon = navigationIcon,
                 colors = TopAppBarDefaults.topAppBarColors(

@@ -25,6 +25,7 @@ import com.rex.rexy.ui.theme.RexyFontFamily
 @Composable
 internal fun LyricsSyncEditor(
     initial: LyricsSyncDraft,
+    onCalibrate: (() -> Unit)?,
     panelTint: State<Color>,
     positionMs: Long,
     durationMs: Long,
@@ -83,6 +84,9 @@ internal fun LyricsSyncEditor(
                     Column(Modifier.weight(1f)) {
                         Text("Synchronize lyrics", fontSize = 21.sp, fontWeight = FontWeight.SemiBold, fontFamily = RexyFontFamily)
                         Text("${draft.count} of ${draft.text.size} lines marked", color = colors.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                    if (onCalibrate != null && !changed && !preview) {
+                        TextButton(onClick = onCalibrate, enabled = !saving) { Text("Calibrate") }
                     }
                     TextButton(onClick = { requestClose() }, enabled = !saving) { Text("Close") }
                 }

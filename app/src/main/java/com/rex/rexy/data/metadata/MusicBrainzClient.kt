@@ -23,11 +23,19 @@ internal class MusicBrainzClient(
     private val read: suspend (URL) -> String = MusicBrainzHttp::read
 ) {
     suspend fun identify(query: MetadataQuery): MusicMetadata? {
+        val result = search(query)
+        if (result.truncated) return null
+        return matchMusicBrainz(query, result.recordings) { metadataDiagnostic(query, it) }
+    }
+
+    data class Search(val recordings: List<MusicBrainzRecording>, val truncated: Boolean)
+
+    suspend fun search(query: MetadataQuery): Search {
         val terms = buildList {
             add("recording:${phrase(query.title)}")
             if (query.artist != null) add("artist:${phrase(query.artist)}")
             else query.album?.let { add("release:${phrase(it)}") }
-            val low = (query.durationMs - 3_000) / 2_000
+            val low = (query.durationMs - 3_000).coerceAtLeast(0) / 2_000
             val high = (query.durationMs + 3_000) / 2_000
             add("qdur:[$low TO $high]")
         }
@@ -35,16 +43,11 @@ internal class MusicBrainzClient(
         val json = JSONObject(read(URL("https://musicbrainz.org/ws/2/recording?fmt=json&limit=25&query=$encoded")))
         if (json.optInt("count", -1) == 0) {
             metadataDiagnostic(query, "no candidates in the title/artist/duration search")
-            return null
+            return Search(emptyList(), false)
         }
         val results = json.getJSONArray("recordings")
-        if (json.getInt("count") > results.length()) {
-            metadataDiagnostic(query, "too many candidates to confirm a unique recording")
-            return null
-        }
-        return matchMusicBrainz(query, results.objects().mapNotNull { it.recording() }) {
-            metadataDiagnostic(query, it)
-        }
+        return Search(results.objects().mapNotNull { it.recording() }.distinctBy { it.id },
+            json.getInt("count") > results.length())
     }
 
     private fun phrase(field: String) = "\"" + field.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -92,6 +95,8 @@ internal fun metadataDiagnostic(query: MetadataQuery, outcome: String) {
 
 internal val MUSICBRAINZ_ID = Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
 
+internal class MusicBrainzResponseException(val status: Int) : IOException("MusicBrainz HTTP $status")
+
 internal class MusicBrainzBackoff(val delayMs: Long) : IOException("MusicBrainz asked Rexy to retry later")
 
 internal object MusicBrainzHttp {
@@ -133,7 +138,7 @@ internal object MusicBrainzHttp {
                     if (status == 429 || status == 503) {
                         throw MusicBrainzBackoff(retryDelay(connection.getHeaderField("Retry-After")))
                     }
-                    if (status != 200) throw IOException("MusicBrainz HTTP $status")
+                    if (status != 200) throw MusicBrainzResponseException(status)
                     val response = connection.inputStream.use { input ->
                         val output = ByteArrayOutputStream()
                         val buffer = ByteArray(8192)

@@ -5,7 +5,9 @@ import android.net.Uri
 import android.util.JsonReader
 import android.util.JsonToken
 import com.rex.rexy.data.local.*
+import com.rex.rexy.data.metadata.MetadataCorrection
 import com.rex.rexy.data.lyrics.LyricsRepository
+import com.rex.rexy.data.lyrics.LyricsCalibration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
@@ -20,7 +22,7 @@ import java.util.Locale
 import java.util.concurrent.Callable
 import kotlin.coroutines.coroutineContext
 
-/** Reads v1 through v3 interchange formats. No database writes are made during inspection. */
+/** Reads v1 through v6 interchange formats. No database writes are made during inspection. */
 object RexyBackupRestorer {
     private const val MAX_BYTES = 16L * 1024 * 1024
     private const val MAX_ROWS = 100_000
@@ -36,7 +38,9 @@ object RexyBackupRestorer {
         val tracks: List<PlaylistTrack>, val lyrics: List<LyricsEntry>,
         val timing: List<LyricsTimingEntry>, val events: List<PlayEvent>,
         val recent: List<SongRef>, val autoFetch: Boolean, val keepAwake: Boolean,
-        val searches: List<String>, val memories: List<SongMemory>
+        val searches: List<String>, val memories: List<SongMemory>,
+        val corrections: List<MetadataCorrection>,
+        val identities: List<SongFileIdentity>
     )
     class Preview internal constructor(
         internal val data: Data,
@@ -99,11 +103,12 @@ object RexyBackupRestorer {
         (get(name) as? Long ?: error("Missing or invalid $name.")).also { require(it in min..max) { "Invalid $name." } }
     private fun Map<String, Any?>.bool(name: String): Boolean = get(name) as? Boolean ?: error("Missing or invalid $name.")
     private fun Map<String, Any?>.array(name: String): List<*> = get(name) as? List<*> ?: error("Missing or invalid $name.")
-    private fun Map<String, Any?>.song(legacy: Boolean = false): SongRef {
+    private fun Map<String, Any?>.song(editedKeys: Set<String>, legacy: Boolean = false): SongRef {
         val k = str("songKey", 16_384, false)
         val t = str("title"); val a = str("artist"); val b = str("album"); val d = num("durationMs")
+        val tagKey = SongKey.of(t, a, b, d)
         require(if (legacy) k.startsWith("legacy:") && k.length > 7
-            else keyPattern.matches(k) && k == SongKey.of(t, a, b, d)) { "Invalid song identity." }
+            else keyPattern.matches(k) && (k == tagKey || k in editedKeys || tagKey in editedKeys)) { "Invalid song identity." }
         return SongRef(k, t, a, b, d)
     }
     private fun <T, K> List<T>.unique(label: String, key: (T) -> K): List<T> {
@@ -131,6 +136,8 @@ object RexyBackupRestorer {
             "playlistTracks" to "Playlist tracks", "lyrics" to "Saved lyrics",
             "lyricsTiming" to "Timing adjustments", "playEvents" to "Listening events", "recentSongs" to "Recent songs")
         if (version >= 2L) labels["songMemories"] = "Song memories"
+        if (version >= 5) labels["metadataCorrections"] = "Song information edits"
+        if (version >= 6) labels["songFileIdentities"] = "Edited audio file identities"
         val manifest = obj(root["counts"])
         val counts = labels.map { (field, label) ->
             val size = root.array(field).size
@@ -138,8 +145,19 @@ object RexyBackupRestorer {
             label to size
         }.toMap()
         require(counts.values.sum() <= MAX_ROWS) { "Too many records in this backup." }
+        val identities = if (version >= 6) root.array("songFileIdentities").map { raw ->
+            val row = obj(raw)
+            val key = row.str("songKey", 24, false)
+            val tags = row.str("tagKey", 24, false)
+            val digest = row.str("audioDigest", 64, false)
+            require(keyPattern.matches(key) && keyPattern.matches(tags) && digest.matches(Regex("[0-9a-f]{64}"))) {
+                "Invalid edited audio file identity."
+            }
+            SongFileIdentity(key, "", tags, digest)
+        }.unique("edited audio file identities") { it.songKey } else emptyList()
+        val editedKeys = identities.mapTo(HashSet()) { it.songKey }
         val favorites = root.array("favorites").map { raw ->
-            val row = obj(raw); val s = row.song()
+            val row = obj(raw); val s = row.song(editedKeys)
             FavoriteEntry(s.key, s.title, s.artist, s.album, s.durationMs,
                 row.num("sortOrder", -MAX_NUMBER), row.bool("legacy"))
         }.unique("favorite") { it.songKey }
@@ -151,7 +169,7 @@ object RexyBackupRestorer {
         }.unique("playlist") { it.id }
         val playlistIds = playlists.map { it.id }.toSet()
         val tracks = root.array("playlistTracks").map { raw ->
-            val row = obj(raw); val s = row.song(); val id = row.str("playlistId", 128, false)
+            val row = obj(raw); val s = row.song(editedKeys); val id = row.str("playlistId", 128, false)
             require(id in playlistIds) { "Playlist track has no parent playlist." }
             PlaylistTrack(id, s.key, s.title, s.artist, s.album, s.durationMs, row.num("position"))
         }.unique("playlist track") { it.playlistId to it.songKey }
@@ -164,7 +182,7 @@ object RexyBackupRestorer {
                 row.str("legacyUri", 16_384)
                 require(source == "fetched") { "Invalid legacy lyrics source." }
             }
-            val s = row.song(legacy)
+            val s = row.song(editedKeys, legacy)
             val payload = row.str("payload", 512_000, false)
             val synced = row.bool("isSynced")
             require(LyricsRepository.isValidBackupPayload(payload, synced)) { "Invalid saved lyrics payload." }
@@ -173,21 +191,37 @@ object RexyBackupRestorer {
             LyricsEntry(s.key, source, s.title, s.artist, s.album, s.durationMs, payload, synced,
                 if (legacy) "" else null)
         }.unique("lyrics") { it.songKey to it.source }
+        val corrections = if (version >= 5) root.array("metadataCorrections").map { raw ->
+            val row = obj(raw)
+            MetadataCorrection(row.str("songKey", 24, false), row.str("title", 200, false),
+                row.str("artist", 200, false), row["album"]?.let { row.str("album", 200, false) },
+                row["recording"]?.let { row.str("recording", 36, false) },
+                row["artists"]?.let { row.str("artists", 4096, false) })
+        }.unique("song information") { it.originalKey } else emptyList()
         val timing = root.array("lyricsTiming").map { raw ->
             val row = obj(raw); val k = row.str("songKey", 24, false)
             require(keyPattern.matches(k)) { "Invalid timing song identity." }
-            LyricsTimingEntry(k, row.num("offsetMs", -5000, 5000).toInt())
+            val calibration = if (version >= 4 && "calibration" in row) {
+                val marks = obj(row["calibration"])
+                LyricsCalibration(
+                    marks.str("fingerprint", 64, false),
+                    marks.num("firstLineMs"), marks.num("firstVoiceMs"),
+                    marks.num("lastLineMs"), marks.num("lastVoiceMs"),
+                    marks.num("offsetAtMarkMs", -5000, 5000).toInt()
+                )
+            } else null
+            LyricsTimingEntry(k, row.num("offsetMs", -5000, 5000).toInt(), calibration)
         }.unique("timing") { it.songKey }
         val events = root.array("playEvents").map { raw ->
-            val row = obj(raw); val s = row.song()
+            val row = obj(raw); val s = row.song(editedKeys)
             PlayEvent(songKey = s.key, title = s.title, artist = s.artist, album = s.album,
                 durationMs = s.durationMs, startedAtMs = row.num("startedAtMs", max = MAX_TIME),
                 listenedMs = row.num("listenedMs"), completed = row.bool("completed"))
         }
-        val recent = root.array("recentSongs").map { obj(it).song() }.unique("recent song") { it.key }
+        val recent = root.array("recentSongs").map { obj(it).song(editedKeys) }.unique("recent song") { it.key }
         require(recent.size <= 20) { "Too many recent songs." }
         val memories = if (version >= 2L) root.array("songMemories").map { raw ->
-            val row = obj(raw); val s = row.song()
+            val row = obj(raw); val s = row.song(editedKeys)
             val id = row.str("id", 128, false)
             val created = row.num("createdAtMs", max = MAX_TIME)
             val updated = row.num("updatedAtMs", min = created, max = MAX_TIME)
@@ -213,22 +247,42 @@ object RexyBackupRestorer {
             (it as? String ?: error("Invalid backup warning.")).also { text -> require(text.length <= 4096) }
         }
         require(warnings.size <= 20) { "Too many backup warnings." }
-        val library = readLibrary(context)
+        val library = readLibrary(context, identities).songs
         val keys = buildSet {
             favorites.forEach { add(it.songKey) }; tracks.forEach { add(it.songKey) }
             lyrics.forEach { add(it.songKey) }; timing.forEach { add(it.songKey) }
             events.forEach { add(it.songKey) }; recent.forEach { add(it.key) }
             memories.forEach { add(it.songKey) }
+            corrections.forEach { add(it.originalKey) }
         }
         val matched = keys.count { it in library }
         Preview(Data(favorites, playlists, tracks, lyrics, timing, events, recent,
-            settings.bool("autoFetchLyrics"), settings.bool("keepLyricsScreenAwake"), searches, memories),
+            settings.bool("autoFetchLyrics"), settings.bool("keepLyricsScreenAwake"), searches, memories, corrections, identities),
             counts, matched, keys.size - matched, warnings)
     }
 
-    private fun readLibrary(context: Context): Map<String, LocalSong> = try {
-        LocalSongReader.read(context).associateBy { it.stableKey }
-    } catch (_: SecurityException) { emptyMap() }
+    private data class RestoreLibrary(val songs: Map<String, LocalSong>, val conflicts: Set<String>)
+
+    private fun readLibrary(context: Context, incoming: List<SongFileIdentity>): RestoreLibrary {
+        val current = RexyDatabase.create(context).songFileIdentities().all()
+        val known = current.associateBy { it.songKey }
+        val raw = try { LocalSongReader.readRaw(context) } catch (_: SecurityException) { emptyList() }
+        val naturalKeys = raw.mapTo(HashSet()) { it.tagKey }
+        val pending = incoming.filter { it.songKey !in known }
+        val matched = SongFileIdentities.portableMatches(context, raw, pending, current)
+            .mapTo(HashSet()) { it.songKey }
+        val conflicts = incoming.filter { identity ->
+            val local = known[identity.songKey]
+            if (local != null) local.audioDigest != identity.audioDigest
+            else identity.songKey in naturalKeys && identity.songKey !in matched
+        }.mapTo(HashSet()) { it.songKey }
+        val rows = current + pending.filter { it.songKey !in conflicts }
+        val songs = SongFileIdentities.resolve(context, raw, rows)
+            .filter { it.stableKey !in conflicts }.groupBy { it.stableKey }.mapNotNull { (key, entries) ->
+                entries.singleOrNull()?.let { key to it }
+            }.toMap()
+        return RestoreLibrary(songs, conflicts)
+    }
 
     suspend fun restore(context: Context, preview: Preview): Result = withContext(Dispatchers.IO) {
         restoreLock.withLock {
@@ -248,7 +302,7 @@ object RexyBackupRestorer {
                 safety.delete(); throw e
             }
             coroutineContext.ensureActive()
-            val library = readLibrary(app)
+            val library = readLibrary(app, data.identities)
             val db = RexyDatabase.create(app)
             val warnings = mutableListOf<String>()
             // The DB merge is atomic. Complete post-commit preference/publish work
@@ -256,6 +310,7 @@ object RexyBackupRestorer {
             withContext(NonCancellable + Dispatchers.IO) {
                 val result = db.runInTransaction(Callable { merge(db, data, library) })
                 warnings += result.warnings
+                if (data.identities.isNotEmpty()) SongFileIdentities.notifyRestored()
                 try { mergePreferences(app, data, warnings) }
                 catch (e: Exception) { warnings += "Data merged, but some preferences could not be saved. Retry restore if needed." }
                 try { MusicCollections.refreshAfterRestore(app) }
@@ -268,13 +323,29 @@ object RexyBackupRestorer {
         }
     }
 
-    private fun merge(db: RexyDatabase, data: Data, library: Map<String, LocalSong>): Result {
+    private fun merge(db: RexyDatabase, data: Data, resolved: RestoreLibrary): Result {
+        val library = resolved.songs
+        val conflicts = resolved.conflicts
         var added = 0; var existing = 0
         val warnings = mutableListOf<String>()
+        val identityDao = db.songFileIdentities()
+        val knownIdentities = identityDao.all().associateBy { it.songKey }
+        if (conflicts.isNotEmpty()) warnings +=
+            "Records for ${conflicts.size} edited song identities conflict with local files and remain available in the backup."
+        data.identities.filter { it.songKey !in conflicts }.forEach { identity ->
+            val local = knownIdentities[identity.songKey]
+            if (local == null) {
+                val song = library[identity.songKey]
+                identityDao.put(if (song?.mediaPath == null) identity else identity.copy(path = song.mediaPath, tagKey = song.tagKey))
+                added++
+            } else if (local.audioDigest != identity.audioDigest) {
+                warnings += "An edited file identity conflicts with a local file. The local identity was kept."
+            } else existing++
+        }
         val favoriteDao = db.favorites()
         var favoriteOrder = minOf(0L, favoriteDao.readAll().minOfOrNull { it.sortOrder } ?: 0L)
         // Existing favorite order stays intact; imported favorites go below it.
-        data.favorites.sortedByDescending { it.sortOrder }.forEach { entry ->
+        data.favorites.filter { it.songKey !in conflicts }.sortedByDescending { it.sortOrder }.forEach { entry ->
             if (favoriteDao.insert(entry.copy(sortOrder = --favoriteOrder)) != -1L) added++ else existing++
         }
         val playlistDao = db.playlists()
@@ -283,7 +354,7 @@ object RexyBackupRestorer {
             else existing++
         }
         val existingTracks = playlistDao.readAllTracksForBackup().map { it.playlistId to it.songKey }.toHashSet()
-        data.tracks.groupBy { it.playlistId }.forEach { (id, tracks) ->
+        data.tracks.filter { it.songKey !in conflicts }.groupBy { it.playlistId }.forEach { (id, tracks) ->
             var position = playlistDao.highestPosition(id) + 1L
             val inserts = tracks.sortedBy { it.position }.mapNotNull { track ->
                 if (existingTracks.add(id to track.songKey)) { added++; track.copy(position = position++) }
@@ -291,13 +362,20 @@ object RexyBackupRestorer {
             }
             if (inserts.isNotEmpty()) playlistDao.insertTracks(inserts)
         }
-        data.lyrics.forEach { if (db.lyrics().insert(it) != -1L) added++ else existing++ }
-        data.timing.forEach { if (db.lyricsTiming().insert(it) != -1L) added++ else existing++ }
-        data.memories.forEach { if (db.memories().insert(it) != -1L) added++ else existing++ }
+        data.lyrics.filter { it.songKey !in conflicts }.forEach { if (db.lyrics().insert(it) != -1L) added++ else existing++ }
+        val metadata = db.musicMetadata()
+        data.corrections.filter { it.originalKey !in conflicts }.forEach {
+            if (metadata.correction(it.originalKey) == null) {
+                metadata.putCorrection(it)
+                added++
+            } else existing++
+        }
+        data.timing.filter { it.songKey !in conflicts }.forEach { if (db.lyricsTiming().insert(it) != -1L) added++ else existing++ }
+        data.memories.filter { it.songKey !in conflicts }.forEach { if (db.memories().insert(it) != -1L) added++ else existing++ }
         // V1 has no portable event ID. Use the full event tuple with multiplicity:
         // importing an identical backup twice does not double listening history.
         val available = db.playEvents().readAllForBackup().groupingBy { it.copy(id = 0L) }.eachCount().toMutableMap()
-        data.events.forEach { event ->
+        data.events.filter { it.songKey !in conflicts }.forEach { event ->
             val count = available[event] ?: 0
             if (count > 0) { available[event] = count - 1; existing++ }
             else { db.playEvents().insert(event); added++ }
@@ -316,7 +394,7 @@ object RexyBackupRestorer {
         var recentOrder = minOf(0L, current.minOfOrNull { it.sortOrder } ?: 0L)
         var slots = (20 - current.size).coerceAtLeast(0)
         var skipped = 0
-        data.recent.forEach { s ->
+        data.recent.filter { it.key !in conflicts }.forEach { s ->
             if (!known.add(s.key)) existing++
             else if (slots == 0) { skipped++ }
             else {

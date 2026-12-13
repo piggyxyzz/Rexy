@@ -1,11 +1,19 @@
 package com.rex.rexy.ui.navigation
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.compositionLocalOf
+import com.rex.rexy.ui.theme.RexyColors
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Shared geometry for the floating navigation, mini-player and scrolling content. */
 internal object RexyBottomChrome {
+    fun navigationShadow(colors: ColorScheme): Dp =
+        if (colors.background == RexyColors.LightBackground) 6.dp else 8.dp
+
+    fun miniPlayerShadow(colors: ColorScheme): Dp =
+        if (colors.background == RexyColors.LightBackground) 10.dp else 14.dp
+
     val navigationOuterPadding = 12.dp
     val navigationInnerPadding = 6.dp
     val navigationTabHeight = 48.dp

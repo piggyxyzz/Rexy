@@ -56,23 +56,36 @@ object LyricsTimingStore {
         }
     }
 
-    suspend fun load(context: Context, song: LocalSong): Int = withContext(Dispatchers.IO) {
+    suspend fun load(context: Context, song: LocalSong): LyricsTimingEntry? = withContext(Dispatchers.IO) {
         mutex.withLock {
             val db = RexyDatabase.create(context)
             migrate(context, db)
-            val key = canonical(context, song)?.stableKey ?: return@withLock 0
-            db.lyricsTiming().find(key)?.offsetMs?.coerceIn(-5000, 5000) ?: 0
+            val key = canonical(context, song)?.stableKey ?: return@withLock null
+            db.lyricsTiming().find(key)
         }
     }
 
-    suspend fun save(context: Context, song: LocalSong, offsetMs: Int) = withContext(Dispatchers.IO) {
+    suspend fun save(context: Context, song: LocalSong, offsetMs: Int) =
+        update(context, song) { it.copy(offsetMs = offsetMs.coerceIn(-5000, 5000)) }
+
+    internal suspend fun saveCalibration(context: Context, song: LocalSong, calibration: LyricsCalibration?) =
+        update(context, song) { it.copy(calibration = calibration) }
+
+    private suspend fun update(
+        context: Context,
+        song: LocalSong,
+        change: (LyricsTimingEntry) -> LyricsTimingEntry
+    ) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val db = RexyDatabase.create(context)
             migrate(context, db)
             val key = canonical(context, song)?.stableKey
                 ?: error("Song unavailable for timing adjustment")
             // Store zero explicitly: reset must survive migration and backup.
-            db.lyricsTiming().put(LyricsTimingEntry(key, offsetMs.coerceIn(-5000, 5000)))
+            db.runInTransaction(Runnable {
+                val dao = db.lyricsTiming()
+                dao.put(change(dao.find(key) ?: LyricsTimingEntry(key, 0)))
+            })
         }
     }
 }

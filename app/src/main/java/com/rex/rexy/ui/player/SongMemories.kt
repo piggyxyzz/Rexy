@@ -30,15 +30,33 @@ import java.util.Date
 internal data class MomentSelection(val positionMs: Long, val lyric: String? = null)
 
 @Composable
-internal fun SongMemoryMenu(
+internal fun NowPlayingMenu(
+    librarySong: LocalSong?,
+    onAdd: (LocalSong) -> Unit,
+    onInformation: () -> Unit,
+    onOpenGroup: (String, String) -> Unit,
     modifier: Modifier,
     panelTint: State<Color>,
     onOpenMemories: () -> Unit,
     onSaveMoment: () -> Unit
 ) {
+    val artist = remember(librarySong) {
+        librarySong?.displayArtist?.takeIf { com.rex.rexy.data.metadata.knownTag(it, "unknown artist") }
+    }
+    val album = remember(librarySong) {
+        librarySong?.takeIf { com.rex.rexy.data.metadata.usefulAlbum(it.displayAlbum) }
+    }
     RexyOverflowMenu("Now Playing options", panelTint, modifier) {
-        RexyPopupItem("Save moment", divider = true, onClick = onSaveMoment)
-        RexyPopupItem("Song memories", onClick = onOpenMemories)
+        RexyPopupItem("Add to playlist", divider = true, enabled = librarySong != null) { librarySong?.let(onAdd) }
+        RexyPopupItem("Save moment", onClick = onSaveMoment)
+        RexyPopupItem("Song memories", divider = true, onClick = onOpenMemories)
+        if (artist != null) RexyPopupItem("Go to artist", divider = album == null) {
+            onOpenGroup("artistTracks", artist)
+        }
+        if (album != null) RexyPopupItem("Go to album", divider = true) {
+            onOpenGroup("albumTracks", album.displayAlbumKey)
+        }
+        RexyPopupItem("Song information", onClick = onInformation)
     }
 }
 
@@ -242,9 +260,9 @@ private fun MemorySongHeader(song: LocalSong) {
             modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(song.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+            Text(song.displayTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(song.artist, style = MaterialTheme.typography.bodySmall,
+            Text(song.displayArtist, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

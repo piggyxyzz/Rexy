@@ -22,3 +22,12 @@ local.properties
 
 # Generated build outputs
 **/build/
+
+# Private credentials and signing keys
+*.jks
+*.keystore
+keystore.properties
+secrets.properties
+.env
+.env.*
+/work-access-test.txt

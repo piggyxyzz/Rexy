@@ -1,0 +1,9 @@
+Rexy uses Kyant0's Android TagLib wrapper, version 1.0.6.
+Copyright notices and license: kyant-taglib-apache-2.0.txt
+Wrapper source: https://github.com/Kyant0/taglib/tree/1.0.6
+
+The wrapper includes TagLib 2.2.1 from the TagLib contributors.
+Rexy distributes the native library under the Mozilla Public License 1.1.
+License: taglib-mpl-1.1.txt
+Source: https://github.com/Kyant0/taglib/tree/1.0.6/src/main/cpp
+Upstream release: https://github.com/taglib/taglib/tree/v2.2.1

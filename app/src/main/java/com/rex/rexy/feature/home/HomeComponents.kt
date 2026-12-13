@@ -243,7 +243,7 @@ fun HomeHistoryRow(
             modifier = Modifier.weight(1f)
         ) {
             Text(
-                text = song.title,
+                text = song.displayTitle,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -253,7 +253,7 @@ fun HomeHistoryRow(
             Spacer(Modifier.height(4.dp))
 
             Text(
-                text = song.artist,
+                text = song.displayArtist,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

@@ -133,7 +133,7 @@ fun RexyBottomBar(
             .padding(horizontal = 20.dp, vertical = RexyBottomChrome.navigationOuterPadding)
             .fillMaxWidth()
             .shadow(
-                elevation = 8.dp,
+                elevation = RexyBottomChrome.navigationShadow(colors),
                 shape = shellShape,
                 clip = false
             )

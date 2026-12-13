@@ -40,6 +40,8 @@ The shared components live in `app/src/main/java/com/rex/rexy/feature/settings/`
 | `RexySwitch` | `RexySwitch.kt` | Canonical switch rendering and animation. Prefer `SettingsToggleRow` for settings. A custom host that uses the switch directly must supply the interaction source, touch target, and accessibility semantics. |
 | `AppearanceOptions` | `AppearanceOptions.kt` | Use for the System, Light, and Dark appearance selector. Pass the selected preference and change callback from the existing appearance flow. |
 
+- Use `SettingsInfoScreen` in `app/src/main/java/com/rex/rexy/feature/settings/SettingsInfoScreen.kt` for Support and About detail pages and keep release notes in sync with the build. Configure `rexySupportUrl` with the project’s real HTTPS support destination to show the Support Rexy row.
+
 ## Detail navigation and search
 
 - Use `RexyCollapsingPage` in `app/src/main/java/com/rex/rexy/ui/navigation/RexyCollapsingPage.kt` for scrollable detail pages that need a large title and pinned back control. Supply the navigation icon, use the provided content padding for the scrolling body, and let the scaffold own the system bar insets and collapse behavior. Settings pages should supply `SettingsBackButton`.
@@ -56,6 +58,7 @@ The shared components live in `app/src/main/java/com/rex/rexy/feature/settings/`
 
 - Use `RexyOverflowMenu` in `app/src/main/java/com/rex/rexy/ui/player/RexyAnimatedPopup.kt` for the circular player overflow, and `RexyAnimatedPopup` with `rememberRexyPopupState` for contextual anchors. Compose actions with `RexyPopupItem` to reuse spacing, separators, typography, and dismissal behavior. Supply the player’s `panelTint`.
 - Use `RexyPlayerSheet` in `app/src/main/java/com/rex/rexy/ui/player/RexyPlayerSheet.kt` for bottom-aligned player forms and lists. Supply the player’s `panelTint`, keep scrollable content in the body slot, and put primary actions in the footer. Use its close callback to preserve the dismissal animation. The sheet handles system bars, keyboard insets, scrim, and motion.
+- Use `RexySheetContent` in the same file for transitions between body or footer states inside one sheet. Enable the shared header close control and scroll-aware drag on sheets that support direct dismissal. Use `onBackRequest` for in-sheet navigation.
 
 ### Comment conventions
 - Prefer self-explanatory code over comments.
@@ -71,6 +74,7 @@ The shared components live in `app/src/main/java/com/rex/rexy/feature/settings/`
 - Use `RexyFloatingButton` in `app/src/main/java/com/rex/rexy/ui/components/RexyFloatingButton.kt` for standalone circular controls over scrolling content and headers.
 - Use `LibrarySortMenu` and `rememberLibrarySort` in `app/src/main/java/com/rex/rexy/feature/library/LibrarySortMenu.kt` for animated Library sorting. Supply the options supported by the collection and a stable screen key.
 - Use the name, confirmation, and song picker sheets in `app/src/main/java/com/rex/rexy/feature/library/PlaylistSheets.kt` for playlist management. Close the sheet after a successful save so it can animate out.
+- Use `PlaylistDestinationRow` in `app/src/main/java/com/rex/rexy/feature/library/PlaylistsPage.kt` for playlist navigation and destination selection, with the playlist cover and optional membership status.
 
 ## Rexy reactions
 

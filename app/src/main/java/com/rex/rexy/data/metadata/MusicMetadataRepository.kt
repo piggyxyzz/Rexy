@@ -1,6 +1,7 @@
 package com.rex.rexy.data.metadata
 
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.SongKey
 import com.rex.rexy.data.local.stableKey
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -11,6 +12,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -19,26 +21,57 @@ import kotlinx.coroutines.withContext
 internal class MusicMetadataRepository(
     private val dao: MusicMetadataDao,
     private val identify: suspend (MetadataQuery) -> MusicMetadata? = MusicBrainzClient()::identify,
-    private val now: () -> Long = System::currentTimeMillis
+    private val now: () -> Long = System::currentTimeMillis,
+    private val client: MusicBrainzClient = MusicBrainzClient()
 ) {
     fun observeLibrary(library: Flow<List<LocalSong>?>): Flow<List<LocalSong>?> = combine(
         library,
-        dao.observeMatches().distinctUntilChanged().map { rows -> rows.associate { it.songKey to it.metadata() } }
+        dao.observeMatches().distinctUntilChanged().map { rows -> rows.associateBy { it.songKey } }
+            .catch { emit(emptyMap()) },
+        dao.observeCorrections().distinctUntilChanged().map { rows -> rows.associateBy { it.originalKey } }
             .catch { emit(emptyMap()) }
-    ) { songs, metadata ->
-        if (metadata.isEmpty()) songs else songs?.map { song ->
-            val match = metadata[song.stableKey]
-            if (match == null) song else song.copy(enrichedMetadata = match)
+    ) { songs, matches, corrections ->
+        if (matches.isEmpty() && corrections.isEmpty()) songs else songs?.map { song ->
+            val metadata = matches[song.metadataKey]?.metadata()
+            val draft = corrections[song.stableKey]
+            if (metadata == null && draft == null) song else song.copy(enrichedMetadata = metadata, correction = draft)
         }
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    suspend fun candidates(query: MetadataQuery): List<MusicBrainzRecording> = withContext(Dispatchers.IO) {
+        require(knownTag(query.title, "unknown title") && query.title.length <= 200 &&
+            query.artist != null && knownTag(query.artist, "unknown artist") && query.artist.length <= 200 &&
+            query.durationMs in 1..21_600_000)
+        val result = client.search(query)
+        val title = SongKey.normalize(query.title)
+        val artist = SongKey.normalize(query.artist)
+        result.recordings.sortedWith(compareByDescending<MusicBrainzRecording> {
+            SongKey.normalize(it.title) == title
+        }.thenByDescending { SongKey.normalize(it.artist) == artist }
+            .thenBy { kotlin.math.abs(it.durationMs - query.durationMs) })
+    }
+
+    suspend fun enrichWhenEnabled(
+        songs: List<LocalSong>,
+        enabled: Flow<Boolean>,
+        beforeLookup: suspend () -> Unit = {}
+    ) {
+        enabled.distinctUntilChanged().collectLatest { allowed ->
+            if (allowed && songs.isNotEmpty()) {
+                beforeLookup()
+                enrich(songs)
+            }
+        }
+    }
 
     suspend fun enrich(songs: List<LocalSong>) = withContext(Dispatchers.IO) {
         val statuses = dao.statuses().associateBy { it.songKey }.toMutableMap()
         val job = currentCoroutineContext()
         val requests = songs.asSequence().mapNotNull { song ->
             job.ensureActive()
-            val key = song.stableKey
-            if (statuses[key]?.recordingId != null) null else MetadataQuery.from(song)?.let { key to it }
+            val key = song.metadataKey
+            if (statuses[key]?.recordingId != null) null
+            else MetadataQuery.from(song)?.let { key to it }
         }.distinctBy { it.first }.toList()
         if (requests.isEmpty()) return@withContext
         while (true) {

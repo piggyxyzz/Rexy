@@ -93,6 +93,7 @@ internal fun RexyCircularPlayerButton(
     modifier: Modifier = Modifier,
     faceVisible: () -> Boolean = { true },
     overlay: @Composable () -> Unit = {},
+    enabled: Boolean = true,
     icon: @Composable () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -105,7 +106,7 @@ internal fun RexyCircularPlayerButton(
     )
     Box(
         modifier.size(48.dp).semantics { contentDescription = description }
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
@@ -159,8 +160,8 @@ internal fun RexyAnimatedPopup(
 
 internal class RexyPopupActions(private val state: RexyPopupState) {
     @Composable
-    fun RexyPopupItem(label: String, divider: Boolean = false, onClick: () -> Unit) {
-        RexyPopupItem(divider = divider, text = {
+    fun RexyPopupItem(label: String, divider: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+        RexyPopupItem(divider = divider, enabled = enabled, text = {
             Text(label, fontFamily = RexyFontFamily, fontWeight = FontWeight.Medium, fontSize = 15.sp)
         }, onClick = onClick)
     }

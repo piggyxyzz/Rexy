@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.navigation.RexyBottomChrome
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -62,7 +63,7 @@ fun RexyMiniPlayer(
             1.dp,
             colors.outline.copy(alpha = 0.7f)
         ),
-        shadowElevation = 14.dp
+        shadowElevation = RexyBottomChrome.miniPlayerShadow(colors)
     ) {
         Column {
             Row(
@@ -87,7 +88,7 @@ fun RexyMiniPlayer(
                 ) { displayedSong ->
                     Column {
                         Text(
-                            text = displayedSong.title,
+                            text = displayedSong.displayTitle,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -95,7 +96,7 @@ fun RexyMiniPlayer(
                         )
 
                         Text(
-                            text = displayedSong.artist,
+                            text = displayedSong.displayArtist,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                             maxLines = 1,

@@ -1,6 +1,8 @@
 package com.rex.rexy.feature.library
 
 import android.net.Uri
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
@@ -90,6 +92,43 @@ class PlaylistCohesionTest {
             )
         } finally {
             runBlocking { PlaylistStore.delete(context, id) }
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun destinationRowsShowMembershipAndCreationReturnsToTheList() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val song = LocalSong(400, "A playlist fixture", "Fixture artist", 6000, Uri.EMPTY)
+        val included = runBlocking { PlaylistStore.create(context, "Already contains fixture", song) }
+        val target = runBlocking { PlaylistStore.create(context, "Destination fixture") }
+        val visible = mutableStateOf(true)
+        try {
+            compose.setContent {
+                RexyTheme(darkTheme = false) {
+                    if (visible.value) AddToPlaylistSheet(song, listOf(song),
+                        rememberUpdatedState(MaterialTheme.colorScheme.surface)) { visible.value = false }
+                }
+            }
+            val alreadyAdded = hasText("Already contains fixture") and hasText("Already added")
+            compose.waitUntilExactlyOneExists(alreadyAdded, 5000)
+            compose.onNode(alreadyAdded).assertIsNotEnabled()
+            compose.onNode(hasText("New playlist") and hasClickAction()).performClick()
+            val name = compose.onNode(hasSetTextAction()).assertIsFocused()
+            name.performTextInput("Retained name")
+            compose.onNode(hasText("Back") and hasClickAction()).performClick()
+            compose.onNode(hasText("New playlist") and hasClickAction()).performClick()
+            name.assertTextContains("Retained name")
+            compose.onNode(hasText("Back") and hasClickAction()).performClick()
+            compose.onNodeWithText("Destination fixture").performClick()
+            compose.waitUntil(5000) { !visible.value }
+            assertEquals(listOf(song.title), runBlocking {
+                PlaylistStore.observeTracks(context, target).first().map { it.title }
+            })
+        } finally {
+            runBlocking {
+                PlaylistStore.delete(context, included)
+                PlaylistStore.delete(context, target)
+            }
         }
     }
 }

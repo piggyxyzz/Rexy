@@ -11,10 +11,11 @@ import java.util.Locale
  * anything that must outlive them (listening history, and later favorites,
  * lyrics and playlists) should be keyed by this instead.
  *
- * The key is derived from tags only: title, artist, album and duration
+ * The original key is derived from title, artist, album and duration
  * (rounded to the second). Case, spacing and Unicode form are ignored, so
  * "Café " and "cafe\u0301" match. Known limitation: untagged files that
- * share a duration collide, because their tags are all placeholders.
+ * share a duration collide because their tags are all placeholders. Rexy keeps
+ * the original identity when a confirmed file edit changes those tags.
  */
 object SongKey {
 

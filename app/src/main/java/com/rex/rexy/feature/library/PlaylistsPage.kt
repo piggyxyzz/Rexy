@@ -92,18 +92,10 @@ internal fun PlaylistsPage(
             }
         }
         items(ordered, key = { it.id }) { playlist ->
-            Row(
-                modifier = Modifier.fillMaxWidth().animateItem().clip(RoundedCornerShape(12.dp))
-                    .clickable { onOpen(playlist.id) }.padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            PlaylistDestinationRow(
+                playlist, covers[playlist.id].orEmpty(), Modifier.animateItem(),
+                onClick = { onOpen(playlist.id) }
             ) {
-                PlaylistCover(covers[playlist.id].orEmpty(), Modifier.size(56.dp), 24.dp)
-                Column(Modifier.weight(1f)) {
-                    Text(playlist.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(libraryCount(playlist.songCount, "song"), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
                 LibraryGlyph("chevron", MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp))
             }
         }
@@ -317,7 +309,7 @@ internal fun PlaylistTracksPage(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                RexyOverflowMenu("Options for ${track.title}", panelTint) {
+                RexyOverflowMenu("Options for ${song?.displayTitle ?: track.title}", panelTint) {
                     RexyPopupItem(enabled = !busy, text = { Text("Remove from playlist") }) {
                         removeKey = track.songKey
                     }
@@ -346,7 +338,7 @@ internal fun PlaylistTracksPage(
         }
     }
     removeKey?.let { key ->
-        PlaylistConfirmSheet("Remove from playlist?", tracks.firstOrNull { it.songKey == key }?.title.orEmpty(),
+        PlaylistConfirmSheet("Remove from playlist?", libraryByKey[key]?.displayTitle ?: tracks.firstOrNull { it.songKey == key }?.title.orEmpty(),
             "Remove", busy, sheetError, ::dismissSheet) { close ->
             perform(close) { PlaylistStore.remove(context, playlistId, key) }
         }
@@ -373,6 +365,33 @@ private fun PlaylistEmptyState(message: String) {
 }
 
 @Composable
+internal fun PlaylistDestinationRow(
+    playlist: PlaylistSummary,
+    cover: List<LocalSong>,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    status: String? = null,
+    onClick: () -> Unit,
+    trailing: @Composable () -> Unit = {}
+) {
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        PlaylistCover(cover, Modifier.size(56.dp), 24.dp)
+        Column(Modifier.weight(1f)) {
+            Text(playlist.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(status ?: libraryCount(playlist.songCount, "song"), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        trailing()
+    }
+}
+
+@Composable
 private fun PlaylistCover(songs: List<LocalSong>, modifier: Modifier, iconSize: Dp) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(16.dp)
@@ -391,7 +410,7 @@ private fun PlaylistCover(songs: List<LocalSong>, modifier: Modifier, iconSize: 
                     val source = LocalArtworkReader.Source(song.uri, song.artworkRevision)
                     LocalArtworkReader.load(context, source, tier) != null
                 }
-                .distinctBy { it.album to it.artist }
+                .distinctBy { it.displayAlbum to it.displayArtist }
         }
         when {
             tiles.isEmpty() -> LibraryGlyph("playlist", colors.onSurfaceVariant, Modifier.size(iconSize))

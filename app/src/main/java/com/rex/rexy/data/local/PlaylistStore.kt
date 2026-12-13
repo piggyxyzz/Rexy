@@ -9,17 +9,22 @@ object PlaylistStore {
     fun observe(context: Context) = RexyDatabase.create(context).playlists().observePlaylists()
     fun observeTracks(context: Context, id: String) = RexyDatabase.create(context).playlists().observeTracks(id)
 
+    internal fun observeContaining(context: Context, song: LocalSong) =
+        RexyDatabase.create(context).playlists().observeContaining(song.stableKey)
+
     fun observeCoverTracks(context: Context) = RexyDatabase.create(context).playlists().observeCoverTracks()
 
     private fun validName(name: String): String = name.trim().also {
         require(it.isNotEmpty() && it.length <= 80) { "Enter a name of 1–80 characters." }
     }
 
-    suspend fun create(context: Context, name: String): String = withContext(Dispatchers.IO) {
+    suspend fun create(context: Context, name: String, firstSong: LocalSong? = null): String = withContext(Dispatchers.IO) {
         val id = UUID.randomUUID().toString()
-        RexyDatabase.create(context).playlists().insertPlaylist(
-            PlaylistEntry(id, validName(name), System.currentTimeMillis())
-        )
+        val db = RexyDatabase.create(context)
+        db.runInTransaction(Runnable {
+            db.playlists().insertPlaylist(PlaylistEntry(id, validName(name), System.currentTimeMillis()))
+            firstSong?.let { db.playlists().insertTracks(listOf(it.track(id, 0))) }
+        })
         id
     }
 
@@ -31,6 +36,9 @@ object PlaylistStore {
         RexyDatabase.create(context).playlists().delete(id)
     }
 
+    private fun LocalSong.track(id: String, position: Long) =
+        PlaylistTrack(id, stableKey, title, artist, album, durationMs, position)
+
     // Only complete library songs should be passed here, never partial player metadata.
     suspend fun add(context: Context, id: String, songs: List<LocalSong>) = withContext(Dispatchers.IO) {
         val db = RexyDatabase.create(context)
@@ -40,8 +48,7 @@ object PlaylistStore {
             check(dao.find(id) != null) { "Playlist no longer exists." }
             val start = dao.highestPosition(id) + 1L
             dao.insertTracks(entries.mapIndexed { index, song ->
-                PlaylistTrack(id, song.stableKey, song.title, song.artist,
-                    song.album, song.durationMs, start + index)
+                song.track(id, start + index)
             })
         })
     }

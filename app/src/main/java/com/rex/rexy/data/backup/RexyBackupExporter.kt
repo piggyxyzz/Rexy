@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.JsonReader
 import android.util.JsonWriter
 import com.rex.rexy.data.local.*
+import com.rex.rexy.data.metadata.audioDigest
 import com.rex.rexy.data.lyrics.LyricsRepository
 import com.rex.rexy.data.lyrics.LyricsTimingStore
 import com.rex.rexy.data.settings.RexySettings
@@ -23,7 +24,7 @@ import kotlin.coroutines.coroutineContext
 /** Versioned interchange format, deliberately independent of Room's schema. */
 object RexyBackupExporter {
     const val FORMAT = "rexy-backup"
-    const val VERSION = 3
+    const val VERSION = 6
 
     data class Result(val bytes: Long, val warnings: List<String>)
 
@@ -36,6 +37,8 @@ object RexyBackupExporter {
         val events: List<PlayEvent>,
         val recent: List<MusicCollectionEntry>,
         val memories: List<SongMemory>,
+        val corrections: List<com.rex.rexy.data.metadata.MetadataCorrection>,
+        val identities: List<SongFileIdentity>,
         val timingMigrationComplete: Boolean
     )
 
@@ -58,11 +61,14 @@ object RexyBackupExporter {
                 db.playEvents().readAllForBackup(),
                 db.collections().readCollection("history"),
                 db.memories().readAll(),
+                db.musicMetadata().corrections(),
+                db.songFileIdentities().all(),
                 db.collections().importCount("lyrics-timing:stable-key-v1") > 0
             )
         })
         val warnings = mutableListOf<String>()
         val library = try { LocalSongReader.read(app) } catch (_: SecurityException) { emptyList() }
+        val byKey = library.groupBy { it.stableKey }
         val byUri = library.associateBy { it.uri.toString() }
         val recent = snapshot.recent.map { entry ->
             val song = byUri[entry.uri]?.takeIf {
@@ -70,8 +76,28 @@ object RexyBackupExporter {
                     SongKey.normalize(it.artist) == SongKey.normalize(entry.artist) &&
                     (entry.durationMs <= 0L || kotlin.math.abs(it.durationMs - entry.durationMs) <= 1000L)
             }
-            song ?: entry.toLocalSong()
+            song ?: byKey[entry.toLocalSong().stableKey]?.singleOrNull() ?: entry.toLocalSong()
         }.distinctBy { it.stableKey }
+        val keysWithData = buildSet {
+            snapshot.favorites.forEach { add(it.songKey) }
+            snapshot.tracks.forEach { add(it.songKey) }
+            snapshot.lyrics.forEach { add(it.songKey) }
+            snapshot.timing.forEach { add(it.songKey) }
+            snapshot.events.forEach { add(it.songKey) }
+            snapshot.memories.forEach { add(it.songKey) }
+            recent.forEach { add(it.stableKey) }
+        }
+        val mappedKeys = snapshot.identities.mapTo(HashSet()) { it.songKey }
+        val collisionAliases = library.filter {
+            it.persistentKey != null && it.stableKey in keysWithData && it.stableKey !in mappedKeys
+        }.mapNotNull { song ->
+            coroutineContext.ensureActive()
+            val digest = runCatching { audioDigest(app, song.uri) }.getOrNull()
+            digest?.let { SongFileIdentity(song.stableKey, "", song.tagKey, it) }
+        }
+        val identities = snapshot.identities.map { identity ->
+            byKey[identity.songKey]?.singleOrNull()?.let { identity.copy(tagKey = it.tagKey) } ?: identity
+        } + collisionAliases
         if (!snapshot.timingMigrationComplete) {
             warnings += "Some legacy timing offsets could not be migrated. Their original preferences remain on this device."
         }
@@ -101,6 +127,8 @@ object RexyBackupExporter {
                 "lyricsTiming" to snapshot.timing.size,
                 "playEvents" to snapshot.events.size,
                 "recentSongs" to recent.size,
+                "metadataCorrections" to snapshot.corrections.size,
+                "songFileIdentities" to identities.size,
                 "songMemories" to snapshot.memories.size
             )
             JsonWriter(temp.outputStream().bufferedWriter(Charsets.UTF_8)).use { w ->
@@ -136,9 +164,32 @@ object RexyBackupExporter {
                     name("isSynced").value(entry.isSynced)
                     name("legacyUri").value(entry.legacyUri)
                 }
+                w.array("metadataCorrections", snapshot.corrections) { correction ->
+                    name("songKey").value(correction.originalKey)
+                    name("title").value(correction.correctedTitle)
+                    name("artist").value(correction.correctedArtist)
+                    name("album").value(correction.correctedAlbum)
+                    name("recording").value(correction.selectedRecording)
+                    name("artists").value(correction.selectedArtists)
+                }
+                w.array("songFileIdentities", identities) { identity ->
+                    name("songKey").value(identity.songKey)
+                    name("tagKey").value(identity.tagKey)
+                    name("audioDigest").value(identity.audioDigest)
+                }
                 w.array("lyricsTiming", snapshot.timing) { entry ->
                     name("songKey").value(entry.songKey)
                     name("offsetMs").value(entry.offsetMs.toLong())
+                    entry.calibration?.let { marks ->
+                        name("calibration").beginObject()
+                        name("fingerprint").value(marks.fingerprint)
+                        name("firstLineMs").value(marks.firstLineMs)
+                        name("firstVoiceMs").value(marks.firstVoiceMs)
+                        name("lastLineMs").value(marks.lastLineMs)
+                        name("lastVoiceMs").value(marks.lastVoiceMs)
+                        name("offsetAtMarkMs").value(marks.offsetAtMarkMs.toLong())
+                        endObject()
+                    }
                 }
                 w.array("playEvents", snapshot.events) { entry ->
                     // Local auto-increment IDs are not portable identities.

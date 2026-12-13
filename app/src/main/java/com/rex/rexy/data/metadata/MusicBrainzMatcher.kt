@@ -62,13 +62,31 @@ internal fun matchMusicBrainz(
         return null
     }
 
-    val recording = winner.recording
+    return winner.recording.toMetadata(album)
+}
+
+internal fun MusicBrainzRecording.toMetadata(album: String?): MusicMetadata {
+    val recording = this
     val release = selectRelease(recording.releases, album)
     return MusicMetadata(
         recording.id, recording.title, recording.artist, recording.artistIds,
         release?.title, release?.groupId, release?.id,
         if (release != null) release.year else releaseYear(recording.firstReleaseDate)
     )
+}
+
+internal fun MusicBrainzRecording.editChoices(album: String?): List<MusicMetadata> {
+    val hint = album?.takeIf(::usefulAlbum)?.let(SongKey::normalize)
+    val preferred = toMetadata(hint).takeIf { it.album != null } ?: toMetadata(null)
+    val alternatives = releases.filter { it.official && usefulAlbum(it.title) }
+        .groupBy { SongKey.normalize(it.title) }.values.mapNotNull { editions ->
+            val groups = editions.map { it.groupId ?: it.id }.distinct()
+            if (groups.size != 1) return@mapNotNull null
+            val release = editions.first()
+            MusicMetadata(id, title, artist, artistIds, release.title, release.groupId,
+                editions.distinctBy { it.id }.singleOrNull()?.id, editions.mapNotNull { releaseYear(it.date) }.minOrNull())
+        }
+    return (listOf(preferred) + alternatives).distinctBy { it.album?.let(SongKey::normalize) }.take(5)
 }
 
 private data class MatchCandidate(val recording: MusicBrainzRecording, val distance: Long, val albumMatch: Boolean)

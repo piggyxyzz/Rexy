@@ -26,30 +26,36 @@ object LocalSongReader {
         MediaStore.Audio.Media.DURATION,
         MediaStore.Audio.Media.ALBUM,
         MediaStore.Audio.Media.ALBUM_ID,
-        MediaStore.Audio.Media.DATE_ADDED
-    ) + artworkRevisionColumns
+        MediaStore.Audio.Media.DATE_ADDED,
+        MediaStore.Audio.Media.DATA
+    ) + artworkRevisionColumns + if (android.os.Build.VERSION.SDK_INT >= 29) {
+        arrayOf(MediaStore.MediaColumns.VOLUME_NAME)
+    } else emptyArray()
 
     fun read(context: Context): List<LocalSong> {
-        return query(
+        return SongFileIdentities.resolve(context, readRaw(context))
+    }
+
+    internal fun readRaw(context: Context): List<LocalSong> = query(
             context = context,
             selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0",
             selectionArgs = null,
             sortOrder =
                 "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
         )
-    }
 
     /**
      * One song by MediaStore id, with the same tag cleanup as [read] so a
      * [stableKey] computed here matches the one computed for the library.
      */
     fun readById(context: Context, id: Long): LocalSong? {
-        return query(
+        val raw = query(
             context = context,
             selection = "${MediaStore.Audio.Media._ID} = ?",
             selectionArgs = arrayOf(id.toString()),
             sortOrder = null
-        ).firstOrNull()
+        ).firstOrNull() ?: return null
+        return SongFileIdentities.resolveOne(context, raw)
     }
 
     private fun query(
@@ -126,7 +132,10 @@ object LocalSongReader {
                             ?: "Unknown album",
                         albumId = cursor.getLong(albumIdColumn),
                         artworkRevision = cursor.artworkRevision(artworkVersion),
-                        dateAddedSeconds = cursor.getLong(dateAddedColumn)
+                        dateAddedSeconds = cursor.getLong(dateAddedColumn),
+                        mediaPath = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)),
+                        mediaVolume = cursor.getColumnIndex(MediaStore.MediaColumns.VOLUME_NAME)
+                            .takeIf { it >= 0 }?.let(cursor::getString)
                     )
                 )
             }

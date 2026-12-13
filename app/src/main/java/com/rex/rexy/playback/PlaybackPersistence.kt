@@ -3,12 +3,16 @@ package com.rex.rexy.playback
 import android.content.Context
 import android.util.Log
 import com.rex.rexy.data.local.LegacyImport
+import com.rex.rexy.data.local.LocalSongReader
+import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.PlaybackCheckpoint
 import com.rex.rexy.data.local.PlaybackQueueEntry
 import com.rex.rexy.data.local.RexyDatabase
 import org.json.JSONArray
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+
+internal const val PLAYBACK_SONG_KEY = "rexy.playback.songKey"
 
 internal data class SavedPlayback(
     val queue: List<PlaybackQueueEntry>,
@@ -50,7 +54,22 @@ internal object PlaybackPersistence {
                             (checkpoint?.positionMs ?: 0L).coerceAtLeast(0L)
                         )
                     }
-                }).also { committed = it }
+                }).also { committed = it }.let { saved ->
+                    val tracked = saved.queue.filter { it.songKey != null }
+                    if (tracked.isEmpty()) saved else {
+                        val library = try {
+                            LocalSongReader.read(app).groupBy { it.stableKey }
+                        } catch (_: SecurityException) {
+                            emptyMap()
+                        }
+                        saved.copy(queue = saved.queue.map { entry ->
+                            val key = entry.songKey ?: return@map entry
+                            val song = library[key]?.singleOrNull() ?: return@map entry.copy(uri = "rexy://song/$key")
+                            entry.copy(mediaId = song.id.toString(), uri = song.uri.toString(),
+                                title = song.title, artist = song.artist)
+                        })
+                    }
+                }
             } catch (e: Exception) {
                 committed = null
                 Log.e(TAG, "Unable to restore playback", e)
@@ -79,7 +98,16 @@ internal object PlaybackPersistence {
                         val changed = snapshot.queue.filterIndexed { index, entry ->
                             previous.queue.getOrNull(index) != entry
                         }
-                        if (changed.isNotEmpty()) dao.putQueue(changed)
+                        if (changed.isNotEmpty()) {
+                            val annotated = dao.readQueue().filter { it.songKey != null }
+                                .associateBy { Triple(it.uri, it.title, it.artist) }
+                            dao.putQueue(changed.map { entry ->
+                                if (entry.songKey != null) entry else {
+                                    val key = annotated[Triple(entry.uri, entry.title, entry.artist)]?.songKey
+                                    entry.copy(songKey = key)
+                                }
+                            })
+                        }
                         if (snapshot.queue.size < previous.queue.size) {
                             dao.removeTail(snapshot.queue.size)
                         }

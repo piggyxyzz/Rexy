@@ -55,6 +55,9 @@ interface PlaylistDao {
     @Query("SELECT p.id, p.name, p.createdAtMs, COUNT(t.songKey) AS songCount FROM playlists p LEFT JOIN playlist_tracks t ON p.id = t.playlistId GROUP BY p.id ORDER BY p.createdAtMs DESC, p.id ASC")
     fun observePlaylists(): Flow<List<PlaylistSummary>>
 
+    @Query("SELECT playlistId FROM playlist_tracks WHERE songKey = :songKey")
+    fun observeContaining(songKey: String): Flow<List<String>>
+
     @Query("SELECT * FROM playlist_tracks WHERE playlistId = :id ORDER BY position ASC, songKey ASC")
     fun observeTracks(id: String): Flow<List<PlaylistTrack>>
 

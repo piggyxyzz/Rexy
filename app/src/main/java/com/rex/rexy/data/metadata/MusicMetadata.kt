@@ -53,10 +53,47 @@ data class MusicMetadataEntry(
 
 data class MusicMetadataStatus(val songKey: String, val recordingId: String?, val retryAtMs: Long)
 
+private val originalKeyPattern = Regex("[0-9a-f]{24}")
+
+@Entity(tableName = "metadata_corrections")
+data class MetadataCorrection(
+    @PrimaryKey val originalKey: String,
+    val correctedTitle: String,
+    val correctedArtist: String,
+    val correctedAlbum: String?,
+    val selectedRecording: String? = null,
+    val selectedArtists: String? = null
+) {
+    init {
+        require(originalKey.matches(originalKeyPattern))
+        require(listOfNotNull(correctedTitle, correctedArtist, correctedAlbum).all {
+            it.isNotBlank() && it.length <= 200 && it.none(Char::isISOControl)
+        })
+        require((selectedRecording == null && selectedArtists == null) ||
+            (selectedRecording != null && MUSICBRAINZ_ID.matches(selectedRecording) &&
+                !selectedArtists.isNullOrEmpty() && selectedArtists.length <= 4096 && selectedArtists.split(',').all(MUSICBRAINZ_ID::matches)))
+    }
+}
+
 @Dao
 interface MusicMetadataDao {
     @Query("SELECT * FROM music_metadata WHERE recordingId IS NOT NULL")
     fun observeMatches(): Flow<List<MusicMetadataEntry>>
+
+    @Query("SELECT * FROM metadata_corrections ORDER BY originalKey")
+    fun corrections(): List<MetadataCorrection>
+
+    @Query("SELECT * FROM metadata_corrections WHERE originalKey = :key")
+    fun correction(key: String): MetadataCorrection?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun putCorrection(value: MetadataCorrection)
+
+    @Query("DELETE FROM music_metadata WHERE songKey = :key")
+    fun invalidate(key: String)
+
+    @Query("SELECT * FROM metadata_corrections")
+    fun observeCorrections(): Flow<List<MetadataCorrection>>
 
     @Query("SELECT songKey, recordingId, retryAtMs FROM music_metadata")
     suspend fun statuses(): List<MusicMetadataStatus>
