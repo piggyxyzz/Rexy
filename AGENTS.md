@@ -39,6 +39,7 @@ The shared components live in `app/src/main/java/com/rex/rexy/feature/settings/`
 | `SettingsBackButton` | `SettingsComponents.kt` | Use for Settings back navigation. Pass the destination's existing back action and enabled state. |
 | `RexySwitch` | `RexySwitch.kt` | Canonical switch rendering and animation. Prefer `SettingsToggleRow` for settings. A custom host that uses the switch directly must supply the interaction source, touch target, and accessibility semantics. |
 | `AppearanceOptions` | `AppearanceOptions.kt` | Use for the System, Light, and Dark appearance selector. Pass the selected preference and change callback from the existing appearance flow. |
+| `SettingsPreviewOptions` | `AppearanceOptions.kt` | Use for mutually exclusive Settings options with previews. It provides the selectable cards, selection animation, and radio semantics. |
 
 - Use `SettingsInfoScreen` in `app/src/main/java/com/rex/rexy/feature/settings/SettingsInfoScreen.kt` for Support and About detail pages and keep release notes in sync with the build. Configure `rexySupportUrl` with the project’s real HTTPS support destination to show the Support Rexy row.
 

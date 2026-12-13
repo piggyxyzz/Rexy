@@ -1,5 +1,9 @@
 package com.rex.rexy.feature.settings
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +23,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,6 +32,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.Role
@@ -37,51 +43,73 @@ import com.rex.rexy.ui.theme.LightColorScheme
 
 @Composable
 internal fun AppearanceOptions(selected: Appearance, onSelect: (Appearance) -> Unit) {
+    SettingsPreviewOptions(Appearance.entries, selected, { it.name }, onSelect) { option ->
+        Canvas(Modifier.fillMaxWidth().aspectRatio(1.3f).clip(RoundedCornerShape(8.dp))) {
+            when (option) {
+                Appearance.System -> {
+                    drawInterface(LightColorScheme)
+                    clipRect(left = size.width / 2f) { drawInterface(DarkColorScheme) }
+                }
+                Appearance.Light -> drawInterface(LightColorScheme)
+                Appearance.Dark -> drawInterface(DarkColorScheme)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun <T> SettingsPreviewOptions(
+    options: List<T>,
+    selected: T?,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+    enabled: Boolean = true,
+    preview: @Composable (T) -> Unit
+) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        for (option in Appearance.entries) {
+        for (option in options) {
             val active = option == selected
+            val borderWidth by animateDpAsState(
+                if (active) 2.dp else 1.dp, tween(150), label = "Selection border width"
+            )
+            val borderColor by animateColorAsState(
+                if (active) colors.onSurface else colors.outline, tween(150), label = "Selection border color"
+            )
+            val checkAlpha by animateFloatAsState(
+                if (active) 1f else 0f, tween(150), label = "Selection check"
+            )
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .clip(shape)
                     .border(
-                        width = if (active) 2.dp else 1.dp,
-                        color = if (active) colors.onSurface else colors.outline,
+                        width = borderWidth,
+                        color = borderColor,
                         shape = shape
                     )
-                    .selectable(active, role = Role.RadioButton, onClick = { onSelect(option) })
+                    .selectable(active, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(option) })
                     .padding(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box {
-                    Canvas(Modifier.fillMaxWidth().aspectRatio(1.3f).clip(RoundedCornerShape(8.dp))) {
-                        when (option) {
-                            Appearance.System -> {
-                                drawInterface(LightColorScheme)
-                                clipRect(left = size.width / 2f) { drawInterface(DarkColorScheme) }
-                            }
-                            Appearance.Light -> drawInterface(LightColorScheme)
-                            Appearance.Dark -> drawInterface(DarkColorScheme)
-                        }
-                    }
-                    if (active) {
-                        Canvas(
-                            Modifier.align(Alignment.TopEnd).padding(3.dp).size(16.dp)
-                                .background(colors.primary, CircleShape)
-                        ) {
-                            val joint = Offset(size.width * 0.43f, size.height * 0.65f)
-                            drawLine(colors.onPrimary, Offset(size.width * 0.26f, size.height * 0.49f), joint, 1.5.dp.toPx(), StrokeCap.Round)
-                            drawLine(colors.onPrimary, joint, Offset(size.width * 0.74f, size.height * 0.35f), 1.5.dp.toPx(), StrokeCap.Round)
-                        }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    preview(option)
+                    Canvas(
+                        Modifier.align(Alignment.TopEnd).padding(3.dp).size(16.dp)
+                            .graphicsLayer { alpha = checkAlpha }
+                            .background(colors.primary, CircleShape)
+                    ) {
+                        val joint = Offset(size.width * 0.43f, size.height * 0.65f)
+                        drawLine(colors.onPrimary, Offset(size.width * 0.26f, size.height * 0.49f), joint, 1.5.dp.toPx(), StrokeCap.Round)
+                        drawLine(colors.onPrimary, joint, Offset(size.width * 0.74f, size.height * 0.35f), 1.5.dp.toPx(), StrokeCap.Round)
                     }
                 }
-                Text(option.name, style = MaterialTheme.typography.labelMedium)
+                Text(label(option), style = MaterialTheme.typography.labelMedium)
             }
         }
     }

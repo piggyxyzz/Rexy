@@ -10,4 +10,6 @@
 
     </style>
 
+    <style name="Theme.Rexy.Starting" parent="Theme.Rexy.Starting.Dark" />
+
 </resources>

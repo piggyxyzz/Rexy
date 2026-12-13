@@ -112,6 +112,8 @@ private fun SettingsHome(
         SettingsSection(title = "Appearance") {
             Column(Modifier.padding(vertical = 8.dp)) {
                 AppearanceOptions(appearance, onAppearanceChange)
+                SettingsDivider(afterIcon = false)
+                LauncherIconOptions()
             }
         }
 

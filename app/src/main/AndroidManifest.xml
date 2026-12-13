@@ -26,9 +26,9 @@
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@mipmap/ic_rexy_dark"
         android:label="@string/app_name"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:roundIcon="@mipmap/ic_rexy_dark"
         android:supportsRtl="true"
         android:theme="@style/Theme.Rexy">
         <activity
@@ -36,14 +36,36 @@
             android:configChanges="uiMode"
             android:exported="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.Rexy"
-            android:windowSoftInputMode="adjustResize">
+            android:theme="@style/Theme.Rexy.Starting"
+            android:windowSoftInputMode="adjustResize" />
+        <activity-alias
+            android:name="${applicationId}.LauncherIconDark"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_rexy_dark"
+            android:roundIcon="@mipmap/ic_rexy_dark"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name="${applicationId}.LauncherIconLight"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_rexy_light"
+            android:roundIcon="@mipmap/ic_rexy_light"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <service
             android:name=".playback.RexyPlaybackService"
             android:exported="true"
