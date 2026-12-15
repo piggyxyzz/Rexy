@@ -1,10 +1,11 @@
 package com.rex.rexy.playback
 
+import com.rex.rexy.data.local.ListeningSong
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ListenAccumulatorTest {
@@ -17,8 +18,8 @@ class ListenAccumulatorTest {
         wallClock = { wallStart + elapsed }
     )
 
-    private val songA = ListenTarget(1L, "A", "Artist")
-    private val songB = ListenTarget(2L, "B", "Artist")
+    private val songA = ListeningSong("song-a", "A", "Artist", "Album", 60_000L)
+    private val songB = ListeningSong("song-b", "B", "Artist", "Album", 90_000L)
 
     private fun advance(ms: Long) {
         elapsed += ms
@@ -32,29 +33,33 @@ class ListenAccumulatorTest {
         val draft = accumulator.finish(completed = false)
 
         assertNotNull(draft)
-        assertEquals(1L, draft!!.mediaId)
+        assertEquals(songA, draft!!.song)
         assertEquals(40_000L, draft.listenedMs)
-        assertFalse(draft.completed)
+        assertEquals(false, draft.completed)
     }
 
     @Test
-    fun dropsListensShorterThanTheMinimum() {
+    fun shortListensStillFinalizeSoTheirCheckpointCanBeRemoved() {
         accumulator.switchTo(songA, isPlaying = true, previousCompleted = false)
         advance(ListenAccumulator.MIN_RECORD_MS - 1)
 
-        assertNull(accumulator.finish(completed = false))
+        assertEquals(ListenAccumulator.MIN_RECORD_MS - 1, accumulator.finish(completed = false)?.listenedMs)
     }
 
     @Test
     fun pausedTimeIsNotCounted() {
         accumulator.switchTo(songA, isPlaying = true, previousCompleted = false)
+        val sessionId = accumulator.checkpoint()!!.sessionId
         advance(10_000L)
         accumulator.setPlaying(false)
         advance(60_000L)
+        assertEquals(10_000L, accumulator.checkpoint()?.listenedMs)
         accumulator.setPlaying(true)
         advance(10_000L)
 
-        assertEquals(20_000L, accumulator.finish(false)!!.listenedMs)
+        val event = accumulator.finish(false)!!
+        assertEquals(20_000L, event.listenedMs)
+        assertEquals(sessionId, event.sessionId)
     }
 
     @Test
@@ -70,13 +75,14 @@ class ListenAccumulatorTest {
         advance(20_000L)
         val second = accumulator.finish(completed = false)
 
-        assertEquals(1L, first!!.mediaId)
+        assertEquals(songA, first!!.song)
         assertEquals(30_000L, first.listenedMs)
-        assertTrue(first.completed)
+        assertEquals(true, first.completed)
 
-        assertEquals(2L, second!!.mediaId)
+        assertEquals(songB, second!!.song)
+        assertNotEquals(first.sessionId, second.sessionId)
         assertEquals(20_000L, second.listenedMs)
-        assertFalse(second.completed)
+        assertEquals(false, second.completed)
     }
 
     @Test

@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -68,7 +69,7 @@ class MostPlayedTest {
                 dao.record(missing, now + TimeUnit.DAYS.toMillis(1), 60_000L)
             }
 
-            val ranked = observeMostPlayed(library) { dao }
+            val ranked = observeMostPlayed(library) { dao }.mapNotNull { it.data }
             assertEquals(listOf(21L), withTimeout(5_000) { ranked.first().map { it.id } })
 
             val subscribed = CompletableDeferred<Unit>()

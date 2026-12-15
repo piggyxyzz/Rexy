@@ -18,13 +18,12 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Callable
 import kotlin.coroutines.coroutineContext
 
 /** Versioned interchange format, deliberately independent of Room's schema. */
 object RexyBackupExporter {
     const val FORMAT = "rexy-backup"
-    const val VERSION = 6
+    const val VERSION = 8
 
     data class Result(val bytes: Long, val warnings: List<String>)
 
@@ -49,9 +48,7 @@ object RexyBackupExporter {
         MusicCollections.prepareForBackup(app)
         LyricsRepository.prepareForBackup(app)
         LyricsTimingStore.prepare(app)
-        val db = RexyDatabase.create(app)
-        // One transaction captures a consistent snapshot of all database tables.
-        val snapshot = db.runInTransaction(Callable {
+        val snapshot = PlayEventStore.snapshot(app) { db ->
             Snapshot(
                 db.favorites().readAll(),
                 db.playlists().readAllForBackup(),
@@ -65,7 +62,7 @@ object RexyBackupExporter {
                 db.songFileIdentities().all(),
                 db.collections().importCount("lyrics-timing:stable-key-v1") > 0
             )
-        })
+        }
         val warnings = mutableListOf<String>()
         val library = try { LocalSongReader.read(app) } catch (_: SecurityException) { emptyList() }
         val byKey = library.groupBy { it.stableKey }
@@ -192,11 +189,12 @@ object RexyBackupExporter {
                     }
                 }
                 w.array("playEvents", snapshot.events) { entry ->
-                    // Local auto-increment IDs are not portable identities.
                     song(entry.songKey, entry.title, entry.artist, entry.album, entry.durationMs)
+                    entry.sessionId?.let { name("sessionId").value(it) }
                     name("startedAtMs").value(entry.startedAtMs)
                     name("listenedMs").value(entry.listenedMs)
                     name("completed").value(entry.completed)
+                    writeListeningBehavior(entry.behavior)
                 }
                 w.array("recentSongs", recent) { entry ->
                     song(entry.stableKey, entry.title, entry.artist, entry.album, entry.durationMs)

@@ -6,6 +6,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -16,8 +17,10 @@ import androidx.media3.exoplayer.util.EventLogger
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.rex.rexy.data.local.ListeningHistoryStore
+import com.rex.rexy.data.local.ListeningStart
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.PlaybackQueueEntry
+import com.rex.rexy.data.local.PlayEventStore
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class RexyPlaybackService : MediaSessionService() {
@@ -139,6 +142,7 @@ class RexyPlaybackService : MediaSessionService() {
         applyingRestore = true
         try {
             val items = saved.queue.map { entry ->
+                val listening = saved.listeningSongs[entry.queueIndex]
                 MediaItem.Builder()
                     .setMediaId(entry.mediaId)
                     .setUri(Uri.parse(entry.uri))
@@ -146,8 +150,11 @@ class RexyPlaybackService : MediaSessionService() {
                         MediaMetadata.Builder()
                             .setTitle(entry.title)
                             .setArtist(entry.artist)
-                            .setExtras(entry.songKey?.let { key ->
-                                android.os.Bundle().apply { putString(PLAYBACK_SONG_KEY, key) }
+                            .setAlbumTitle(listening?.album)
+                            .setExtras(android.os.Bundle().apply {
+                                entry.songKey?.let { putString(PLAYBACK_SONG_KEY, it) }
+                                listening?.let { putListeningSong(it) }
+                                if (entry.queueIndex == saved.currentIndex) putListeningStart(ListeningStart.RESUMED)
                             })
                             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                             .build()
@@ -213,10 +220,12 @@ class RexyPlaybackService : MediaSessionService() {
         player.setWakeMode(C.WAKE_MODE_LOCAL)
         RexySleepTimer.attach(player)
         player.addListener(historyListener)
-        playEventTracker = PlayEventTracker(applicationContext, player)
-            .also { player.addListener(it) }
+        PlayEventStore.recover(applicationContext)
+        val tracker = PlayEventTracker(applicationContext, player)
+        playEventTracker = tracker
+        player.addListener(tracker)
         player.addListener(persistenceListener)
-        mediaSession = MediaSession.Builder(this, player).build()
+        mediaSession = MediaSession.Builder(this, ListeningCommandPlayer(player, tracker)).build()
 
         PlaybackPersistence.load(applicationContext) { snapshot ->
             saveHandler.post {
@@ -240,13 +249,14 @@ class RexyPlaybackService : MediaSessionService() {
                 captureQueue(player)
                 savePosition(player)
             }
-            (player as? ExoPlayer)?.let { RexySleepTimer.detach(it) }
+            val playback = (player as ForwardingPlayer).wrappedPlayer as ExoPlayer
+            RexySleepTimer.detach(playback)
             playEventTracker?.let {
                 it.flush()
-                player.removeListener(it)
+                playback.removeListener(it)
             }
-            player.removeListener(historyListener)
-            player.removeListener(persistenceListener)
+            playback.removeListener(historyListener)
+            playback.removeListener(persistenceListener)
             player.release()
             release()
         }

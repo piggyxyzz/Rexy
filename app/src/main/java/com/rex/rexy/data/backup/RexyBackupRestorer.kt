@@ -20,9 +20,10 @@ import java.io.InputStream
 import java.nio.charset.CodingErrorAction
 import java.util.Locale
 import java.util.concurrent.Callable
+import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
-/** Reads v1 through v6 interchange formats. No database writes are made during inspection. */
+/** Reads current and legacy interchange formats. No database writes are made during inspection. */
 object RexyBackupRestorer {
     private const val MAX_BYTES = 16L * 1024 * 1024
     private const val MAX_ROWS = 100_000
@@ -102,13 +103,22 @@ object RexyBackupRestorer {
     private fun Map<String, Any?>.num(name: String, min: Long = 0, max: Long = MAX_NUMBER): Long =
         (get(name) as? Long ?: error("Missing or invalid $name.")).also { require(it in min..max) { "Invalid $name." } }
     private fun Map<String, Any?>.bool(name: String): Boolean = get(name) as? Boolean ?: error("Missing or invalid $name.")
+    private inline fun <reified T : Enum<T>> Map<String, Any?>.enum(name: String): T? {
+        if (name !in this) return null
+        val value = str(name, 40, false)
+        return enumValues<T>().firstOrNull { it.name == value } ?: error("Invalid $name.")
+    }
     private fun Map<String, Any?>.array(name: String): List<*> = get(name) as? List<*> ?: error("Missing or invalid $name.")
-    private fun Map<String, Any?>.song(editedKeys: Set<String>, legacy: Boolean = false): SongRef {
+    private fun Map<String, Any?>.song(
+        editedKeys: Set<String>, legacy: Boolean = false, historicalSession: Boolean = false
+    ): SongRef {
         val k = str("songKey", 16_384, false)
         val t = str("title"); val a = str("artist"); val b = str("album"); val d = num("durationMs")
         val tagKey = SongKey.of(t, a, b, d)
         require(if (legacy) k.startsWith("legacy:") && k.length > 7
-            else keyPattern.matches(k) && (k == tagKey || k in editedKeys || tagKey in editedKeys)) { "Invalid song identity." }
+            else keyPattern.matches(k) && (historicalSession || k == tagKey || k in editedKeys || tagKey in editedKeys)) {
+            "Invalid song identity."
+        }
         return SongRef(k, t, a, b, d)
     }
     private fun <T, K> List<T>.unique(label: String, key: (T) -> K): List<T> {
@@ -213,11 +223,40 @@ object RexyBackupRestorer {
             LyricsTimingEntry(k, row.num("offsetMs", -5000, 5000).toInt(), calibration)
         }.unique("timing") { it.songKey }
         val events = root.array("playEvents").map { raw ->
-            val row = obj(raw); val s = row.song(editedKeys)
+            val row = obj(raw)
+            val sessionId = if (version >= 7 && "sessionId" in row) row.str("sessionId", 36, false).also {
+                require(UUID.fromString(it).toString() == it) { "Invalid listening session identity." }
+            } else null
+            // The captured identity can outlive the file and its current tags.
+            val s = row.song(editedKeys, historicalSession = sessionId != null)
+            val started = row.num("startedAtMs", max = MAX_TIME)
+            val listened = row.num("listenedMs")
+            val behavior = if (version >= 8 && "behavior" in row) {
+                require(sessionId != null) { "Listening behavior requires a session identity." }
+                val signals = obj(row["behavior"])
+                val depth = signals.enum<ListeningDepth>("depth")
+                require((depth == ListeningDepth.SAMPLE) == (listened < ListeningRules.SAMPLE_LIMIT_MS)) {
+                    "Invalid listening depth."
+                }
+                ListeningBehavior(
+                    depth = depth,
+                    uniqueHeardMs = signals["uniqueHeardMs"]?.let { signals.num("uniqueHeardMs") },
+                    lastPositionMs = signals["lastPositionMs"]?.let { signals.num("lastPositionMs") },
+                    startReason = signals.enum<ListeningStart>("startReason"),
+                    endReason = signals.enum<ListeningEnd>("endReason"),
+                    interruptionCount = signals["interruptionCount"]?.let {
+                        signals.num("interruptionCount", max = Int.MAX_VALUE.toLong()).toInt()
+                    },
+                    lastMeaningfulAtMs = signals["lastMeaningfulAtMs"]?.let {
+                        signals.num("lastMeaningfulAtMs", min = started, max = MAX_TIME)
+                    }
+                )
+            } else null
             PlayEvent(songKey = s.key, title = s.title, artist = s.artist, album = s.album,
-                durationMs = s.durationMs, startedAtMs = row.num("startedAtMs", max = MAX_TIME),
-                listenedMs = row.num("listenedMs"), completed = row.bool("completed"))
+                durationMs = s.durationMs, startedAtMs = started, listenedMs = listened,
+                completed = row.bool("completed"), sessionId = sessionId, behavior = behavior)
         }
+        events.mapNotNull(PlayEvent::sessionId).unique("listening session") { it }
         val recent = root.array("recentSongs").map { obj(it).song(editedKeys) }.unique("recent song") { it.key }
         require(recent.size <= 20) { "Too many recent songs." }
         val memories = if (version >= 2L) root.array("songMemories").map { raw ->
@@ -372,14 +411,10 @@ object RexyBackupRestorer {
         }
         data.timing.filter { it.songKey !in conflicts }.forEach { if (db.lyricsTiming().insert(it) != -1L) added++ else existing++ }
         data.memories.filter { it.songKey !in conflicts }.forEach { if (db.memories().insert(it) != -1L) added++ else existing++ }
-        // V1 has no portable event ID. Use the full event tuple with multiplicity:
-        // importing an identical backup twice does not double listening history.
-        val available = db.playEvents().readAllForBackup().groupingBy { it.copy(id = 0L) }.eachCount().toMutableMap()
-        data.events.filter { it.songKey !in conflicts }.forEach { event ->
-            val count = available[event] ?: 0
-            if (count > 0) { available[event] = count - 1; existing++ }
-            else { db.playEvents().insert(event); added++ }
-        }
+        val (eventsAdded, eventsExisting) = mergeListeningEvents(db.playEvents(),
+            data.events.filter { it.songKey !in conflicts })
+        added += eventsAdded
+        existing += eventsExisting
         val collections = db.collections()
         val current = collections.readCollection("history")
         val byUri = library.values.associateBy { it.uri.toString() }

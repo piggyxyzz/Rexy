@@ -14,6 +14,8 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.ListeningSong
+import com.rex.rexy.data.local.ListeningStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -272,8 +274,8 @@ class RexyPlaybackController(context: Context) {
         }
 
         val index = queue.indexOfFirst { it.uri == song.uri }
-        if (index >= 0) playCollectionAt(queue, 0L, id, index)
-        else playCollectionAt(listOf(song), 0L, id)
+        if (index >= 0) playCollectionAt(queue, 0L, id, index, ListeningStart.MANUAL_SELECTION)
+        else playCollectionAt(listOf(song), 0L, id, start = ListeningStart.MANUAL_SELECTION)
     }
 
     fun playCollection(songs: List<LocalSong>) = playCollectionAt(songs, 0L)
@@ -301,7 +303,7 @@ class RexyPlaybackController(context: Context) {
             player.play()
             updateState()
         } else {
-            playCollectionAt(listOf(song), start)
+            playCollectionAt(listOf(song), start, start = ListeningStart.MANUAL_SELECTION)
         }
     }
 
@@ -309,20 +311,23 @@ class RexyPlaybackController(context: Context) {
         songs: List<LocalSong>,
         positionMs: Long,
         id: String? = null,
-        startIndex: Int = 0
+        startIndex: Int = 0,
+        start: ListeningStart = ListeningStart.QUEUE_START
     ) {
         if (songs.isEmpty()) return
 
         val player = controller ?: run {
-            pendingPlaybackRequest = { playCollectionAt(songs, positionMs, id, startIndex) }
+            pendingPlaybackRequest = { playCollectionAt(songs, positionMs, id, startIndex, start) }
             return
         }
 
-        val mediaItems = songs.map { track ->
-            val extras = if (id != null || track.persistentKey != null) Bundle().apply {
+        val mediaItems = songs.mapIndexed { index, track ->
+            val extras = Bundle().apply {
                 id?.let { putString(COLLECTION_ID, it) }
                 track.persistentKey?.let { putString(PLAYBACK_SONG_KEY, track.stableKey) }
-            } else null
+                putListeningSong(ListeningSong(track))
+                if (index == startIndex) putListeningStart(start)
+            }
             MediaItem.Builder()
                 .setMediaId(track.id.toString())
                 .setUri(track.uri)
@@ -330,6 +335,7 @@ class RexyPlaybackController(context: Context) {
                     MediaMetadata.Builder()
                         .setTitle(track.title)
                         .setArtist(track.artist)
+                        .setAlbumTitle(track.album)
                         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                         .setExtras(extras)
                         .build()
@@ -383,28 +389,32 @@ class RexyPlaybackController(context: Context) {
         updateState()
     }
 
-    fun skipPrevious() {
-        val player = controller ?: return
+    fun skipPrevious(): Int? {
+        val player = controller ?: return null
 
         if (!player.isCommandAvailable(
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
             ) || !player.hasPreviousMediaItem()
-        ) return
+        ) return null
 
+        val previousIndex = player.currentMediaItemIndex
         player.seekToPreviousMediaItem()
         updateState()
+        return player.currentMediaItemIndex.takeIf { it != previousIndex }
     }
 
-    fun skipNext() {
-        val player = controller ?: return
+    fun skipNext(): Int? {
+        val player = controller ?: return null
 
         if (!player.isCommandAvailable(
                 Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
             ) || !player.hasNextMediaItem()
-        ) return
+        ) return null
 
+        val previousIndex = player.currentMediaItemIndex
         player.seekToNextMediaItem()
         updateState()
+        return player.currentMediaItemIndex.takeIf { it != previousIndex }
     }
 
     fun moveQueueTrack(fromIndex: Int, toIndex: Int): Boolean {
@@ -428,21 +438,21 @@ class RexyPlaybackController(context: Context) {
 
         return true
     }
-    fun playFromQueue(index: Int) {
-        val player = controller ?: return
+    fun playFromQueue(index: Int): Boolean {
+        val player = controller ?: return false
 
-        if (index !in 0 until player.mediaItemCount) return
-        if (index == player.currentMediaItemIndex) return
+        if (index !in 0 until player.mediaItemCount || index == player.currentMediaItemIndex) return false
 
         if (!player.isCommandAvailable(
                 Player.COMMAND_SEEK_TO_MEDIA_ITEM
             )
-        ) return
+        ) return false
 
         player.seekToDefaultPosition(index)
         player.play()
 
         updateState()
+        return player.currentMediaItemIndex == index
     }
 
     fun release() {

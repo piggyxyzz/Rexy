@@ -1,95 +1,134 @@
 package com.rex.rexy.playback
 
-import com.rex.rexy.data.local.PlayEventDraft
+import com.rex.rexy.data.local.ListeningBehavior
+import com.rex.rexy.data.local.ListeningCheckpoint
+import com.rex.rexy.data.local.ListeningDepth
+import com.rex.rexy.data.local.ListeningEnd
+import com.rex.rexy.data.local.ListeningSong
+import com.rex.rexy.data.local.ListeningStart
+import com.rex.rexy.data.local.ListeningRules
+import java.util.UUID
 
-internal data class ListenTarget(
-    val mediaId: Long,
-    val title: String,
-    val artist: String
-)
-
-/**
- * Counts how long a track was really played, independent of seeking.
- *
- * Time is measured with a monotonic clock while the player is playing, so
- * pauses, seeks and backgrounding don't distort it. Pure logic with
- * injected clocks, so it can be unit tested without a player.
- *
- * Main-thread confined, like the player that feeds it.
- */
+/** Main-thread confined. Elapsed listening time and observed content spans are independent. */
 internal class ListenAccumulator(
     private val elapsedClock: () -> Long,
-    private val wallClock: () -> Long
+    private val wallClock: () -> Long,
+    private val newSessionId: () -> String = { UUID.randomUUID().toString() }
 ) {
     companion object {
-        /** Shorter listens are noise from skipping through a queue. */
-        const val MIN_RECORD_MS = 5_000L
+        const val MIN_RECORD_MS = ListeningRules.SAMPLE_LIMIT_MS
+        private const val POSITION_TOLERANCE_MS = 100L
     }
 
-    private var target: ListenTarget? = null
-    private var accumulatedMs = 0L
+    private data class Position(val mediaMs: Long, val elapsedMs: Long)
+
+    private var target: ListeningSong? = null
+    private var startReason: ListeningStart? = null
+    private var session: ListeningCheckpoint? = null
     private var playingSince: Long? = null
-    private var startedAtMs = 0L
+    private val heard = HeardContent()
+    private var position: Position? = null
+    private var lastPositionMs: Long? = null
+    private var interruptionCount = 0
+    private var interruptionOpen = false
+    private var lastMeaningfulAtMs: Long? = null
+    private var meaningfulListenedMs = 0L
 
     val hasTarget: Boolean get() = target != null
+    val isAdvancing: Boolean get() = playingSince != null
 
-    /**
-     * Finish the current track and start tracking [next] (may be null).
-     * Returns the finished listen, or null if it was too short to keep.
-     */
     fun switchTo(
-        next: ListenTarget?,
+        next: ListeningSong?,
         isPlaying: Boolean,
-        previousCompleted: Boolean
-    ): PlayEventDraft? {
-        val finished = finish(previousCompleted)
+        previousCompleted: Boolean,
+        start: ListeningStart? = null,
+        previousEnd: ListeningEnd? = null,
+        positionMs: Long? = null
+    ): ListeningCheckpoint? {
+        val finished = finish(previousCompleted, previousEnd)
         target = next
-        if (next != null && isPlaying) setPlaying(true)
+        startReason = start
+        if (isPlaying) setPlaying(true, positionMs)
         return finished
     }
 
-    fun setPlaying(playing: Boolean) {
-        if (target == null) return
-        val now = elapsedClock()
-
+    /** Returns whether playback began, resumed, or stopped advancing. */
+    fun setPlaying(playing: Boolean, positionMs: Long? = null): Boolean {
+        val song = target ?: return false
+        if (isAdvancing == playing) return false
         if (playing) {
-            if (playingSince == null) {
-                playingSince = now
-                if (startedAtMs == 0L) startedAtMs = wallClock()
-            }
+            playingSince = elapsedClock()
+            interruptionOpen = false
+            resetPosition(positionMs)
+            if (session == null) session = ListeningCheckpoint(newSessionId(), song, wallClock(), 0)
         } else {
-            playingSince?.let {
-                accumulatedMs += (now - it).coerceAtLeast(0L)
-            }
+            session = checkpoint()
             playingSince = null
+            position = null
         }
+        return true
     }
 
-    /**
-     * End the current listen. [completed] means playback reached the track's
-     * natural end, not merely that most of it was heard.
-     */
-    fun finish(completed: Boolean): PlayEventDraft? {
-        val current = target ?: return null
-        setPlaying(false)
+    fun interrupt(): Boolean {
+        if (!isAdvancing || interruptionOpen) return false
+        interruptionOpen = true
+        interruptionCount++
+        return true
+    }
 
-        val listened = accumulatedMs
-        val started = startedAtMs
+    fun resetPosition(positionMs: Long?) {
+        position = if (isAdvancing) positionMs?.let { Position(it, elapsedClock()) } else null
+    }
 
-        target = null
-        accumulatedMs = 0L
-        startedAtMs = 0L
-        playingSince = null
+    fun observePosition(positionMs: Long, speed: Float) {
+        if (!isAdvancing || positionMs < 0) return
+        val now = elapsedClock()
+        val end = target?.durationMs?.takeIf { it > 0 }?.let { positionMs.coerceAtMost(it) } ?: positionMs
+        val anchor = position
+        position = Position(end, now)
+        if (anchor == null || end <= anchor.mediaMs) return
+        val budget = (now - anchor.elapsedMs).coerceAtLeast(0) * speed.toDouble() + POSITION_TOLERANCE_MS
+        if (end - anchor.mediaMs > budget) return
+        heard.add(anchor.mediaMs, end)
+        lastPositionMs = end
+    }
 
-        if (listened < MIN_RECORD_MS) return null
-
-        return PlayEventDraft(
-            mediaId = current.mediaId,
-            fallbackTitle = current.title,
-            fallbackArtist = current.artist,
-            startedAtMs = started,
+    fun checkpoint(): ListeningCheckpoint? {
+        val current = session ?: return null
+        val elapsed = playingSince?.let { (elapsedClock() - it).coerceAtLeast(0) } ?: 0
+        val listened = current.listenedMs + elapsed
+        val depth = ListeningRules.depth(listened, current.song.durationMs)
+        if (depth == ListeningDepth.SUBSTANTIAL && listened > meaningfulListenedMs) {
+            lastMeaningfulAtMs = maxOf(current.startedAtMs, lastMeaningfulAtMs ?: 0, wallClock())
+            meaningfulListenedMs = listened
+        }
+        return current.copy(
             listenedMs = listened,
-            completed = completed
+            behavior = ListeningBehavior(
+                depth = depth,
+                uniqueHeardMs = heard.uniqueMs.takeIf { lastPositionMs != null },
+                lastPositionMs = lastPositionMs,
+                startReason = startReason,
+                interruptionCount = interruptionCount,
+                lastMeaningfulAtMs = lastMeaningfulAtMs
+            )
         )
+    }
+
+    fun finish(completed: Boolean, end: ListeningEnd? = null): ListeningCheckpoint? {
+        val current = checkpoint()
+        val final = current?.copy(completed = completed, behavior = current.behavior?.copy(endReason = end))
+        target = null
+        startReason = null
+        session = null
+        playingSince = null
+        position = null
+        heard.clear()
+        lastPositionMs = null
+        interruptionCount = 0
+        interruptionOpen = false
+        lastMeaningfulAtMs = null
+        meaningfulListenedMs = 0L
+        return final
     }
 }

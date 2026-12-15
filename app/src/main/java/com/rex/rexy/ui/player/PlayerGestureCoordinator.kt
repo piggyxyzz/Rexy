@@ -1,6 +1,5 @@
 package com.rex.rexy.ui.player
 
-import android.os.SystemClock
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
@@ -13,10 +12,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import com.rex.rexy.ui.DragVelocityTracker
 import kotlin.math.abs
 
@@ -27,6 +26,7 @@ internal data class PlayerGestureConfig(
     val lyricsOpen: Boolean,
     val songIdentity: String,
     val artworkBounds: Rect,
+    val lyricsArtworkBounds: Rect,
     val grabberBounds: Rect,
     val expansionTravel: Float,
     val expansionThreshold: Float,
@@ -40,13 +40,16 @@ internal data class PlayerGestureConfig(
 internal data class PlayerGestureCallbacks(
     val expansionInMotion: () -> Boolean,
     val readyForExpandedGesture: () -> Boolean,
+    val lyricsInMotion: () -> Boolean,
+    val renderedLyricsProgress: () -> Float,
     val onExpansionStart: () -> Float,
     val onExpansionChange: (Float) -> Unit,
     val onExpansionEnd: (Boolean, Boolean, Float) -> Unit,
+    val trackArtworkOffset: () -> Float,
     val onTrackStart: (Boolean, Float) -> Float,
     val onTrackChange: (Boolean, Float, Float) -> Unit,
     val onTrackEnd: (Boolean, PlayerTrackDirection?, Float) -> Unit,
-    val onLyricsStart: (Float) -> Unit,
+    val onLyricsStart: () -> Float,
     val onLyricsChange: (Float) -> Unit,
     val onLyricsEnd: (Boolean, Float) -> Unit
 )
@@ -130,10 +133,11 @@ private suspend fun PointerInputScope.detectMiniTrackSwipe(
         tracker.addDelta(dragStart.uptimeMillis, down.uptimeMillis, dragStart.position.x - down.position.x)
         var distance = 0f
         var visualOffset = callbacks().onTrackStart(false, dragStart.position.x)
+        val visualLimit = maxOf(config.trackLimit, abs(visualOffset))
         var completed = false
         fun applyDelta(amount: Float, x: Float) {
             distance = PlayerGesturePolicy.trackDelta(distance, amount, config.trackLimit)
-            visualOffset = PlayerGesturePolicy.trackDelta(visualOffset, amount, config.trackLimit)
+            visualOffset = PlayerGesturePolicy.trackDelta(visualOffset, amount, visualLimit)
             callbacks().onTrackChange(false, visualOffset, x)
         }
         try {
@@ -161,10 +165,14 @@ private suspend fun PointerInputScope.detectExpandedPlayerGestures(
         val regrabbing = callbacks().expansionInMotion()
         if (!regrabbing && !callbacks().readyForExpandedGesture()) return@awaitEachGesture
 
-        val onArtwork = !config.lyricsOpen && config.artworkBounds.containsInclusive(down.position)
+        val lyricsSettling = !regrabbing && callbacks().lyricsInMotion()
+        val artworkBounds = if (lyricsSettling) {
+            lerp(config.artworkBounds, config.lyricsArtworkBounds, callbacks().renderedLyricsProgress())
+        } else config.artworkBounds.translate(Offset(callbacks().trackArtworkOffset(), 0f))
+        val onArtwork = (!config.lyricsOpen || lyricsSettling) && artworkBounds.containsInclusive(down.position)
         val onGrabber = config.grabberBounds.containsInclusive(down.position)
-        // Lyrics list owns its scrolling; only the grabber can minimize here.
-        if (config.lyricsOpen && !onGrabber) return@awaitEachGesture
+        // The moving cover can be re-grabbed without claiming scrolls over the lyrics list.
+        if ((config.lyricsOpen || lyricsSettling) && !onGrabber && !onArtwork) return@awaitEachGesture
 
         var firstDelta = Offset.Zero
         var selectedMode: PlayerGestureMode? = null
@@ -173,7 +181,8 @@ private suspend fun PointerInputScope.detectExpandedPlayerGestures(
                 PlayerGestureMode.PlayerExpansion.takeIf { abs(overSlop.y) >= abs(overSlop.x) }
             } else {
                 PlayerGesturePolicy.classify(
-                    config.lyricsOpen, onArtwork, onGrabber, overSlop.x, overSlop.y
+                    config.lyricsOpen || lyricsSettling, onArtwork, onGrabber,
+                    overSlop.x, overSlop.y, lyricsSettling
                 )
             }
             // Claim only a supported gesture. Child scrolling remains available otherwise.
@@ -188,28 +197,30 @@ private suspend fun PointerInputScope.detectExpandedPlayerGestures(
         var totalY = 0f
         var trackDrag = 0f
         var trackVisualOffset = 0f
+        var trackVisualLimit = config.trackLimit
         var expansionProgress = 0f
         var expansionStart = 0f
+        var initialLyrics = 0f
+        var lyricsProgress = 0f
         val expansionTracker = DragVelocityTracker()
         val trackTracker = if (mode == PlayerGestureMode.TrackSwipe) DragVelocityTracker() else null
         var completed = false
-        val initialLyrics = if (config.lyricsOpen) 1f else 0f
-        val tracker = if (mode == PlayerGestureMode.LyricsTransition) {
-            VelocityTracker().apply {
-                addPosition(down.uptimeMillis, down.position)
-                addPosition(dragStart.uptimeMillis, dragStart.position)
-            }
-        } else null
-        var lastSample = dragStart.uptimeMillis
+        val lyricsTracker = if (mode == PlayerGestureMode.LyricsTransition) DragVelocityTracker() else null
 
         when (mode) {
             PlayerGestureMode.TrackSwipe -> {
                 trackVisualOffset = callbacks().onTrackStart(true, down.position.x)
+                trackVisualLimit = maxOf(config.trackLimit, abs(trackVisualOffset))
                 trackTracker?.addDelta(
                     dragStart.uptimeMillis, down.uptimeMillis, dragStart.position.x - down.position.x
                 )
             }
-            PlayerGestureMode.LyricsTransition -> callbacks().onLyricsStart(initialLyrics)
+            PlayerGestureMode.LyricsTransition -> {
+                initialLyrics = callbacks().onLyricsStart()
+                lyricsTracker?.addDelta(
+                    dragStart.uptimeMillis, down.uptimeMillis, dragStart.position.y - down.position.y
+                )
+            }
             PlayerGestureMode.PlayerExpansion -> {
                 expansionProgress = callbacks().onExpansionStart()
                 expansionStart = expansionProgress
@@ -225,12 +236,13 @@ private suspend fun PointerInputScope.detectExpandedPlayerGestures(
             when (mode) {
                 PlayerGestureMode.TrackSwipe -> {
                     trackDrag = PlayerGesturePolicy.trackDelta(trackDrag, delta.x, config.trackLimit)
-                    trackVisualOffset = PlayerGesturePolicy.trackDelta(trackVisualOffset, delta.x, config.trackLimit)
+                    trackVisualOffset = PlayerGesturePolicy.trackDelta(trackVisualOffset, delta.x, trackVisualLimit)
                     callbacks().onTrackChange(true, trackVisualOffset, fingerX)
                 }
-                PlayerGestureMode.LyricsTransition -> callbacks().onLyricsChange(
-                    PlayerGesturePolicy.lyricsProgress(initialLyrics, totalY, config.lyricsTravel)
-                )
+                PlayerGestureMode.LyricsTransition -> {
+                    lyricsProgress = PlayerGesturePolicy.lyricsProgress(initialLyrics, totalY, config.lyricsTravel)
+                    callbacks().onLyricsChange(lyricsProgress)
+                }
                 PlayerGestureMode.PlayerExpansion -> {
                     expansionProgress = PlayerGesturePolicy.expansionDelta(
                         expansionProgress, delta.y, config.expansionTravel
@@ -243,9 +255,8 @@ private suspend fun PointerInputScope.detectExpandedPlayerGestures(
         try {
             applyDelta(firstDelta, dragStart.position.x)
             completed = drag(dragStart.id) { change ->
-                tracker?.addPosition(change.uptimeMillis, change.position)
-                lastSample = change.uptimeMillis
                 val delta = change.positionChange()
+                lyricsTracker?.addDelta(change.uptimeMillis, change.previousUptimeMillis, delta.y)
                 trackTracker?.addDelta(change.uptimeMillis, change.previousUptimeMillis, delta.x)
                 if (mode == PlayerGestureMode.PlayerExpansion) {
                     expansionTracker.addDelta(change.uptimeMillis, change.previousUptimeMillis, delta.y)
@@ -263,10 +274,11 @@ private suspend fun PointerInputScope.detectExpandedPlayerGestures(
                         PlayerGesturePolicy.trackTarget(trackDrag, config.trackThreshold, completed, velocity), velocity)
                 }
                 PlayerGestureMode.LyricsTransition -> {
-                    val open = PlayerGesturePolicy.lyricsTarget(totalY, config.lyricsThreshold, completed)
-                    val recent = SystemClock.uptimeMillis() - lastSample <= 100L
-                    val velocity = if (completed && recent) {
-                        -(tracker?.calculateVelocity()?.y ?: 0f) / config.lyricsTravel
+                    val open = PlayerGesturePolicy.lyricsTarget(
+                        initialLyrics, lyricsProgress, totalY, config.lyricsThreshold, completed, config.lyricsOpen
+                    )
+                    val velocity = if (completed) {
+                        -(lyricsTracker?.velocity(currentEvent.changes.first().uptimeMillis) ?: 0f) / config.lyricsTravel
                     } else 0f
                     callbacks().onLyricsEnd(open, PlayerGesturePolicy.lyricsVelocity(velocity, open))
                 }

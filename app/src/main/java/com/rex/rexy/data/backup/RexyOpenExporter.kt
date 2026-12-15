@@ -14,7 +14,7 @@ import java.security.MessageDigest
 import java.util.concurrent.Callable
 import kotlin.coroutines.coroutineContext
 
-/** Standalone exports, not Rexy restore files. No audio or database changes. */
+/** Standalone exports outside the Rexy restore format. */
 object RexyOpenExporter {
     data class PlaylistChoice(val token: String, val name: String, val count: Int)
     data class Result(val records: Int, val skipped: Int, val bytes: Long)
@@ -111,14 +111,14 @@ object RexyOpenExporter {
 
     suspend fun exportHistory(context: Context, destination: Uri): Result = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        val events = RexyDatabase.create(app).playEvents().readAllForBackup()
+        val events = PlayEventStore.snapshot(app) { it.playEvents().readAllForBackup() }
         val temp = File.createTempFile("rexy-history-", ".json", app.cacheDir)
         try {
             JsonWriter(temp.bufferedWriter(Charsets.UTF_8)).use { w ->
                 w.setIndent("  ")
                 w.beginObject()
                 w.name("format").value("rexy-listening-history")
-                w.name("version").value(1L)
+                w.name("version").value(2L)
                 w.name("songKeyVersion").value(1L)
                 w.name("exportedAtMs").value(System.currentTimeMillis())
                 w.name("count").value(events.size.toLong())
@@ -127,6 +127,7 @@ object RexyOpenExporter {
                     coroutineContext.ensureActive()
                     w.beginObject()
                     w.name("songKey").value(event.songKey)
+                    event.sessionId?.let { w.name("sessionId").value(it) }
                     w.name("title").value(event.title)
                     w.name("artist").value(event.artist)
                     w.name("album").value(event.album)
@@ -134,6 +135,7 @@ object RexyOpenExporter {
                     w.name("startedAtMs").value(event.startedAtMs)
                     w.name("listenedMs").value(event.listenedMs)
                     w.name("completed").value(event.completed)
+                    w.writeListeningBehavior(event.behavior)
                     w.endObject()
                 }
                 w.endArray()

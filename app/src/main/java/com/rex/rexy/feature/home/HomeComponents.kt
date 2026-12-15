@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.home
 
+import com.rex.rexy.ui.theme.rexySongRowClick
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.Animatable
@@ -29,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.ui.components.LocalSongArtwork
-import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.graphicsLayer
@@ -226,7 +226,7 @@ fun HomeHistoryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .rexySongRowClick(onClick = onClick)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)

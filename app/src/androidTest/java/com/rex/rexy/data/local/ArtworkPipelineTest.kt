@@ -4,7 +4,9 @@ import android.content.ComponentCallbacks2
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -34,6 +36,39 @@ class ArtworkPipelineTest {
             val after = LocalArtworkReader.diagnostics()
             assertEquals(before[LocalArtworkReader.Diagnostic.Extraction], after[LocalArtworkReader.Diagnostic.Extraction])
             assertEquals(before.getValue(LocalArtworkReader.Diagnostic.DiskHit) + 1L, after[LocalArtworkReader.Diagnostic.DiskHit])
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun fullSizeEmbeddedArtworkIsReusableFromDiskAfterPublication() = runBlocking<Unit> {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext
+        val fixture = File.createTempFile("full-size-cover-", ".mp3", app.cacheDir)
+        try {
+            instrumentation.context.assets.open("artwork/with-cover.mp3").use { input ->
+                fixture.outputStream().use { input.copyTo(it) }
+            }
+            val source = LocalArtworkReader.Source(Uri.fromFile(fixture), null)
+            val disk = File(app.cacheDir, "artwork-thumbnails-v1")
+            val previousEntries = disk.list().orEmpty().toSet()
+            val first = checkNotNull(LocalArtworkReader.load(app, source, 1024))
+            assertNotNull(LocalArtworkReader.cached(source, 1024))
+
+            withTimeout(5_000) {
+                while (disk.list().orEmpty().none { it !in previousEntries && it.endsWith("-1024.webp") }) {
+                    delay(20)
+                }
+            }
+
+            LocalArtworkReader.trimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+            assertNull(LocalArtworkReader.cached(source, 1024))
+            val before = LocalArtworkReader.diagnostics().getValue(LocalArtworkReader.Diagnostic.DiskHit)
+            val reopened = checkNotNull(LocalArtworkReader.load(app, source, 1024))
+            assertEquals(first.width, reopened.width)
+            assertEquals(first.height, reopened.height)
+            assertEquals(before + 1, LocalArtworkReader.diagnostics().getValue(LocalArtworkReader.Diagnostic.DiskHit))
+        } finally {
+            fixture.delete()
         }
     }
 

@@ -12,11 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.data.lyrics.LyricsCalibration
@@ -215,14 +210,5 @@ private fun CalibrationPlayback(position: State<Long>, durationMs: Long, onSeek:
     var scrub by remember { mutableStateOf<Long?>(null) }
     val seconds by remember(position) { derivedStateOf { (scrub ?: position.value) / 1000 } }
     Text("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", style = MaterialTheme.typography.labelMedium)
-    RexySeekBar(position, durationMs, 1f, onSeek, { scrub = it },
-        Modifier.fillMaxWidth().semantics {
-            contentDescription = "Playback position"
-            val range = 0f..durationMs.toFloat()
-            progressBarRangeInfo = ProgressBarRangeInfo(position.value.toFloat().coerceIn(range), range)
-            setProgress { target ->
-                onSeek(target.coerceIn(range).toLong())
-                true
-            }
-        })
+    RexySeekBar(position, durationMs, 1f, onSeek, { scrub = it }, Modifier.fillMaxWidth())
 }

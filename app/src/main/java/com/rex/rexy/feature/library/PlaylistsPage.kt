@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.library
 
+import com.rex.rexy.ui.theme.rexySongRowClick
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -139,14 +140,29 @@ internal fun PlaylistTracksPage(
     isPlaying: Boolean,
     onPlay: (List<LocalSong>) -> Unit,
     onShuffle: (List<LocalSong>) -> Unit,
-    currentSong: LocalSong?
+    currentSong: LocalSong?,
+    playlistExists: Boolean? = null,
+    onUnavailable: () -> Unit = onBack,
+    session: LibrarySession? = null,
+    retainTracks: Boolean = true
 ) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val flow = remember(context, playlistId) { PlaylistStore.observeTracks(context, playlistId) }
-    val tracks by flow.collectAsState(initial = emptyList<PlaylistTrack>())
+    var loadedTracks by remember(playlistId, session) {
+        mutableStateOf(session?.tracks?.takeIf { it.first == playlistId }?.second)
+    }
+    val shouldRetainTracks by rememberUpdatedState(retainTracks)
+    LaunchedEffect(flow, session) {
+        flow.collect { tracks ->
+            loadedTracks = tracks
+            if (shouldRetainTracks) session?.tracks = playlistId to tracks
+        }
+    }
+    val tracks = loadedTracks.orEmpty()
     val libraryByKey = remember(library) { library.associateBy { it.stableKey } }
-    val list = rememberLazyListState()
+    val savedList = rememberLazyListState()
+    val list = if (loadedTracks == null) rememberLazyListState() else savedList
     val reorder = remember(list, playlistId) { PlaylistReorder(list) }
     val sort = rememberLibrarySort("playlist:$playlistId", LibrarySort.Custom)
     val ordered = remember(tracks, sort.value, libraryByKey) {
@@ -168,6 +184,13 @@ internal fun PlaylistTracksPage(
 
     var sheetError by remember { mutableStateOf<String?>(null) }
     var deleted by remember { mutableStateOf(false) }
+
+    LaunchedEffect(playlistExists, dialog) {
+        // The summaries flow can lag behind a successful playlist creation.
+        if (playlistExists == false && dialog != "delete" && !deleted &&
+            !PlaylistStore.exists(context, playlistId)
+        ) onUnavailable()
+    }
 
     fun dismissSheet() {
         busy = false
@@ -273,7 +296,7 @@ internal fun PlaylistTracksPage(
                 clip = true
             }.background(colors.surfaceContainerHigh) else Modifier.animateItem()
             val playRow = if (song != null) {
-                Modifier.clickable(enabled = !dragging) { onSongSelected(song, playable) }
+                Modifier.rexySongRowClick(enabled = !dragging) { onSongSelected(song, playable) }
             } else Modifier
             Row(
                 Modifier.fillMaxWidth().then(rowMotion).padding(vertical = 6.dp),

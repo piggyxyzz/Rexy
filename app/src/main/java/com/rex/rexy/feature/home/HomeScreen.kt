@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -59,12 +62,16 @@ internal fun HomeScreen(
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
     onRecentlyAddedSelected: (LocalSong, List<LocalSong>) -> Unit,
     onRecoverMusicAccess: (() -> Unit)? = null,
-    loading: Boolean = false
+    loading: Boolean = false,
+    mixesUnavailable: Boolean = false
 ) {
     val context = LocalContext.current
 
     val historyReady by com.rex.rexy.data.local.MusicCollections.libraryReady.collectAsState()
-    val preparingMixes = loading || (library.isNotEmpty() && mixes.isEmpty())
+    val showMixError = !loading && mixesUnavailable && library.isNotEmpty() && mixes.isEmpty()
+    val preparingMixes = loading || (library.isNotEmpty() && mixes.isEmpty() && !showMixError)
+    val savedScroll = rememberLazyListState()
+    val scrollState = if (preparingMixes || onRecoverMusicAccess != null) rememberLazyListState() else savedScroll
     val recentSongs by ListeningHistoryStore.songs.collectAsState()
     val recentlyAdded = remember(library) { library.recentlyAddedSongs() }
     val favoriteUris by FavoritesStore.favoriteUris.collectAsState()
@@ -98,6 +105,7 @@ internal fun HomeScreen(
         }
 
         LazyColumn(
+            state = scrollState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 20.dp,
@@ -122,6 +130,11 @@ internal fun HomeScreen(
 
                     val cardHeight = if (availableHomeHeight < 600.dp) 240.dp else 252.dp
                     if (preparingMixes) Spacer(Modifier.height(cardHeight + 18.dp))
+                    if (showMixError) {
+                        Box(Modifier.height(cardHeight + 18.dp), contentAlignment = Alignment.CenterStart) {
+                            Text("Listening history is temporarily unavailable.", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                     HomeMixCarousel(
                         mixes = mixes,
                         pagerState = mixPagerState,
@@ -139,7 +152,7 @@ internal fun HomeScreen(
                         }
                     }
 
-                    if (preparingMixes || mixes.isNotEmpty() || onRecoverMusicAccess != null) {
+                    if (preparingMixes || showMixError || mixes.isNotEmpty() || onRecoverMusicAccess != null) {
                         Spacer(Modifier.height(28.dp - spacingReduction * 0.375f))
                     }
 

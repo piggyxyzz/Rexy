@@ -5,6 +5,7 @@ import androidx.compose.runtime.compositionLocalOf
 import com.rex.rexy.ui.theme.RexyColors
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 
 /** Shared geometry for the floating navigation, mini-player and scrolling content. */
 internal object RexyBottomChrome {
@@ -26,18 +27,19 @@ internal object RexyBottomChrome {
             navigationOuterPadding * 2f
 
     fun miniPlayerOffset(bottomBarVisible: Boolean): Dp =
-        if (bottomBarVisible) navigationFootprint + 12.dp else 16.dp
+        miniPlayerOffset(if (bottomBarVisible) 1f else 0f)
+
+    fun miniPlayerOffset(navigationFraction: Float): Dp =
+        lerp(16.dp, navigationFootprint + 12.dp, navigationFraction)
 
     fun contentClearance(
         bottomInset: Dp,
-        bottomBarVisible: Boolean,
-        miniPlayerVisible: Boolean
+        navigationFraction: Float,
+        miniPlayerFraction: Float
     ): Dp {
-        val occupied = when {
-            miniPlayerVisible -> miniPlayerOffset(bottomBarVisible) + miniPlayerHeight
-            bottomBarVisible -> navigationFootprint
-            else -> 0.dp
-        }
+        val navigationHeight = navigationFootprint * navigationFraction
+        val playerTop = miniPlayerOffset(navigationFraction) + miniPlayerHeight
+        val occupied = lerp(navigationHeight, playerTop, miniPlayerFraction)
         return bottomInset + occupied + contentGap
     }
 }
@@ -46,7 +48,7 @@ internal object RexyBottomChrome {
 internal val LocalRexyBottomClearance = compositionLocalOf {
     RexyBottomChrome.contentClearance(
         bottomInset = 0.dp,
-        bottomBarVisible = true,
-        miniPlayerVisible = true
+        navigationFraction = 1f,
+        miniPlayerFraction = 1f
     )
 }

@@ -7,7 +7,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
@@ -18,15 +17,15 @@ import kotlinx.coroutines.flow.transformLatest
 import java.util.concurrent.TimeUnit
 
 private val rankingWindowMs = TimeUnit.DAYS.toMillis(30)
-internal const val DISCOVER_MINIMUM_LISTEN_MS = 5_000L
-internal const val DISCOVER_FULL_LISTEN_MS = 30_000L
 
 internal fun observeMostPlayed(
     library: Flow<List<LocalSong>>,
     daoProvider: () -> PlayEventDao
-): Flow<List<LocalSong>> =
+): Flow<ListeningQuery<List<LocalSong>>> =
     combine(
-        rankedSongKeys(daoProvider),
+        observeListeningQuery({ Log.w("RexyMostPlayed", "Could not read listening ranks", it) }) {
+            rankedSongKeys(daoProvider)
+        },
         library.distinctUntilChanged().map { songs ->
             Trace.beginSection("Discover Most Played library index")
             try {
@@ -35,19 +34,16 @@ internal fun observeMostPlayed(
                 Trace.endSection()
             }
         }
-    ) { keys, available ->
-        keys.mapNotNull(available::get)
-    }.distinctUntilChanged().flowOn(Dispatchers.Default).catch { error ->
-        Log.e("RexyMostPlayed", "Could not read listening ranks", error)
-        emit(emptyList())
-    }
+    ) { ranks, available ->
+        ranks.mapData { keys -> keys.mapNotNull(available::get) }
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 private fun rankedSongKeys(daoProvider: () -> PlayEventDao): Flow<List<String>> = flow {
     val dao = daoProvider()
     while (true) {
         val cutoff = System.currentTimeMillis() - rankingWindowMs
-        dao.observeMostPlayed(cutoff, DISCOVER_MINIMUM_LISTEN_MS, DISCOVER_FULL_LISTEN_MS)
+        dao.observeMostPlayed(cutoff)
             .transformLatest<List<MostPlayedRank>, List<String>?> { ranking ->
                 emit(ranking.map { it.songKey })
                 val oldest = ranking.minOfOrNull { it.oldestStartedAtMs } ?: awaitCancellation()

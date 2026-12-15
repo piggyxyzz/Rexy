@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +37,7 @@ import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 
 private const val MOST_PLAYED_TITLE = "Most Played"
 private const val MOST_PLAYED_PERIOD = "Last 30 days"
+internal const val MOST_PLAYED_PREVIEW_LIMIT = 6
 
 @Composable
 internal fun MostPlayedSection(
@@ -51,7 +53,7 @@ internal fun MostPlayedSection(
             leadingIcon = painterResource(R.drawable.rexy_library_history),
             onNavigate = onOpen
         )
-        for (pair in songs.take(6).chunked(2)) {
+        for (pair in songs.take(MOST_PLAYED_PREVIEW_LIMIT).chunked(2)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (song in pair) {
                     MostPlayedSong(song, Modifier.weight(1f)) { onSongSelected(song) }
@@ -103,9 +105,13 @@ internal fun MostPlayedScreen(
     songs: List<LocalSong>,
     currentSong: LocalSong?,
     onBack: () -> Unit,
-    onSongSelected: (LocalSong) -> Unit
+    onSongSelected: (LocalSong) -> Unit,
+    rankingsReady: Boolean = true,
+    statisticsUnavailable: Boolean = false
 ) {
+    val savedScroll = rememberLazyListState()
     LazyColumn(
+        state = if (rankingsReady) savedScroll else rememberLazyListState(),
         modifier = Modifier.fillMaxSize().statusBarsPadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = LocalRexyBottomClearance.current)
     ) {
@@ -118,7 +124,11 @@ internal fun MostPlayedScreen(
         if (songs.isEmpty()) {
             item {
                 Text(
-                    "No ranked songs available.",
+                    when {
+                        statisticsUnavailable -> "Listening history is temporarily unavailable."
+                        !rankingsReady -> "Loading listening statistics…"
+                        else -> "No ranked songs available."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

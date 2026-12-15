@@ -20,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -64,6 +65,7 @@ internal class ArtworkFlights<K, V>(private val scope: CoroutineScope, private v
 }
 
 object LocalArtworkReader {
+    private const val FULL_SIZE_THUMBNAIL_TIER = 1024
     private const val MIB = 1024L * 1024
     const val diskLimitBytes = 64L * MIB
     private val memoryLimit = (Runtime.getRuntime().maxMemory() / 12).coerceIn(4 * MIB, 32 * MIB).toInt()
@@ -104,6 +106,7 @@ object LocalArtworkReader {
     internal val sourceChanges = sourceEpoch.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val workers = Semaphore(2)
+    private val fullSizeWrites = Semaphore(1)
     private val loads = ArtworkFlights<Request, Bitmap?>(scope) { count(Diagnostic.SharedRequest) }
     private val extractions = ArtworkFlights<Resolved, Embedded>(scope) { count(Diagnostic.SharedRequest) }
     private val revisionLoads = ArtworkFlights<Pair<Uri, Long>, ArtworkRevision?>(scope) { count(Diagnostic.SharedRequest) }
@@ -275,7 +278,9 @@ object LocalArtworkReader {
         }) {
             is Embedded.Present -> decode(request.tier) { options ->
                 BitmapFactory.decodeByteArray(embedded.bytes, 0, embedded.bytes.size, options)
-            }?.also { if (stem != null) writeThumbnail(storage, request, stem, it) }
+            }?.also { bitmap ->
+                if (stem != null) cacheEmbeddedThumbnail(storage, request, stem, bitmap)
+            }
             Embedded.Missing -> {
                 count(Diagnostic.Missing)
                 if (missingKey != null) synchronized(diskWriteLock) {
@@ -287,6 +292,23 @@ object LocalArtworkReader {
                 null
             }
             Embedded.Failure -> null
+        }
+    }
+
+    private fun cacheEmbeddedThumbnail(storage: ArtworkDiskCache, request: Request, stem: String, bitmap: Bitmap) {
+        if (request.tier < FULL_SIZE_THUMBNAIL_TIER) {
+            writeThumbnail(storage, request, stem, bitmap)
+            return
+        }
+
+        // Encoding is optional when swipes arrive faster than the disk cache can keep up.
+        if (!fullSizeWrites.tryAcquire()) return
+        scope.launch {
+            try {
+                writeThumbnail(storage, request, stem, bitmap)
+            } finally {
+                fullSizeWrites.release()
+            }
         }
     }
 

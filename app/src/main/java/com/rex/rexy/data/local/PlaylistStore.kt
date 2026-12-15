@@ -9,6 +9,10 @@ object PlaylistStore {
     fun observe(context: Context) = RexyDatabase.create(context).playlists().observePlaylists()
     fun observeTracks(context: Context, id: String) = RexyDatabase.create(context).playlists().observeTracks(id)
 
+    internal suspend fun exists(context: Context, id: String): Boolean = withContext(Dispatchers.IO) {
+        RexyDatabase.create(context).playlists().find(id) != null
+    }
+
     internal fun observeContaining(context: Context, song: LocalSong) =
         RexyDatabase.create(context).playlists().observeContaining(song.stableKey)
 
