@@ -41,7 +41,7 @@ class ListeningBackupTest {
             val first = event.copy(sessionId = UUID.randomUUID().toString())
             val second = first.copy(sessionId = UUID.randomUUID().toString())
             fun restore(vararg events: PlayEvent): ListeningEventMerge =
-                db.runInTransaction(java.util.concurrent.Callable { mergeListeningEvents(dao, events.toList()) })
+                db.runInTransaction(java.util.concurrent.Callable { mergeListeningEvents(db, events.any { it.sessionId == null }) { consume -> events.forEach(consume) } })
 
             assertEquals(ListeningEventMerge(2, 0), restore(event, event))
             assertEquals(ListeningEventMerge(0, 2), restore(event, event))
@@ -67,18 +67,19 @@ class ListeningBackupTest {
         val backup = File.createTempFile("listening-v8-", ".rexybackup", app.cacheDir)
         val older = File.createTempFile("listening-v1-", ".rexybackup", app.cacheDir)
         val history = File.createTempFile("listening-events-", ".json", app.cacheDir)
+        val previews = mutableListOf<RexyBackupRestorer.Preview>()
         try {
             PlayEventStore.record(app, final)
             PlayEventStore.record(app, final)
             RexyBackupExporter.export(app, Uri.fromFile(backup))
-            val preview = RexyBackupRestorer.inspect(app, Uri.fromFile(backup))
-            assertEquals(event.copy(sessionId = sessionId, behavior = behavior), preview.data.events.single { it.sessionId == sessionId })
+            val preview = RexyBackupRestorer.inspect(app, Uri.fromFile(backup)).also(previews::add)
+            assertEquals(event.copy(sessionId = sessionId, behavior = behavior), preview.readEvents().single { it.sessionId == sessionId })
             val phaseOne = JSONObject(backup.readText()).put("version", 7)
             val oldEvents = phaseOne.getJSONArray("playEvents")
             for (index in 0 until oldEvents.length()) oldEvents.getJSONObject(index).remove("behavior")
             older.writeText(phaseOne.toString())
-            val phaseOnePreview = RexyBackupRestorer.inspect(app, Uri.fromFile(older))
-            assertEquals(event.copy(sessionId = sessionId), phaseOnePreview.data.events.single { it.sessionId == sessionId })
+            val phaseOnePreview = RexyBackupRestorer.inspect(app, Uri.fromFile(older)).also(previews::add)
+            assertEquals(event.copy(sessionId = sessionId), phaseOnePreview.readEvents().single { it.sessionId == sessionId })
 
             RexyOpenExporter.exportHistory(app, Uri.fromFile(history))
             val historyEvents = JSONObject(history.readText()).getJSONArray("events")
@@ -99,9 +100,9 @@ class ListeningBackupTest {
                 legacy.put(field, JSONArray())
             }
             older.writeText(legacy.put("counts", counts).toString())
-            val oldPreview = RexyBackupRestorer.inspect(app, Uri.fromFile(older))
-            assertEquals(event, oldPreview.data.events.single())
-            assertNull(oldPreview.data.events.single().sessionId)
+            val oldPreview = RexyBackupRestorer.inspect(app, Uri.fromFile(older)).also(previews::add)
+            assertEquals(event, oldPreview.readEvents().single())
+            assertNull(oldPreview.readEvents().single().sessionId)
 
             db.openHelper.writableDatabase.execSQL("DELETE FROM play_events WHERE sessionId = ?", arrayOf(sessionId))
             RexyBackupRestorer.restore(app, oldPreview)
@@ -111,6 +112,7 @@ class ListeningBackupTest {
             assertEquals(1, db.playEvents().readAllForBackup().count { it.songKey == key && it.startedAtMs == event.startedAtMs })
             assertEquals(behavior, db.playEvents().readAllForBackup().single { it.sessionId == sessionId }.behavior)
         } finally {
+            previews.forEach { it.close() }
             db.openHelper.writableDatabase.execSQL("DELETE FROM play_events WHERE songKey = ? AND startedAtMs = ?",
                 arrayOf(key, event.startedAtMs))
             backup.delete()
@@ -119,3 +121,5 @@ class ListeningBackupTest {
         }
     }
 }
+
+private fun RexyBackupRestorer.Preview.readEvents(): List<PlayEvent> = buildList { forEachEvent { add(it) } }

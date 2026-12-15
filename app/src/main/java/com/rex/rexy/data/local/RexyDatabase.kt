@@ -12,6 +12,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
@@ -19,6 +20,7 @@ import androidx.room.migration.Migration
 import com.rex.rexy.data.metadata.MusicMetadataDao
 import com.rex.rexy.data.metadata.MusicMetadataEntry
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
 @Entity(
@@ -222,8 +224,9 @@ interface PlaybackPersistenceDao {
     tableName = "play_events",
     indices = [
         Index(value = ["songKey"]),
-        Index(value = ["startedAtMs"]),
-        Index(value = ["sessionId"], unique = true)
+        Index(value = ["startedAtMs", "id"]),
+        Index(value = ["sessionId"], unique = true),
+        Index(value = ["songKey", "startedAtMs", "sessionId"])
     ]
 )
 data class PlayEvent(
@@ -242,7 +245,7 @@ data class PlayEvent(
 
 data class MostPlayedRank(val songKey: String, val oldestStartedAtMs: Long)
 
-private const val LISTENING_SUMMARIES_SQL = """
+internal const val LISTENING_SUMMARIES_PROJECTION = """
         SELECT songKey, COUNT(*) AS recordedSessionCount, SUM(listenedMs) AS totalListenedMs,
             SUM(CASE WHEN ${ListeningRules.MEANINGFUL_SQL} THEN 1 ELSE 0 END) AS meaningfulPlayCount,
             SUM(CASE WHEN listenedMs < ${ListeningRules.SAMPLE_LIMIT_MS} THEN 1 ELSE 0 END) AS sampleCount,
@@ -262,9 +265,10 @@ private const val LISTENING_SUMMARIES_SQL = """
             SUM(CASE WHEN ${ListeningRules.NATURAL_COMPLETION_SQL} THEN 1
                 WHEN behavior_endReason IS NOT NULL THEN 0 END) AS naturalCompletionCount
         FROM play_events
-        WHERE ${ListeningRules.RECORDED_SQL} AND ${ListeningRules.NOT_FUTURE_SQL}
-        GROUP BY songKey
         """
+
+private const val LISTENING_SUMMARIES_SQL = LISTENING_SUMMARIES_PROJECTION +
+    " WHERE ${ListeningRules.RECORDED_SQL} AND ${ListeningRules.NOT_FUTURE_SQL} GROUP BY songKey"
 
 @Dao
 interface PlayEventDao {
@@ -279,8 +283,48 @@ interface PlayEventDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun insertSession(event: PlayEvent): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertSessions(events: List<PlayEvent>): List<Long>
+
     @Query("SELECT EXISTS(SELECT 1 FROM play_events WHERE sessionId = :sessionId)")
     fun containsSession(sessionId: String): Boolean
+
+    @Query("SELECT * FROM play_events WHERE sessionId IN (:sessionIds)")
+    fun findSessions(sessionIds: List<String>): List<PlayEvent>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM play_events WHERE sessionId IS NULL)")
+    fun hasLegacySessions(): Boolean
+
+    @Query("SELECT COALESCE(MAX(id), 0) FROM play_events")
+    fun lastEventId(): Long
+
+    @RawQuery
+    fun findRestoreMatch(query: SupportSQLiteQuery): Long?
+
+    @Query("""
+        SELECT * FROM play_events
+        WHERE startedAtMs = :started AND id > :id
+        ORDER BY id LIMIT :limit
+    """)
+    fun backupPageAt(started: Long, id: Long, limit: Int): List<PlayEvent>
+
+    @Query("""
+        SELECT * FROM play_events
+        WHERE startedAtMs > :started
+        ORDER BY startedAtMs, id LIMIT :limit
+    """)
+    fun backupPageAfter(started: Long, limit: Int): List<PlayEvent>
+
+    // The original merge matches exactly these historical fields, independent of behavior.
+    @Query("""
+        SELECT * FROM play_events
+        WHERE sessionId IS NULL AND songKey = :songKey AND title = :title
+          AND artist = :artist AND album = :album AND durationMs = :durationMs
+          AND startedAtMs = :startedAtMs AND listenedMs = :listenedMs AND completed = :completed
+        ORDER BY id ASC LIMIT 1
+    """)
+    fun findLegacySession(songKey: String, title: String, artist: String, album: String,
+        durationMs: Long, startedAtMs: Long, listenedMs: Long, completed: Boolean): PlayEvent?
 
     @Update
     fun updateSession(event: PlayEvent)
@@ -288,8 +332,8 @@ interface PlayEventDao {
     @Query(LISTENING_SUMMARIES_SQL)
     fun observeListeningSummaries(): Flow<List<SongListeningSummary>>
 
-    @Query(LISTENING_SUMMARIES_SQL)
-    suspend fun readListeningSummaries(): List<SongListeningSummary>
+    @RawQuery
+    fun readListeningSummarySnapshot(query: SupportSQLiteQuery): List<SongListeningSummary>
 
     @Query("""
         SELECT songKey, startedAtMs, listenedMs, durationMs, behavior_uniqueHeardMs AS uniqueHeardMs,
@@ -302,7 +346,7 @@ interface PlayEventDao {
           AND ${ListeningRules.NOT_FUTURE_SQL}
           AND (${ListeningRules.MEANINGFUL_SQL} OR behavior_endReason = 'MANUAL_SKIP')
     """)
-    suspend fun readDiscoverActivity(sinceMs: Long): List<DiscoverListeningEvent>
+    fun readDiscoverActivity(sinceMs: Long): List<DiscoverListeningEvent>
 
     @Query("SELECT EXISTS(SELECT 1 FROM play_events WHERE ${ListeningRules.RECORDED_SQL} AND ${ListeningRules.NOT_FUTURE_SQL})")
     fun hasRecordedListening(): Boolean
@@ -435,9 +479,12 @@ interface LyricsTimingDao {
         com.rex.rexy.data.metadata.MetadataCorrection::class,
         MusicMetadataEntry::class,
         SongFileIdentity::class,
-        ListeningCheckpoint::class
+        ListeningCheckpoint::class,
+        ListeningSummaryCache::class,
+        ListeningSummaryBoundary::class,
+        DirtyListeningSummary::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = true
 )
 abstract class RexyDatabase : RoomDatabase() {
@@ -721,6 +768,26 @@ abstract class RexyDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP INDEX index_play_events_startedAtMs")
+                db.execSQL("CREATE INDEX index_play_events_startedAtMs_id ON play_events (startedAtMs, id)")
+                db.execSQL("CREATE INDEX index_play_events_songKey_startedAtMs_sessionId ON play_events (songKey, startedAtMs, sessionId)")
+                db.execSQL("CREATE TABLE listening_summary_boundary (id INTEGER NOT NULL PRIMARY KEY, beforeMs INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE dirty_listening_summary (songKey TEXT NOT NULL PRIMARY KEY)")
+                db.execSQL("""
+                    CREATE TABLE listening_summary_cache (
+                        songKey TEXT NOT NULL PRIMARY KEY, recordedSessionCount INTEGER NOT NULL,
+                        meaningfulPlayCount INTEGER NOT NULL, totalListenedMs INTEGER NOT NULL,
+                        sampleCount INTEGER NOT NULL, partialCount INTEGER NOT NULL, lastExposureAtMs INTEGER NOT NULL,
+                        lastMeaningfulListenAtMs INTEGER, lastMeaningfulStartedAtMs INTEGER,
+                        lastRecommendationExposureStartedAtMs INTEGER, maxSessionCoverageMs INTEGER,
+                        manualSelectionCount INTEGER, manualReplayCount INTEGER, manualSkipCount INTEGER, naturalCompletionCount INTEGER
+                    )
+                """.trimIndent())
+            }
+        }
+
         fun create(context: Context): RexyDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -728,7 +795,7 @@ abstract class RexyDatabase : RoomDatabase() {
                     RexyDatabase::class.java,
                     "rexy.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
                     .build()
                     .also { instance = it }
             }

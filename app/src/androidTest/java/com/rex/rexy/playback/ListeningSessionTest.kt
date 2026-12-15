@@ -1,6 +1,5 @@
 package com.rex.rexy.playback
 
-import android.database.sqlite.SQLiteDatabase
 import android.os.Bundle
 import android.os.Looper
 import androidx.media3.common.MediaItem
@@ -18,12 +17,13 @@ import com.rex.rexy.data.local.ListeningSessionJournal
 import com.rex.rexy.data.local.ListeningSong
 import com.rex.rexy.data.local.PlayEvent
 import com.rex.rexy.data.local.RexyDatabase
+import com.rex.rexy.data.local.createPreviousDatabase
+import com.rex.rexy.data.local.openMigratedDatabase
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import java.io.Closeable
 import java.lang.reflect.Proxy
 import java.util.UUID
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -44,11 +44,10 @@ class ListeningSessionTest {
     fun migrationKeepsExistingRowsAndLeavesSessionIdentityUnknown() {
         val name = "listening-migration-${UUID.randomUUID()}.db"
         try {
-            createPreviousDatabase(name, 13) { db ->
+            createPreviousDatabase(app, name, 13) { db ->
                 db.execSQL("INSERT INTO play_events VALUES (41, 'legacy', 'Title', 'Artist', 'Album', 120000, 100, 7000, 1)")
             }
-            Room.databaseBuilder(app, RexyDatabase::class.java, name)
-                .addMigrations(RexyDatabase.MIGRATION_13_14, RexyDatabase.MIGRATION_14_15).build().useDatabase { db ->
+            openMigratedDatabase(app, name).useDatabase { db ->
                     assertEquals(
                         PlayEvent(41, "legacy", "Title", "Artist", "Album", 120_000, 100, 7_000, true),
                         db.playEvents().readAllForBackup().single()
@@ -66,7 +65,7 @@ class ListeningSessionTest {
     fun phaseOneMigrationPreservesSessionIdsAndLeavesBehaviorUnknown() {
         val name = "listening-phase-one-${UUID.randomUUID()}.db"
         try {
-            createPreviousDatabase(name, 14) { db ->
+            createPreviousDatabase(app, name, 14) { db ->
                 db.execSQL("""
                     INSERT INTO play_events (id, songKey, title, artist, album, durationMs, startedAtMs, listenedMs, completed, sessionId)
                     VALUES (41, 'legacy', 'Title', 'Artist', 'Album', 120000, 100, 7000, 1, 'phase-one')
@@ -76,8 +75,7 @@ class ListeningSessionTest {
                     VALUES ('pending', 'legacy', 'Title', 'Artist', 'Album', 120000, 200, 8000)
                 """.trimIndent())
             }
-            Room.databaseBuilder(app, RexyDatabase::class.java, name)
-                .addMigrations(RexyDatabase.MIGRATION_14_15).build().useDatabase { db ->
+            openMigratedDatabase(app, name).useDatabase { db ->
                     ListeningSessionJournal(db).recover()
                     val events = db.playEvents().readAllForBackup()
                     assertEquals(listOf("phase-one", "pending"), events.map { it.sessionId })
@@ -86,30 +84,6 @@ class ListeningSessionTest {
                 }
         } finally {
             app.deleteDatabase(name)
-        }
-    }
-
-    private fun createPreviousDatabase(name: String, version: Int, seed: (SQLiteDatabase) -> Unit) {
-        val old = instrumentation.context.assets
-            .open("com.rex.rexy.data.local.RexyDatabase/$version.json")
-            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
-        val path = app.getDatabasePath(name)
-        path.parentFile?.mkdirs()
-        SQLiteDatabase.openOrCreateDatabase(path, null).use { db ->
-            val entities = old.getJSONArray("entities")
-            for (index in 0 until entities.length()) {
-                val entity = entities.getJSONObject(index)
-                val table = entity.getString("tableName")
-                db.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", table))
-                val indices = entity.optJSONArray("indices") ?: continue
-                for (i in 0 until indices.length()) {
-                    db.execSQL(indices.getJSONObject(i).getString("createSql").replace("\${TABLE_NAME}", table))
-                }
-            }
-            val setup = old.getJSONArray("setupQueries")
-            for (index in 0 until setup.length()) db.execSQL(setup.getString(index))
-            db.version = version
-            seed(db)
         }
     }
 

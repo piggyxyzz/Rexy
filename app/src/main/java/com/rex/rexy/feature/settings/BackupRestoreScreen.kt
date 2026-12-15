@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -70,14 +71,9 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
             operation = "Creating backup…"
             notice = null
             scope.launch {
-                var written = false
                 try {
                     val result = RexyBackupExporter.export(app, uri)
-                    written = true
-                    operation = "Checking restore compatibility…"
-                    // Read-back hashing in the exporter verifies the bytes. The
-                    // importer also checks schema, limits, and actual payloads.
-                    RexyBackupRestorer.inspect(app, uri)
+                    // Export validates restore eligibility before writing, then verifies read-back bytes.
                     val now = System.currentTimeMillis()
                     prefs.edit().putLong("last_verified_at", now)
                         .putLong("last_verified_bytes", result.bytes).apply()
@@ -93,9 +89,8 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
                 } catch (e: Exception) {
                     Log.e("RexyBackup", "Backup export or compatibility check failed", e)
                     notice = BackupNotice(
-                        if (written) "Backup is not restore-ready" else "Backup not verified",
-                        (if (written) "The file was saved, but this build could not validate it for restoration. "
-                         else "Do not rely on the selected file. ") + (e.message ?: "Try again."),
+                        "Backup not verified",
+                        "Do not rely on the selected file. " + (e.message ?: "Try again."),
                         failed = true
                     )
                 } finally {
@@ -203,6 +198,7 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
     }
 
     val pending = preview
+    DisposableEffect(pending) { onDispose { pending?.close() } }
     val scroll = rememberScrollState()
     LaunchedEffect(pending != null) { scroll.scrollTo(0) }
     LaunchedEffect(notice, operation) {

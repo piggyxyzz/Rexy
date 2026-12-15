@@ -2,17 +2,19 @@ package com.rex.rexy.feature.discover
 
 import android.os.Trace
 import android.util.Log
-import androidx.room.withTransaction
 import com.rex.rexy.data.local.ListeningEvidence
 import com.rex.rexy.data.local.ListeningQuery
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.RexyDatabase
 import com.rex.rexy.data.local.observeListeningQuery
+import com.rex.rexy.data.local.readCachedListeningSummaries
+import java.util.concurrent.Callable
 import java.util.Calendar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -35,13 +37,14 @@ internal fun observeDiscoverPicks(
     val statistics = observeListeningQuery({ Log.w("RexyDiscover", "Could not read listening history", it) }) {
         val db = dbProvider()
         val dao = db.playEvents()
-        db.invalidationTracker.createFlow("play_events").map {
-            db.withTransaction {
+        db.invalidationTracker.createFlow("play_events").conflate().map {
+            db.runInTransaction(Callable {
+                val now = System.currentTimeMillis()
                 DiscoverHistory(
-                    dao.readListeningSummaries(),
-                    dao.readDiscoverActivity(System.currentTimeMillis() - DISCOVER_ACTIVITY_WINDOW_MS)
+                    db.readCachedListeningSummaries(now),
+                    dao.readDiscoverActivity(now - DISCOVER_ACTIVITY_WINDOW_MS)
                 )
-            }
+            })
         }
     }.flowOn(Dispatchers.IO)
     var previous: DiscoverPicks? = null

@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
-import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kyant.taglib.TagLib
 import com.rex.rexy.data.artist.ArtistProfileRequest
@@ -65,18 +64,13 @@ class MetadataCorrectionTest {
         val draft = MetadataCorrection(key, "Draft title", "Draft artist", null)
         val queue = PlaybackQueueEntry(0, "8", "content://media/external/audio/media/8", "Title", "Artist")
         try {
-            val old = Room.databaseBuilder(app, RexyDatabase::class.java, name).build()
-            try {
-                old.musicMetadata().putCorrection(draft)
-                old.playback().putQueue(listOf(queue))
-                old.openHelper.writableDatabase.apply {
-                    execSQL("DROP TABLE song_file_identities")
-                    execSQL("ALTER TABLE playback_queue DROP COLUMN songKey")
-                    version = 12
-                }
-            } finally { old.close() }
-            val migrated = Room.databaseBuilder(app, RexyDatabase::class.java, name)
-                .addMigrations(RexyDatabase.MIGRATION_12_13).build()
+            createPreviousDatabase(app, name, 12) { db ->
+                db.execSQL("INSERT INTO metadata_corrections VALUES (?, ?, ?, NULL, NULL, NULL)",
+                    arrayOf(draft.originalKey, draft.correctedTitle, draft.correctedArtist))
+                db.execSQL("INSERT INTO playback_queue VALUES (?, ?, ?, ?, ?)",
+                    arrayOf<Any>(queue.queueIndex, queue.mediaId, queue.uri, queue.title, queue.artist))
+            }
+            val migrated = openMigratedDatabase(app, name)
             try {
                 assertEquals(draft, migrated.musicMetadata().correction(key))
                 assertEquals(queue, migrated.playback().readQueue().single())

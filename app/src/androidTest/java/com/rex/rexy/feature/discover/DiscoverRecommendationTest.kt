@@ -12,11 +12,18 @@ import com.rex.rexy.data.local.ListeningQuery
 import com.rex.rexy.data.local.ListeningRules
 import com.rex.rexy.data.local.ListeningStart
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.PlayEvent
+import com.rex.rexy.data.local.ListeningBehavior
 import com.rex.rexy.data.local.RexyDatabase
 import com.rex.rexy.data.local.SongListeningSummary
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.metadata.MusicMetadata
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -26,6 +33,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class DiscoverRecommendationTest {
@@ -187,6 +196,47 @@ class DiscoverRecommendationTest {
         assertEquals(listOf(renamed), reconciled.moreFromArtist)
         assertEquals(DiscoverPicks.ColdStart(ListeningEvidence.INSUFFICIENT),
             published.withLibrary(listOf(a, different, ambiguous)).picks)
+    }
+
+    @Test
+    fun libraryOnlyChangesReuseTheListeningSnapshot() = runBlocking<Unit> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val activityQueries = AtomicInteger()
+        val database = Room.inMemoryDatabaseBuilder(context, RexyDatabase::class.java)
+            .setQueryCallback({ sql, _ ->
+                if ("AS listenedAtMs" in sql && "FROM play_events" in sql) activityQueries.incrementAndGet()
+            }, Executor { it.run() })
+            .build()
+        val first = song(1, "Band")
+        val candidate = song(2, "Band")
+        val latest = candidate.copy(title = "Updated fixture")
+        val library = MutableStateFlow(listOf(first, candidate))
+        try {
+            withContext(Dispatchers.IO) {
+                database.playEvents().insert(PlayEvent(songKey = first.stableKey, title = first.title,
+                    artist = first.artist, album = first.album, durationMs = first.durationMs,
+                    startedAtMs = System.currentTimeMillis() - 60_000, listenedMs = 35_000, completed = false,
+                    behavior = ListeningBehavior(startReason = ListeningStart.MANUAL_SELECTION)))
+            }
+            val results = Channel<DiscoverPicks.Ready>(Channel.UNLIMITED)
+            val observer = launch {
+                observeDiscoverPicks(library) { database }.collect { result ->
+                    (result.data as? DiscoverPicks.Ready)?.let { results.send(it) }
+                }
+            }
+            try {
+                assertEquals(listOf(candidate), withTimeout(5_000) { results.receive() }.moreFromArtist)
+                assertEquals(1, activityQueries.get())
+                library.value = listOf(first, latest)
+                assertEquals(listOf(latest), withTimeout(5_000) { results.receive() }.moreFromArtist)
+                assertEquals(1, activityQueries.get())
+            } finally {
+                observer.cancel()
+                observer.join()
+            }
+        } finally {
+            database.close()
+        }
     }
 
     @Test
