@@ -3,7 +3,11 @@ package com.rex.rexy.data.lyrics
 import java.util.Locale
 
 /** Editor state independent of Compose and the database. Null = not yet marked. */
-internal data class LyricsSyncDraft(val text: List<String>, val times: List<Long?>) {
+internal data class LyricsSyncDraft(
+    val text: List<String>,
+    val times: List<Long?>,
+    val fromLocalFile: Boolean = false
+) {
     init {
         require(text.isNotEmpty() && text.size == times.size && text.size <= 2000)
         require(text.sumOf { it.length } <= 128_000)
@@ -39,14 +43,14 @@ internal data class LyricsSyncDraft(val text: List<String>, val times: List<Long
         private val offset = Regex("""\[offset:[+-]?\d+]""", RegexOption.IGNORE_CASE)
         fun from(result: LyricsResult): LyricsSyncDraft = when (result) {
             is LyricsResult.Plain -> result.text.lines().map { it.trim() }.filter { it.isNotBlank() }.let {
-                LyricsSyncDraft(it, List(it.size) { null })
+                LyricsSyncDraft(it, List(it.size) { null }, result.fromLocalFile)
             }
             is LyricsResult.Synced -> {
                 val lines = result.lines.filter { it.text.isNotBlank() }
                 // Imported lyrics sometimes have tied timestamps. Start untimed in
                 // that case rather than silently change their relative timing.
                 val times = lines.map { it.timeMs }
-                LyricsSyncDraft(lines.map { it.text }, if (times.zipWithNext().all { (a,b) -> a < b } && times.all { it <= MAX_LYRIC_TIME_MS }) times else List(lines.size) { null })
+                LyricsSyncDraft(lines.map { it.text }, if (times.zipWithNext().all { (a,b) -> a < b } && times.all { it <= MAX_LYRIC_TIME_MS }) times else List(lines.size) { null }, result.fromLocalFile)
             }
             else -> error("Get lyrics before synchronizing them.")
         }

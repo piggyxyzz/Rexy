@@ -9,6 +9,7 @@ import com.rex.rexy.data.local.LegacyImport
 import com.rex.rexy.data.local.RexyDatabase
 import com.rex.rexy.data.local.SongKey
 import com.rex.rexy.data.local.stableKey
+import com.rex.rexy.data.metadata.readEmbeddedTags
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
@@ -28,19 +29,22 @@ data class LyricLine(
 )
 
 sealed interface LyricsResult {
+    val fromLocalFile: Boolean get() = false
 
     data object Loading : LyricsResult
 
     data object ManualFetchRequired : LyricsResult
 
     data class Synced(
-        val lines: List<LyricLine>
+        val lines: List<LyricLine>,
+        override val fromLocalFile: Boolean = false
     ) : LyricsResult {
         internal val fingerprint by lazy { lyricFingerprint(lines) }
     }
 
     data class Plain(
-        val text: String
+        val text: String,
+        override val fromLocalFile: Boolean = false
     ) : LyricsResult
 
     data class Unavailable(val reason: LyricsFailure) : LyricsResult
@@ -71,6 +75,7 @@ object LyricsRepository {
     private const val FETCHED = "fetched"
     private const val USER = "user"
     private const val EMBEDDED = "embedded"
+    private const val LOCAL_TEXT = "fromLocalFile"
     private val lock = Mutex()
 
     private fun normalized(value: String) = SongKey.normalize(value)
@@ -200,7 +205,9 @@ object LyricsRepository {
             .firstNotNullOfOrNull { entry ->
                 if (refresh && entry.source == FETCHED) null
                 else try {
-                    decode(JSONObject(entry.payload)).takeIf {
+                    val payload = JSONObject(entry.payload)
+                    decode(payload, fromLocalFile = entry.source == EMBEDDED ||
+                        (entry.source == USER && payload.optBoolean(LOCAL_TEXT))).takeIf {
                         it is LyricsResult.Synced || it is LyricsResult.Plain
                     }
                 } catch (_: Exception) { null }
@@ -271,7 +278,8 @@ object LyricsRepository {
                 val times = json.getJSONArray("times")
                 require(texts.length() == times.length() && texts.length() in 1..2000)
                 LyricsSyncDraft(List(texts.length()) { texts.getString(it) },
-                    List(times.length()) { if (times.isNull(it)) null else times.getLong(it) })
+                    List(times.length()) { if (times.isNull(it)) null else times.getLong(it) },
+                    fromLocalFile = json.optBoolean(LOCAL_TEXT))
             }
         }
 
@@ -283,7 +291,8 @@ object LyricsRepository {
                 val times = org.json.JSONArray()
                 draft.text.forEach { texts.put(it) }
                 draft.times.forEach { times.put(it ?: JSONObject.NULL) }
-                val raw = JSONObject().put("text", texts).put("times", times).toString()
+                val raw = JSONObject().put("text", texts).put("times", times)
+                    .put(LOCAL_TEXT, draft.fromLocalFile).toString()
                 check(context.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)
                     .edit().putString(current.stableKey, raw).commit()) { "Could not save draft." }
             }
@@ -298,7 +307,8 @@ object LyricsRepository {
                 val lines = draft.lines()
                 require(lines.all { it.timeMs <= current.durationMs }) { "A timestamp exceeds the song duration." }
                 val raw = JSONObject().put("syncedLyrics", encodeLrc(lines))
-                    .put("plainLyrics", draft.text.joinToString("\n")).toString()
+                    .put("plainLyrics", draft.text.joinToString("\n"))
+                    .put(LOCAL_TEXT, draft.fromLocalFile).toString()
                 require(raw.length <= 512_000 && isValidBackupPayload(raw, true)) { "Lyrics are too large or invalid." }
                 val db = database(context)
                 db.runInTransaction(Runnable {
@@ -310,7 +320,7 @@ object LyricsRepository {
                 })
                 context.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)
                     .edit().remove(current.stableKey).apply()
-                LyricsResult.Synced(lines)
+                LyricsResult.Synced(lines, draft.fromLocalFile)
             }
         }
 
@@ -365,7 +375,7 @@ object LyricsRepository {
         }
     } catch (_: Exception) { false }
 
-    private fun decode(json: JSONObject): LyricsResult {
+    private fun decode(json: JSONObject, fromLocalFile: Boolean = false): LyricsResult {
         if (json.optBoolean("instrumental")) {
             return LyricsResult.Unavailable(LyricsFailure.Instrumental)
         }
@@ -379,7 +389,7 @@ object LyricsRepository {
         val lines = parseLrc(synced)
 
         if (lines.any { it.text.isNotBlank() }) {
-            return LyricsResult.Synced(lines)
+            return LyricsResult.Synced(lines, fromLocalFile)
         }
 
         val plain = if (json.isNull("plainLyrics")) {
@@ -389,10 +399,25 @@ object LyricsRepository {
         }
 
         if (plain.isNotBlank()) {
-            return LyricsResult.Plain(plain)
+            return LyricsResult.Plain(plain, fromLocalFile)
         }
 
         return LyricsResult.Unavailable(LyricsFailure.NoMatch)
+    }
+
+    private fun embeddedLyrics(context: Context, song: LocalSong): LyricsResult? {
+        val tags = try {
+            readEmbeddedTags(context, song.uri)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        }
+        val synced = tags["SYNCEDLYRICS"]?.firstOrNull { it.isNotBlank() && it.length <= 512_000 }
+        val plain = tags["LYRICS"]?.firstOrNull { it.isNotBlank() && it.length <= 512_000 }
+        if (synced == null && plain == null) return null
+        return decode(JSONObject().put("syncedLyrics", synced ?: plain).put("plainLyrics", plain), fromLocalFile = true)
+            .takeIf { it is LyricsResult.Synced || it is LyricsResult.Plain }
     }
 
     suspend fun load(
@@ -413,6 +438,7 @@ object LyricsRepository {
             canonical?.let { preferred(db, it.stableKey, forceRefresh && allowNetwork) }
         }
         if (cached != null) return@withContext cached
+        embeddedLyrics(context, song)?.let { return@withContext it }
 
         // Cached lyrics are available in both fetching modes.
         if (!allowNetwork) {
