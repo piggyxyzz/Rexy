@@ -1,6 +1,9 @@
 package com.rex.rexy.ui.player
 
 import com.rex.rexy.ui.theme.RexyColors
+import com.rex.rexy.playback.RexyManualFade
+import com.rex.rexy.playback.ManualFadePhase
+import androidx.compose.ui.semantics.stateDescription
 
 import com.rex.rexy.R
 import androidx.compose.ui.res.painterResource
@@ -153,8 +156,11 @@ internal fun RexyVolumeControl(
         label = "Volume track response"
     )
 
+    val manualFade by RexyManualFade.state.collectAsState()
+    // Keep system volume as the editable baseline, and render the temporary gain separately.
+    val displayedValue = minimum + (sliderValue - minimum) * manualFade.displayGain
     val fraction = (
-            (sliderValue - minimum) /
+            (displayedValue - minimum) /
                     (upperBound - minimum)
             ).coerceIn(0f, 1f)
 
@@ -165,16 +171,17 @@ internal fun RexyVolumeControl(
     ) {
         VolumeSpeakerIcon(
             loud = false,
-            muted = volume <= minimum
+            muted = displayedValue <= minimum
         )
 
         Slider(
-            value = sliderValue.coerceIn(
+            value = displayedValue.coerceIn(
                 minimum.toFloat(),
                 upperBound.toFloat()
             ),
 
             onValueChange = { value ->
+                RexyManualFade.onVolumeAdjustment()
                 lastInputAt = SystemClock.elapsedRealtime()
 
                 sliderValue = value
@@ -295,6 +302,12 @@ internal fun RexyVolumeControl(
                 }
                 .semantics {
                     contentDescription = "Media volume"
+                    when (manualFade.phase) {
+                        ManualFadePhase.FadedPause -> stateDescription = "Playback faded out"
+                        ManualFadePhase.Out -> stateDescription = "Fading out"
+                        ManualFadePhase.In, ManualFadePhase.Restore -> stateDescription = "Fading in"
+                        else -> Unit
+                    }
                 }
         )
 

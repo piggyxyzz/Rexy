@@ -248,6 +248,8 @@ class RexyPlaybackService : MediaSessionService() {
         player.addAnalyticsListener(EventLogger())
         // Keep the CPU available during active screen-off playback.
         player.setWakeMode(C.WAKE_MODE_LOCAL)
+        RexyPlaybackGain.attach(player)
+        RexyManualFade.attach(player)
         RexySleepTimer.attach(player)
         player.addListener(historyListener)
         PlayEventStore.recover(applicationContext)
@@ -280,7 +282,9 @@ class RexyPlaybackService : MediaSessionService() {
                 savePosition(player)
             }
             val playback = (player as ForwardingPlayer).wrappedPlayer as ExoPlayer
+            RexyManualFade.detach(playback)
             RexySleepTimer.detach(playback)
+            RexyPlaybackGain.detach(playback)
             playEventTracker?.let {
                 it.flush()
                 playback.removeListener(it)

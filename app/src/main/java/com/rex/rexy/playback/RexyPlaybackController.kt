@@ -112,6 +112,8 @@ class RexyPlaybackController internal constructor(
             player: Player,
             events: Player.Events
         ) {
+            // The volume control observes the fade directly; avoid rebuilding the entire UI state per gain step.
+            if (events.size() == 1 && events.contains(Player.EVENT_VOLUME_CHANGED)) return
             if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                 refreshQueue(player)
             }
@@ -404,8 +406,16 @@ class RexyPlaybackController internal constructor(
         updateState()
     }
 
+    fun togglePlaybackWithFade() {
+        val player = controller ?: return
+        if (player.currentMediaItem == null) return
+        // The service and UI share a process, just as for Rexy's sleep timer.
+        RexyManualFade.toggle()
+    }
+
     fun togglePlayback() {
         val player = controller ?: return
+        if (RexyManualFade.interceptToggle()) return
 
         if (player.playerError != null) {
             player.prepare()

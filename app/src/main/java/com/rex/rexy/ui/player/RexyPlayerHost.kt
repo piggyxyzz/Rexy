@@ -126,6 +126,7 @@ fun RexyPlayerHost(
     miniPlayerOffset: () -> Dp = { RexyBottomChrome.miniPlayerOffset(bottomBarVisible) },
     interactive: Boolean = true,
     onTagsSaved: (LocalSong) -> Unit = {},
+    onFadePlayback: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val song = librarySong ?: state.song ?: return
@@ -922,10 +923,13 @@ fun RexyPlayerHost(
 
                 RexyTransportButton(
                     onClick = onTogglePlayback,
+                    onLongClick = onFadePlayback,
+                    onLongClickLabel = if (state.isPlaying) "Fade out" else "Fade in",
                     enabled = interactive,
                     modifier = Modifier
                         .offset(x = buttonX, y = buttonY)
                         .size(buttonSize)
+                        .semantics { contentDescription = if (state.isPlaying) "Pause" else "Play" }
                         .background(
                             colors.onSurface.copy(
                                 alpha = expansion * (if (colors.background == RexyColors.LightBackground) 0.16f else 0.12f) * visiblePlayerDetail
