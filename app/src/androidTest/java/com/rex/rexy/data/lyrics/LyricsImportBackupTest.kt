@@ -36,6 +36,13 @@ class LyricsImportBackupTest {
         )
 
         try {
+            assertEquals(LyricsResult.Plain("Pasted first line", true),
+                LyricsRepository.importText(app, song, "Pasted first line"))
+            val pasted = LyricsRepository.importText(app, song,
+                "[00:01.000]Pasted first line\n[00:03.000]Pasted second line") as LyricsResult.Synced
+            assertEquals(listOf(1_000L, 3_000L), pasted.lines.map { it.timeMs })
+            assertEquals(pasted, LyricsRepository.availableSources(app, song)[IMPORTED_LYRIC_SOURCE])
+
             plain.writeText("\uFEFFFirst line\nSecond line")
             assertEquals(LyricsResult.Plain("First line\nSecond line", true),
                 LyricsRepository.importFile(app, song, document(plain)))

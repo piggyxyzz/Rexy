@@ -254,16 +254,29 @@ object LyricsRepository {
             }
             val text = resolver.openInputStream(uri)?.use { decodeLyricFile(it.readBoundedLyrics { ensureActive() }) }
                 ?: error("Couldn’t open lyrics file.")
-            val raw = importedLyricPayload(text, extension == "lrc")
-            val result = decode(JSONObject(raw), fromLocalFile = true)
-            val synced = result is LyricsResult.Synced
-            require(isValidBackupPayload(raw, synced)) { "Lyrics are too large or invalid." }
-            lock.withLock {
-                val current = canonicalSong(context, song) ?: error("Song is unavailable.")
-                database(context).lyrics().put(current.lyricEntry(IMPORTED_LYRIC_SOURCE, raw, synced))
-            }
-            result
+            saveImportedLyrics(context, song, text, extension == "lrc")
         }
+
+    internal suspend fun importText(context: Context, song: LocalSong, text: String): LyricsResult =
+        withContext(Dispatchers.IO) {
+            require(text.length <= MAX_LYRICS_PAYLOAD_CHARS) { "Lyrics are too large to import." }
+            val normalized = text.removePrefix("\uFEFF")
+            saveImportedLyrics(context, song, normalized, timestamp.containsMatchIn(normalized))
+        }
+
+    private suspend fun saveImportedLyrics(
+        context: Context, song: LocalSong, text: String, lrc: Boolean
+    ): LyricsResult {
+        val raw = importedLyricPayload(text, lrc)
+        val result = decode(JSONObject(raw), fromLocalFile = true)
+        val synced = result is LyricsResult.Synced
+        require(isValidBackupPayload(raw, synced)) { "Lyrics are too large or invalid." }
+        lock.withLock {
+            val current = canonicalSong(context, song) ?: error("Song is unavailable.")
+            database(context).lyrics().put(current.lyricEntry(IMPORTED_LYRIC_SOURCE, raw, synced))
+        }
+        return result
+    }
 
     private fun LocalSong.lyricEntry(source: String, raw: String, synced: Boolean = false) =
         LyricsEntry(stableKey, source, title, artist, album, durationMs, raw, synced, null)

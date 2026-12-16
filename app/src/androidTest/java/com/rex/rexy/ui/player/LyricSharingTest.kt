@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.hasText
@@ -31,6 +32,7 @@ import androidx.core.content.FileProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kyant.taglib.TagLib
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.lyrics.LyricLine
 import com.rex.rexy.data.metadata.MetadataCorrectionTest
 import com.rex.rexy.data.metadata.withTagFile
 import com.rex.rexy.ui.theme.RexyTheme
@@ -67,16 +69,22 @@ class LyricSharingTest {
             compose.onNodeWithContentDescription("Lyrics options").performClick()
             tap("Share lyrics")
             compose.onNodeWithText("Second lyric").assertIsSelected()
+            val cancelBounds = compose.onNodeWithText("Cancel").fetchSemanticsNode().boundsInRoot
+            val lyricBounds = compose.onNodeWithText("Second lyric").fetchSemanticsNode().boundsInRoot
+            assertTrue(cancelBounds.bottom <= lyricBounds.top)
             compose.runOnIdle { clock.longValue = 5_000L }
             compose.onNodeWithText("Second lyric").assertIsSelected()
             tap("Third lyric")
-            waitForText("2/4")
+            compose.onNodeWithText("Third lyric").assertIsSelected()
+            compose.onNodeWithText("Cancel").assertIsDisplayed()
             compose.runOnIdle { assertNull(seek) }
             tap("Continue")
             waitForText("Share image")
             compose.onNodeWithContentDescription("Second lyric\nThird lyric").assertExists()
             pressBack()
-            waitForText("2/4")
+            waitForText("Continue")
+            compose.onNodeWithText("Second lyric").assertIsSelected()
+            compose.onNodeWithText("Third lyric").assertIsSelected()
             pressBack()
             compose.onNodeWithContentDescription("Lyrics options").assertExists()
 
@@ -106,11 +114,69 @@ class LyricSharingTest {
             compose.onNodeWithContentDescription("Portrait 4:5").performClick()
             compose.onNodeWithContentDescription("Second lyric").assertIsDisplayed()
             compose.onNodeWithContentDescription("Close sheet").performClick()
-            waitForText("1/4")
+            waitForText("Continue")
             compose.onNodeWithText("Second lyric").assertIsSelected()
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun importMenuReplacesMainMenuAndReturnsWithBack() {
+        val file = lyricFixture("First lyric")
+        try {
+            showLyrics(file, dark = true)
+            waitForText("First lyric")
+            compose.onNodeWithContentDescription("Lyrics options").performClick()
+            tap("Import lyrics")
+            compose.onNodeWithText("Choose file").assertIsDisplayed()
+            compose.onNodeWithText("Paste lyrics").assertIsDisplayed()
+            compose.onNodeWithText("Share lyrics").assertDoesNotExist()
+            tap("Back")
+            compose.onNodeWithText("Import lyrics").assertIsDisplayed()
+            compose.onNodeWithText("Choose file").assertDoesNotExist()
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun syncedLyricContextMenuDisablesUnavailableSharingButKeepsSaveMoment() {
+        compose.setContent {
+            RexyTheme {
+                SyncedLyrics(
+                    lines = listOf(LyricLine(1_000L, "First lyric")),
+                    positionMs = 1_000L,
+                    onSeek = {},
+                    captureMoment = { MomentSelection(it.timeMs, it.text) },
+                    onSaveMoment = {},
+                    onShare = { error("Disabled sharing invoked") },
+                    shareEnabled = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        compose.onNodeWithText("First lyric").performTouchInput { longClick() }
+        compose.onNodeWithText("Share lyrics").assertIsNotEnabled()
+        compose.onNodeWithText("Save moment").performClick()
+    }
+
+    @Test
+    fun plainLyricContextMenuDisablesUnavailableSharing() {
+        compose.setContent {
+            RexyTheme {
+                PlainLyrics(
+                    text = "First lyric",
+                    panelTint = rememberUpdatedState(MaterialTheme.colorScheme.surface),
+                    shareSelection = null,
+                    onShare = { error("Disabled sharing invoked") },
+                    onSelectLine = {},
+                    shareEnabled = false
+                )
+            }
+        }
+        compose.onNodeWithText("First lyric").performTouchInput { longClick() }
+        compose.onNodeWithText("Share lyrics").assertIsNotEnabled()
     }
 
     @Test

@@ -48,16 +48,16 @@ internal fun adjustLyricShareSelection(current: IntRange, index: Int): IntRange 
 internal fun SelectableShareLyric(line: String, selected: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val background by animateColorAsState(
-        if (selected) colors.secondaryContainer else Color.Transparent,
+        if (selected) colors.onSurface.copy(alpha = 0.12f) else Color.Transparent,
         tween(180),
         label = "Lyric selection"
     )
     val foreground by animateColorAsState(
-        if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+        if (selected) colors.onSurface else colors.onSurfaceVariant,
         tween(180),
         label = "Selected lyric foreground"
     )
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(12.dp)
     Text(
         text = line,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
@@ -77,7 +77,8 @@ internal fun PlainLyrics(
     panelTint: State<Color>,
     shareSelection: IntRange?,
     onShare: (Int) -> Unit,
-    onSelectLine: (Int) -> Unit
+    onSelectLine: (Int) -> Unit,
+    shareEnabled: Boolean
 ) {
     val colors = MaterialTheme.colorScheme
     val lines = remember(text) { text.lineSequence().filter { it.isNotBlank() }.toList() }
@@ -124,7 +125,7 @@ internal fun PlainLyrics(
                     )
                     Box(Modifier.align(Alignment.TopEnd).size(34.dp)) {
                         RexyAnimatedPopup(menu, panelTint) {
-                            RexyPopupItem("Share lyrics") { onShare(index) }
+                            RexyPopupItem("Share lyrics", enabled = shareEnabled) { onShare(index) }
                         }
                     }
                 }

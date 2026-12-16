@@ -160,8 +160,14 @@ internal fun RexyAnimatedPopup(
 
 internal class RexyPopupActions(private val state: RexyPopupState) {
     @Composable
-    fun RexyPopupItem(label: String, divider: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-        RexyPopupItem(divider = divider, enabled = enabled, text = {
+    fun RexyPopupItem(
+        label: String,
+        divider: Boolean = false,
+        enabled: Boolean = true,
+        dismissOnClick: Boolean = true,
+        onClick: () -> Unit
+    ) {
+        RexyPopupItem(divider = divider, enabled = enabled, dismissOnClick = dismissOnClick, text = {
             Text(label, fontFamily = RexyFontFamily, fontWeight = FontWeight.Medium, fontSize = 15.sp)
         }, onClick = onClick)
     }
@@ -171,6 +177,7 @@ internal class RexyPopupActions(private val state: RexyPopupState) {
         divider: Boolean = false,
         enabled: Boolean = true,
         text: @Composable () -> Unit,
+        dismissOnClick: Boolean = true,
         onClick: () -> Unit
     ) {
         val dividerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
@@ -187,7 +194,7 @@ internal class RexyPopupActions(private val state: RexyPopupState) {
             text = text, modifier = modifier, enabled = enabled,
             onClick = {
                 if (state.expanded) {
-                    state.dismiss()
+                    if (dismissOnClick) state.dismiss()
                     onClick()
                 }
             }
