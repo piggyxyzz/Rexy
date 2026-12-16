@@ -51,11 +51,13 @@ internal fun ArtworkAtmosphere(
 ) {
     val background = MaterialTheme.colorScheme.background
 
-    val strength = if (background.luminance() < 0.5f) {
-        0.48f
-    } else {
-        0.30f
-    }
+    val light = background.luminance() >= 0.5f
+    // Dark, nearly neutral covers need less pigment against a light canvas.
+    val strength = if (light) remember(accent) {
+        val color = accent ?: return@remember 0f
+        val chroma = maxOf(color.red, color.green, color.blue) - minOf(color.red, color.green, color.blue)
+        (0.16f + 0.26f * chroma + 0.12f * color.luminance()).coerceAtMost(0.42f)
+    } else 0.48f
 
     val targetColor = lerp(
         background,
@@ -72,14 +74,19 @@ internal fun ArtworkAtmosphere(
     val middleColor = lerp(
         background,
         animatedColor,
-        0.68f
+        if (light) 0.35f else 0.68f
     )
 
     Box(
         modifier = modifier.drawWithCache {
             // Cache brush/shader objects until the drawing size or palette changes.
             // Expansion only changes their draw alpha.
-            val gradient = Brush.verticalGradient(
+            val gradient = if (light) Brush.verticalGradient(
+                0f to lerp(background, animatedColor, 0.65f),
+                0.28f to animatedColor,
+                0.58f to middleColor,
+                0.90f to background
+            ) else Brush.verticalGradient(
                 0f to animatedColor,
                 0.72f to middleColor,
                 1f to lerp(background, animatedColor, 0.10f)
@@ -88,12 +95,12 @@ internal fun ArtworkAtmosphere(
             val glowTint = lerp(
                 animatedColor,
                 Color.White,
-                if (background.luminance() < 0.5f) 0.25f else 0.08f
+                if (background.luminance() < 0.5f) 0.25f else 0.03f
             )
             val glowAlpha = if (background.luminance() < 0.5f) {
                 0.26f
             } else {
-                0.12f
+                0.22f
             }
             val glow = Brush.radialGradient(
                 0f to glowTint.copy(alpha = glowAlpha),

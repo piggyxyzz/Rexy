@@ -61,8 +61,12 @@ fun LocalMusicScreen(
 
     LibraryDetailList(onBack) {
         item {
-            LibraryPageTitle("Local Files", songs.takeIf { it.isNotEmpty() }?.let { "${it.size} songs on this device" })
-            Spacer(Modifier.height(12.dp))
+            LibraryPageTitle("Songs", songs.takeIf { it.isNotEmpty() }?.let { "${it.size} songs on this device" },
+                sorting = if (permissionGranted && !isLoading && !hasError && songs.size > 1) ({
+                    LibrarySortMenu(sort, listOf(LibrarySort.Title, LibrarySort.Artist, LibrarySort.Album, LibrarySort.Duration))
+                }) else null
+            )
+            if (songs.size <= 1 || !permissionGranted || isLoading || hasError) Spacer(Modifier.height(12.dp))
             when {
                 !permissionGranted -> {
                     Text("Allow Rexy to find music stored on your phone.",
@@ -74,10 +78,7 @@ fun LocalMusicScreen(
                 hasError -> Text("Unable to read your music library.")
                 songs.isEmpty() -> Text("No local music found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> {
-                    LibraryPlaybackControls(active, isPlaying, { onPlay(ordered) }, { onShuffle(ordered) })
-                    if (songs.size > 1) LibrarySortMenu(
-                        sort, listOf(LibrarySort.Title, LibrarySort.Artist, LibrarySort.Album, LibrarySort.Duration)
-                    )
+                    LibraryPlaybackControls(active, isPlaying, { onPlay(ordered) }, { onShuffle(ordered) }, compact = true)
                 }
             }
         }

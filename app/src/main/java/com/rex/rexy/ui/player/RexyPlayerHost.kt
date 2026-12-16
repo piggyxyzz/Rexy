@@ -1,5 +1,7 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.RexyColors
+
 import com.rex.rexy.ui.navigation.RexyBottomChrome
 import com.rex.rexy.R
 import com.rex.rexy.ui.theme.RexyIndication
@@ -926,7 +928,7 @@ fun RexyPlayerHost(
                         .size(buttonSize)
                         .background(
                             colors.onSurface.copy(
-                                alpha = expansion * 0.12f * visiblePlayerDetail
+                                alpha = expansion * (if (colors.background == RexyColors.LightBackground) 0.16f else 0.12f) * visiblePlayerDetail
                             ),
                             CircleShape
                         )
@@ -1063,7 +1065,7 @@ fun RexyPlayerHost(
                             }
                             .clip(RoundedCornerShape(50))
                             .background(
-                                colors.onSurfaceVariant.copy(alpha = 0.65f)
+                                colors.onSurfaceVariant.copy(alpha = if (colors.background == RexyColors.LightBackground) 0.88f else 0.65f)
                             )
                     )
 

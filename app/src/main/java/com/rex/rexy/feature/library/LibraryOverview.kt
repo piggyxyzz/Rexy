@@ -84,6 +84,17 @@ fun LibraryOverview(
                 LibraryDivider()
 
                 LibraryNavigationRow(
+                    title = "Songs",
+                    subtitle = songCount?.let {
+                        libraryCount(it, "song")
+                    } ?: localStatus,
+                    icon = "song",
+                    onClick = { onOpen("local") }
+                )
+
+                LibraryDivider()
+
+                LibraryNavigationRow(
                     title = "Albums",
                     subtitle = albumCount?.let {
                         libraryCount(it, "album")
@@ -101,17 +112,6 @@ fun LibraryOverview(
                     } ?: localStatus,
                     icon = "artist",
                     onClick = { onOpen("artists") }
-                )
-
-                LibraryDivider()
-
-                LibraryNavigationRow(
-                    title = "Local Files",
-                    subtitle = songCount?.let {
-                        libraryCount(it, "song")
-                    } ?: localStatus,
-                    icon = "folder",
-                    onClick = { onOpen("local") }
                 )
 
                 LibraryDivider()
@@ -210,6 +210,7 @@ internal fun LibraryGlyph(
     val resource = when (name) {
         "playlist" -> R.drawable.rexy_library_playlist
         "heart" -> R.drawable.rexy_library_heart
+        "song" -> R.drawable.rexy_library_song
         "album" -> R.drawable.rexy_library_album
         "artist" -> R.drawable.rexy_library_artist
         "folder" -> R.drawable.rexy_library_folder

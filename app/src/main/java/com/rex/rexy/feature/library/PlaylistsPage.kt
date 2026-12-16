@@ -77,7 +77,11 @@ internal fun PlaylistsPage(
     }
     LibraryDetailList(onBack) {
         item {
-            LibraryPageTitle("Playlists", if (playlists.isEmpty()) null else libraryCount(playlists.size, "playlist"))
+            LibraryPageTitle("Playlists", if (playlists.isEmpty()) null else libraryCount(playlists.size, "playlist"),
+                sorting = if (playlists.size > 1) ({
+                    LibrarySortMenu(sort, listOf(LibrarySort.Recent, LibrarySort.Name, LibrarySort.SongCount))
+                }) else null
+            )
             if (playlists.isEmpty()) {
                 PlaylistEmptyState("Create a playlist to collect songs you want to hear together.")
             }
@@ -87,9 +91,6 @@ internal fun PlaylistsPage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(onClick = { creating = true }) { Text("New playlist") }
-                if (playlists.size > 1) {
-                    LibrarySortMenu(sort, listOf(LibrarySort.Recent, LibrarySort.Name, LibrarySort.SongCount))
-                }
             }
         }
         items(ordered, key = { it.id }) { playlist ->
@@ -257,7 +258,10 @@ internal fun PlaylistTracksPage(
                     playlist?.name ?: "Playlist",
                     libraryCount(tracks.size, "song") +
                         if (tracks.size != playable.size) " · ${tracks.size - playable.size} unavailable" else "",
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    sorting = if (tracks.size > 1) ({
+                        LibrarySortMenu(sort, listOf(LibrarySort.Custom, LibrarySort.Title, LibrarySort.Artist, LibrarySort.Album, LibrarySort.Duration), enabled = !busy && reorder.draggedKey == null)
+                    }) else null
                 )
                 if (playable.isNotEmpty()) {
                     LibraryPlaybackControls(active, isPlaying, { onPlay(playable) }, { onShuffle(playable) })
@@ -267,7 +271,7 @@ internal fun PlaylistTracksPage(
                         TextButton(onClick = { dialog = "add" }, enabled = !busy && library.isNotEmpty()) {
                             Text("Add songs")
                         }
-                        RexyOverflowMenu("Playlist options", panelTint) {
+                        RexyOverflowMenu("Playlist options", panelTint, compact = true) {
                             RexyPopupItem(divider = true, enabled = !busy, text = { Text("Rename") }) { dialog = "rename" }
                             RexyPopupItem(enabled = !busy, text = { Text("Delete playlist") }) { dialog = "delete" }
                         }
@@ -277,13 +281,7 @@ internal fun PlaylistTracksPage(
             error?.let { Text(it, color = colors.error) }
             if (libraryStatus != null) Text(libraryStatus, color = colors.onSurfaceVariant)
             if (tracks.isEmpty()) PlaylistEmptyState("Add songs to start this playlist.")
-            if (tracks.size > 1) {
-                LibrarySortMenu(
-                    sort, listOf(LibrarySort.Custom, LibrarySort.Title, LibrarySort.Artist, LibrarySort.Album, LibrarySort.Duration),
-                    modifier = Modifier.fillMaxWidth().wrapContentWidth(Alignment.End),
-                    enabled = !busy && reorder.draggedKey == null
-                )
-            }
+
             Spacer(Modifier.height(8.dp))
         }
         itemsIndexed(reorder.preview ?: displayed, key = { _, track -> track.songKey }) { index, track ->
@@ -332,7 +330,7 @@ internal fun PlaylistTracksPage(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                RexyOverflowMenu("Options for ${song?.displayTitle ?: track.title}", panelTint) {
+                RexyOverflowMenu("Options for ${song?.displayTitle ?: track.title}", panelTint, compact = true) {
                     RexyPopupItem(enabled = !busy, text = { Text("Remove from playlist") }) {
                         removeKey = track.songKey
                     }

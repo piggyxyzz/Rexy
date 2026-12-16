@@ -10,6 +10,7 @@ import com.rex.rexy.data.metadata.MetadataCorrection
 import com.rex.rexy.data.lyrics.LyricsRepository
 import com.rex.rexy.data.lyrics.LYRIC_DRAFT_SOURCE
 import com.rex.rexy.data.lyrics.IMPORTED_LYRIC_SOURCE
+import com.rex.rexy.data.lyrics.EDITED_LYRIC_SOURCE
 import com.rex.rexy.data.lyrics.MAX_LYRICS_PAYLOAD_CHARS
 import com.rex.rexy.data.lyrics.LyricsCalibration
 import kotlinx.coroutines.Dispatchers
@@ -284,7 +285,8 @@ object RexyBackupRestorer {
             val row = obj(raw)
             val source = row.str("source", 32, false)
             require(source in setOf("fetched", "embedded", "user") ||
-                (version >= 9 && source == IMPORTED_LYRIC_SOURCE)) { "Unknown lyrics source." }
+                (version >= 9 && source == IMPORTED_LYRIC_SOURCE) ||
+                (version >= 10 && source == EDITED_LYRIC_SOURCE)) { "Unknown lyrics source." }
             val legacy = row["legacyUri"] != null
             if (legacy) {
                 row.str("legacyUri", 16_384)

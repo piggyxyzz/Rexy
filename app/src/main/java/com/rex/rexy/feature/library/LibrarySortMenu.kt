@@ -65,20 +65,18 @@ internal fun LibrarySortMenu(
     val popup = rememberRexyPopupState()
     val colors = MaterialTheme.colorScheme
     val tint = rememberUpdatedState(colors.surfaceContainerHigh)
-    var openedSort by remember { mutableStateOf(sort.value) }
     val anchorHidden = popup.visible && popup.anchorReady
     Box(modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
         Box {
             Row(
                 Modifier.heightIn(min = 32.dp)
                     .animateContentSize()
-                    .graphicsLayer { alpha = if (anchorHidden) 0f else 1f }
+                    .graphicsLayer { alpha = 1f - popup.sortReveal() }
                     .then(if (anchorHidden) Modifier.semantics { hideFromAccessibility() } else Modifier)
                     .clip(CircleShape)
                     .background(colors.surfaceContainerHigh)
                     .border(1.dp, colors.outline.copy(alpha = 0.26f), CircleShape)
                     .clickable(enabled = enabled && !anchorHidden, role = Role.Button) {
-                        openedSort = sort.value
                         popup.open()
                     }
                     .padding(horizontal = 12.dp, vertical = 5.dp),
@@ -86,17 +84,18 @@ internal fun LibrarySortMenu(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
-                    (if (popup.visible) openedSort else sort.value).label,
+                    sort.value.label,
                     style = MaterialTheme.typography.labelLarge,
                     color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)
                 )
                 LibraryGlyph("chevron", colors.onSurfaceVariant, Modifier.size(14.dp).rotate(90f))
             }
-            RexyAnimatedPopup(popup, tint) {
+            RexyAnimatedPopup(popup, tint, compact = true, sortAnchor = true) {
                 options.forEach { option ->
                     RexyPopupItem(divider = option != options.last(), text = {
                         Text(
                             text = if (sort.value == option) "${option.label}  ✓" else option.label,
+                            style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.semantics { selected = sort.value == option }
                         )
                     }) { sort.value = option }

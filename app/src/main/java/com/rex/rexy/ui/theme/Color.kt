@@ -22,12 +22,12 @@ object RexyColors {
 
     val LightBackground = Color(0xFFF9F8F6)
     val LightText = Color(0xFF050505)
-    val LightSurface = Color(0xFFF3F1EE)
-    val LightDivider = Color(0xFFCAC6C0)
+    val LightSurface = Color(0xFFF5F5F4)
+    val LightDivider = Color(0xFFDADAD8)
     val LightMuted = Color(0xFF56534F)
-    val LightContainer = Color(0xFFEEECE8)
-    val LightContainerHigh = Color(0xFFE9E6E1)
-    val LightContainerHighest = Color(0xFFE0DCD6)
+    val LightContainer = Color(0xFFF0F0EF)
+    val LightContainerHigh = Color(0xFFEBEBEA)
+    val LightContainerHighest = Color(0xFFE1E1E0)
     val LightError = Color(0xFF9A2820)
     val LightErrorContainer = Color(0xFFFFDAD5)
 }

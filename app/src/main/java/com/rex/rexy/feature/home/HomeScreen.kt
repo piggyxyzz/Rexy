@@ -221,7 +221,7 @@ internal fun HomeScreen(
                             placementSpec = tween(280)
                         )
                     ) {
-                        RexyOverflowMenu("Options for ${added.displayTitle}", menuTint) {
+                        RexyOverflowMenu("Options for ${added.displayTitle}", menuTint, compact = true) {
                             val label = if (added.uri in favoriteUris) "Remove from favorites" else "Add to favorites"
                             RexyPopupItem(label) { FavoritesStore.toggle(context, added) }
                         }

@@ -61,7 +61,10 @@ internal fun LibraryDetailList(
 }
 
 @Composable
-internal fun LibraryPageTitle(title: String, subtitle: String? = null, textAlign: TextAlign = TextAlign.Start) {
+internal fun LibraryPageTitle(
+    title: String, subtitle: String? = null, textAlign: TextAlign = TextAlign.Start,
+    sorting: (@Composable () -> Unit)? = null
+) {
     Text(
         title,
         style = MaterialTheme.typography.headlineLarge,
@@ -69,7 +72,17 @@ internal fun LibraryPageTitle(title: String, subtitle: String? = null, textAlign
         fontWeight = FontWeight.Bold,
         modifier = Modifier.semantics { heading() }
     )
-    if (subtitle != null) {
+    if (subtitle != null && sorting != null) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(subtitle, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            sorting()
+        }
+    } else if (subtitle != null) {
         Text(
             subtitle,
             modifier = Modifier.padding(top = 6.dp),
@@ -85,16 +98,17 @@ internal fun LibraryPlaybackControls(
     active: Boolean,
     playing: Boolean,
     onPlay: () -> Unit,
-    onShuffle: () -> Unit
+    onShuffle: () -> Unit,
+    compact: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
     val pausedAction = active && playing
     val fill by animateColorAsState(
-        if (pausedAction) colors.secondaryContainer else colors.primaryContainer,
+        if (compact && !pausedAction) colors.surfaceContainerHigh else if (pausedAction) colors.secondaryContainer else colors.primaryContainer,
         label = "Collection playback surface"
     )
     val ink by animateColorAsState(
-        if (pausedAction) colors.onSecondaryContainer else colors.onPrimaryContainer,
+        if (compact && !pausedAction) colors.onSurface else if (pausedAction) colors.onSecondaryContainer else colors.onPrimaryContainer,
         label = "Collection playback content"
     )
     var shuffleRequest by remember { mutableIntStateOf(0) }
@@ -105,8 +119,11 @@ internal fun LibraryPlaybackControls(
             shuffleMotion.animateTo(0f, tween(220))
         }
     }
-    FlowRow(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onPlay, colors = ButtonDefaults.buttonColors(containerColor = fill, contentColor = ink)) {
+    val buttonPadding = if (compact) PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+        else ButtonDefaults.ContentPadding
+    val buttonSize = if (compact) Modifier.defaultMinSize(minHeight = 34.dp) else Modifier
+    FlowRow(Modifier.padding(vertical = if (compact) 0.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onPlay, modifier = buttonSize, contentPadding = buttonPadding, colors = ButtonDefaults.buttonColors(containerColor = fill, contentColor = ink)) {
             RexyPlayPauseIcon(pausedAction, LocalContentColor.current, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Box(contentAlignment = Alignment.CenterStart) {
@@ -120,7 +137,12 @@ internal fun LibraryPlaybackControls(
         val shuffleFill = colors.secondaryContainer.copy(alpha = shuffleMotion.value)
         OutlinedButton(
             onClick = { shuffleRequest++; onShuffle() },
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = shuffleFill)
+            modifier = buttonSize,
+            contentPadding = buttonPadding,
+            border = if (compact) null else ButtonDefaults.outlinedButtonBorder(enabled = true),
+            colors = if (compact) ButtonDefaults.buttonColors(
+                containerColor = colors.surfaceContainerHigh, contentColor = colors.onSurface
+            ) else ButtonDefaults.outlinedButtonColors(containerColor = shuffleFill)
         ) {
             Icon(
                 androidx.compose.ui.res.painterResource(com.rex.rexy.R.drawable.rexy_collection_shuffle), null,

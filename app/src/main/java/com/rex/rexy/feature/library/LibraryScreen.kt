@@ -391,7 +391,8 @@ private fun LibraryCollectionScreen(
                     songs.mapNotNull { song ->
                         song.enrichedMetadata?.takeIf { it.album.equals(title, ignoreCase = true) }?.releaseYear
                     }.distinct().singleOrNull()?.let { " · $it" }.orEmpty()
-                } else "")
+                } else ""),
+                sorting = if (count > 1) ({ LibrarySortMenu(sort, options) }) else null
             )
             if (count == 0) {
                 Text(emptyMessage, Modifier.padding(top = 12.dp), color = colors.onSurfaceVariant)
@@ -399,7 +400,6 @@ private fun LibraryCollectionScreen(
             if (songs.isNotEmpty() && onPlay != null && onShuffle != null) {
                 LibraryPlaybackControls(active, isPlaying, { onPlay(orderedSongs) }, { onShuffle(orderedSongs) })
             }
-            if (count > 1) LibrarySortMenu(sort, options)
             Spacer(Modifier.height(12.dp))
         }
         if (orderedGroups != null) {

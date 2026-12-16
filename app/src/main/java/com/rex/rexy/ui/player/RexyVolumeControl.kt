@@ -1,5 +1,7 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.RexyColors
+
 import com.rex.rexy.R
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
@@ -236,7 +238,7 @@ internal fun RexyVolumeControl(
                             .height(trackHeight)
                             .background(
                                 color = colors.onSurface.copy(
-                                    alpha = 0.16f
+                                    alpha = if (colors.background == RexyColors.LightBackground) 0.23f else 0.16f
                                 ),
                                 shape = CircleShape
                             )

@@ -10,10 +10,10 @@ import androidx.compose.ui.unit.lerp
 /** Shared geometry for the floating navigation, mini-player and scrolling content. */
 internal object RexyBottomChrome {
     fun navigationShadow(colors: ColorScheme): Dp =
-        if (colors.background == RexyColors.LightBackground) 6.dp else 8.dp
+        if (colors.background == RexyColors.LightBackground) 2.dp else 8.dp
 
     fun miniPlayerShadow(colors: ColorScheme): Dp =
-        if (colors.background == RexyColors.LightBackground) 10.dp else 14.dp
+        if (colors.background == RexyColors.LightBackground) 3.dp else 14.dp
 
     val navigationOuterPadding = 12.dp
     val navigationInnerPadding = 6.dp

@@ -58,7 +58,34 @@ class LyricsImportBackupTest {
             db.lyrics().put(LyricsEntry(song.stableKey, "fetched", song.title, song.artist, song.album,
                 song.durationMs, """{"plainLyrics":"Downloaded version"}""", false, null))
 
+            val plainEdit = LyricsRepository.saveEditedLyrics(
+                app, song, LyricsResult.Plain("Downloaded version"), listOf("Corrected text")
+            )
+            assertEquals(LyricsResult.Plain("Corrected text"), plainEdit)
+            assertEquals(plainEdit, LyricsRepository.availableSources(app, song)[EDITED_LYRIC_SOURCE])
+            // Correcting a provider version does not change its original provenance.
+            assertTrue(!plainEdit.fromLocalFile)
+            val marks = LyricsCalibration(imported.fingerprint, 100L, 150L, 500L, 600L, 0)
+            LyricsTimingStore.save(app, song, 120)
+            LyricsTimingStore.saveCalibration(app, song, marks)
+            val timingBeforeEdit = db.lyricsTiming().find(song.stableKey)
+            val edited = LyricsRepository.saveEditedLyrics(
+                app, song, imported, listOf("Corrected first", "Corrected first", "Corrected second"), marks
+            ) as LyricsResult.Synced
+            assertEquals(imported.lines.map { it.timeMs }, edited.lines.map { it.timeMs })
+            assertEquals(imported.timedLines(marks, 120, song.durationMs).map { it.timeMs },
+                edited.timedLines(marks, 120, song.durationMs).map { it.timeMs })
+            assertTrue(edited.fromLocalFile)
+            assertEquals(timingBeforeEdit, db.lyricsTiming().find(song.stableKey))
+            assertTrue(runCatching {
+                LyricsRepository.saveEditedLyrics(app, song, edited,
+                    listOf("[00:02.000]Invalid", "Corrected first", "Corrected second"), marks)
+            }.isFailure)
+
             val sources = LyricsRepository.availableSources(app, song)
+            assertEquals(EDITED_LYRIC_SOURCE, sources.keys.first())
+            assertEquals(edited, sources[EDITED_LYRIC_SOURCE])
+            assertEquals(edited, LyricsRepository.load(app, song, song.durationMs, allowNetwork = false))
             assertEquals(expectedUser, sources["user"])
             assertEquals(imported, sources[IMPORTED_LYRIC_SOURCE])
             assertEquals(LyricsResult.Plain("Downloaded version"), sources["fetched"])
@@ -77,9 +104,23 @@ class LyricsImportBackupTest {
                 LyricsRepository.keepSyncDraft(app, song, localDraft)
                 RexyBackupRestorer.restore(app, preview)
                 assertEquals(localDraft, LyricsRepository.readSyncDraft(app, song))
+                LyricsTimingStore.save(app, song, 230)
+                val previousTiming = requireNotNull(db.lyricsTiming().find(song.stableKey))
+                assertEquals(230, previousTiming.offsetMs)
+                LyricsRepository.discardSyncDraft(app, song)
+                assertNull(LyricsRepository.readSyncDraft(app, song))
+                assertEquals(sources, LyricsRepository.availableSources(app, song))
+                assertEquals(previousTiming, db.lyricsTiming().find(song.stableKey))
+
+                // Repeating discard is harmless, and saving new timing still works.
+                LyricsRepository.discardSyncDraft(app, song)
+                LyricsRepository.keepSyncDraft(app, song, localDraft)
                 LyricsRepository.saveUserSync(app, song, user)
                 assertNull(LyricsRepository.readSyncDraft(app, song))
-                assertEquals(imported, LyricsRepository.availableSources(app, song)[IMPORTED_LYRIC_SOURCE])
+                val afterSync = LyricsRepository.availableSources(app, song)
+                assertEquals("user", afterSync.keys.first())
+                assertEquals(edited, afterSync[EDITED_LYRIC_SOURCE])
+                assertEquals(imported, afterSync[IMPORTED_LYRIC_SOURCE])
             }
         } finally {
             clearFixtureLyrics()

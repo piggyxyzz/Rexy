@@ -1,6 +1,8 @@
 
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.RexyColors
+
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -175,7 +177,7 @@ fun RexySeekBar(
                 .height(trackHeight)
                 .clip(CircleShape)
                 .background(
-                    colors.onSurface.copy(alpha = 0.16f)
+                    colors.onSurface.copy(alpha = if (colors.background == RexyColors.LightBackground) 0.23f else 0.16f)
                 )
         ) {
             Box(

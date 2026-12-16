@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.rex.rexy.data.lyrics.LyricsSyncDraft
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.lyrics.IMPORTED_LYRIC_SOURCE
+import com.rex.rexy.data.lyrics.EDITED_LYRIC_SOURCE
 import com.rex.rexy.data.lyrics.MAX_LYRICS_PAYLOAD_CHARS
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.rex.rexy.data.lyrics.LyricsFileExporter
@@ -133,6 +134,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.runtime.DisposableEffect
 import com.rex.rexy.data.settings.RexySettings
+import com.rex.rexy.feature.library.PlaylistConfirmSheet
 
 @Composable
 internal fun RexyLyrics(
@@ -308,7 +310,11 @@ internal fun RexyLyrics(
 
     var editorDraft by remember(timingKey) { mutableStateOf<LyricsSyncDraft?>(null) }
     var editorBusy by remember(timingKey) { mutableStateOf(false) }
+    var textEditorSource by remember(timingKey) { mutableStateOf<LyricsResult?>(null) }
+    var textEditorError by remember(timingKey) { mutableStateOf<String?>(null) }
     var hasSyncDraft by remember(timingKey) { mutableStateOf(false) }
+    var confirmDiscardDraft by remember(timingKey) { mutableStateOf(false) }
+    var discardDraftError by remember(timingKey) { mutableStateOf<String?>(null) }
     LaunchedEffect(timingKey) {
         try { hasSyncDraft = LyricsRepository.readSyncDraft(context.applicationContext, song) != null }
         catch (e: CancellationException) { throw e }
@@ -603,6 +609,13 @@ internal fun RexyLyrics(
                     dismissOnClick = false
                 ) { importMenu = true }
                 if (vocalIndices.isNotEmpty()) {
+                    RexyPopupItem("Edit lyrics", divider = true,
+                        enabled = !editorBusy && !isRefreshing && !importing && pendingImportKey == null &&
+                            (result !is LyricsResult.Synced || (timingReady && !timingSaving))
+                    ) {
+                        textEditorError = null
+                        textEditorSource = result
+                    }
                     RexyPopupItem("Choose lyrics source", divider = true,
                         enabled = !editorBusy && !isRefreshing && !importing
                     ) {
@@ -665,12 +678,26 @@ internal fun RexyLyrics(
                             editorBusy = true
                             timingScope.launch {
                                 try {
-                                    editorDraft = LyricsRepository.readSyncDraft(context.applicationContext, song)
-                                        ?: LyricsSyncDraft.from(current)
+                                    val saved = LyricsRepository.readSyncDraft(context.applicationContext, song)
+                                    if (latestTimingKey == timingKey) {
+                                        hasSyncDraft = saved != null
+                                        editorDraft = saved ?: LyricsSyncDraft.from(current)
+                                    }
                                 } catch (e: CancellationException) { throw e }
                                 catch (e: Exception) { Toast.makeText(context, e.message ?: "Couldn't open synchronization editor.", Toast.LENGTH_LONG).show() }
                                 finally { editorBusy = false }
                             }
+                        }
+                    )
+                }
+                if (hasSyncDraft) {
+                    RexyPopupItem(
+                        "Discard draft",
+                        divider = true,
+                        enabled = !editorBusy && !importing && pendingImportKey == null,
+                        onClick = {
+                            discardDraftError = null
+                            confirmDiscardDraft = true
                         }
                     )
                 }
@@ -777,6 +804,46 @@ internal fun RexyLyrics(
         }
     }
 
+    textEditorSource?.let { base ->
+        LyricsTextEditor(
+            base = base,
+            panelTint = panelTint,
+            saving = editorBusy,
+            error = textEditorError,
+            onDismiss = { textEditorSource = null; textEditorError = null },
+            onSave = { edited, close ->
+                if (!editorBusy) {
+                    editorBusy = true
+                    textEditorError = null
+                    timingScope.launch {
+                        try {
+                            val saved = withContext(NonCancellable) {
+                                LyricsRepository.saveEditedLyrics(
+                                    context.applicationContext, song, base, edited, calibration
+                                )
+                            }
+                            if (latestTimingKey == timingKey) {
+                                importRevision++
+                                result = saved
+                                lastFailure = null
+                                close()
+                                Toast.makeText(context, "Lyrics saved", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (latestTimingKey == timingKey) {
+                                textEditorError = e.message ?: "Couldn’t save lyrics."
+                            }
+                        } finally {
+                            editorBusy = false
+                        }
+                    }
+                }
+            }
+        )
+    }
+
     sourceChoices?.let { choices ->
         RexyPlayerSheet(
             title = "Lyrics source",
@@ -795,6 +862,7 @@ internal fun RexyLyrics(
                 ) {
                     Text(when (sourceKey) {
                         "user" -> "My synchronization"
+                        EDITED_LYRIC_SOURCE -> "Edited lyrics"
                         IMPORTED_LYRIC_SOURCE -> "Imported lyrics"
                         "embedded" -> "Embedded in audio"
                         else -> "Downloaded"
@@ -817,6 +885,47 @@ internal fun RexyLyrics(
         )
     }
 
+    if (confirmDiscardDraft) {
+        key(timingKey) {
+            PlaylistConfirmSheet(
+                title = "Discard synchronization draft?",
+                message = "Your saved draft progress will be deleted. Existing lyrics and timing will stay unchanged.",
+                action = "Discard draft",
+                busy = editorBusy,
+                error = discardDraftError,
+                panelTint = panelTint,
+                onDismiss = {
+                    confirmDiscardDraft = false
+                    discardDraftError = null
+                }
+            ) { close ->
+                if (!editorBusy) {
+                    editorBusy = true
+                    discardDraftError = null
+                    timingScope.launch {
+                        try {
+                            withContext(NonCancellable) {
+                                LyricsRepository.discardSyncDraft(context.applicationContext, song)
+                            }
+                            if (latestTimingKey == timingKey) {
+                                hasSyncDraft = false
+                                close()
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (latestTimingKey == timingKey) {
+                                discardDraftError = e.message ?: "Couldn't discard draft."
+                            }
+                        } finally {
+                            editorBusy = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     editorDraft?.let { draft ->
         key(timingKey) {
             val canCalibrate = remember(source) {
@@ -826,6 +935,7 @@ internal fun RexyLyrics(
             LyricsSyncEditor(
                 onCalibrate = if (canCalibrate) ({ calibrating = true }) else null,
                 initial = draft,
+                hasSavedDraft = hasSyncDraft,
                 panelTint = panelTint,
                 positionMs = playbackPosition.value,
                 durationMs = durationMs,
