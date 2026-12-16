@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.home
 
+import com.rex.rexy.ui.app.MusicAccessPrompt
 import com.rex.rexy.ui.navigation.RexyBottomChrome
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import androidx.compose.foundation.clickable
@@ -27,7 +28,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -71,7 +71,7 @@ internal fun HomeScreen(
     val showMixError = !loading && mixesUnavailable && library.isNotEmpty() && mixes.isEmpty()
     val preparingMixes = loading || (library.isNotEmpty() && mixes.isEmpty() && !showMixError)
     val savedScroll = rememberLazyListState()
-    val scrollState = if (preparingMixes || onRecoverMusicAccess != null) rememberLazyListState() else savedScroll
+    val scrollState = if (preparingMixes) rememberLazyListState() else savedScroll
     val recentSongs by ListeningHistoryStore.songs.collectAsState()
     val recentlyAdded = remember(library) { library.recentlyAddedSongs() }
     val favoriteUris by FavoritesStore.favoriteUris.collectAsState()
@@ -87,6 +87,16 @@ internal fun HomeScreen(
             .fillMaxSize()
             .statusBarsPadding()
     ) {
+        if (onRecoverMusicAccess != null) {
+            Column(
+                Modifier.fillMaxSize().padding(horizontal = 20.dp)
+                    .padding(top = 12.dp, bottom = LocalRexyBottomClearance.current)
+            ) {
+                HomeHeader(timeGreeting, onOpenSettings)
+                MusicAccessPrompt("Music access needed.", onRecoverMusicAccess)
+            }
+            return@BoxWithConstraints
+        }
         val bottomInset = WindowInsets.navigationBars
             .asPaddingValues()
             .calculateBottomPadding()
@@ -146,13 +156,7 @@ internal fun HomeScreen(
                         }
                     )
 
-                    if (onRecoverMusicAccess != null) {
-                        TextButton(onClick = onRecoverMusicAccess) {
-                            Text("Music access")
-                        }
-                    }
-
-                    if (preparingMixes || showMixError || mixes.isNotEmpty() || onRecoverMusicAccess != null) {
+                    if (preparingMixes || showMixError || mixes.isNotEmpty()) {
                         Spacer(Modifier.height(28.dp - spacingReduction * 0.375f))
                     }
 

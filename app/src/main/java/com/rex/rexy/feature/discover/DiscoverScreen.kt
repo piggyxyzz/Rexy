@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.discover
 
+import com.rex.rexy.ui.app.MusicAccessPrompt
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -82,7 +83,7 @@ internal fun DiscoverScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .verticalScroll(scrollState)
+            .then(if (destination == DiscoverPage.Permission) Modifier else Modifier.verticalScroll(scrollState))
             .padding(bottom = LocalRexyBottomClearance.current)
     ) {
         Spacer(Modifier.height(12.dp))
@@ -109,22 +110,11 @@ internal fun DiscoverScreen(
         ) { page ->
             Column(Modifier.fillMaxWidth()) {
                 when (page) {
-                    DiscoverPage.Permission -> {
-                        Column(Modifier.padding(horizontal = 20.dp)) {
-                            Text(
-                                text = "Allow access to your music to get mixes and picks.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            Spacer(Modifier.height(16.dp))
-
-                            Button(
-                                onClick = { onRequestMusicPermission() }
-                            ) {
-                                Text("Allow music access")
-                            }
-                        }
-                    }
+                    DiscoverPage.Permission -> MusicAccessPrompt(
+                        "Hard to discover what we can’t access.",
+                        onRequestMusicPermission,
+                        Modifier.padding(horizontal = 20.dp)
+                    )
 
                     DiscoverPage.Loading -> {
                         Column(Modifier.padding(horizontal = 20.dp)) {

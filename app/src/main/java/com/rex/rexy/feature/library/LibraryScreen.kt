@@ -178,7 +178,15 @@ internal fun LibraryScreen(
             else -> false
         }
         val content: @Composable () -> Unit = {
-            when (screen) {
+            if (!permissionGranted && screen in listOf("albums", "artists", "albumTracks", "artistTracks", "favorites", "history")) {
+                val (title, message) = when (screen) {
+                    "albums", "albumTracks" -> "Albums" to "Not a single album. Wonder why."
+                    "artists", "artistTracks" -> "Artists" to "Everyone’s mysteriously missing."
+                    "favorites" -> "Favorites" to "Your favorites are keeping a low profile."
+                    else -> "History" to "The past is classified."
+                }
+                LibraryMusicAccess(title, message, { navigate(destination.parent) }, onRequestMusicPermission)
+            } else when (screen) {
                 "overview" -> LibraryOverview(
                     songCount = localSongs?.size,
                     favoriteCount = favorites.size.takeIf { collectionsReady && !isLoading },

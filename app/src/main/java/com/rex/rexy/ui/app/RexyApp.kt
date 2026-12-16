@@ -172,8 +172,19 @@ fun RexyApp(
     var musicReadFailed by remember(context) { mutableStateOf(false) }
     var musicRevision by remember(context) { mutableIntStateOf(0) }
 
+    fun needsMusicSettings(): Boolean {
+        val activity = findActivity(context) ?: return false
+        return OnboardingState.hasRequestedMusic(context) &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, musicPermission)
+    }
+
+    var openSettingsForMusic by remember(context, musicPermission) {
+        mutableStateOf(!musicPermissionGranted && needsMusicSettings())
+    }
+
     fun refreshMusicPermission(refresh: Boolean = false) {
         val granted = context.checkSelfPermission(musicPermission) == PackageManager.PERMISSION_GRANTED
+        openSettingsForMusic = !granted && needsMusicSettings()
         if (granted != musicPermissionGranted) {
             musicPermissionGranted = granted
             musicSongs = null
@@ -204,9 +215,7 @@ fun RexyApp(
             return
         }
 
-        val activity = findActivity(context)
-        val requiresSettings = activity != null && OnboardingState.hasRequestedMusic(context) &&
-            !ActivityCompat.shouldShowRequestPermissionRationale(activity, musicPermission)
+        val requiresSettings = needsMusicSettings()
         if (requiresSettings) {
             if (onboardingActive) advanceOnboarding(OnboardingStage.Complete)
             context.startActivity(
@@ -487,7 +496,7 @@ fun RexyApp(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        if (!onboardingActive) ProvideBottomClearance(bottomClearance) {
+        if (!onboardingActive) ProvideTabDefaults(bottomClearance, openSettingsForMusic) {
             RexyTabContent(selectedTab) { screenTab ->
                 when (screenTab) {
                     RexyTab.Home -> {
@@ -722,8 +731,16 @@ fun RexyApp(
 }
 
 @Composable
-private fun ProvideBottomClearance(clearance: State<Dp>, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalRexyBottomClearance provides clearance.value, content = content)
+private fun ProvideTabDefaults(
+    clearance: State<Dp>,
+    openSettingsForMusic: Boolean,
+    content: @Composable () -> Unit
+) {
+    CompositionLocalProvider(
+        LocalRexyBottomClearance provides clearance.value,
+        LocalMusicSettingsRequired provides openSettingsForMusic,
+        content = content
+    )
 }
 
 private fun Modifier.chromeInteraction(enabled: Boolean): Modifier =

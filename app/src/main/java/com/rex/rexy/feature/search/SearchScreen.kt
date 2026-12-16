@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.search
 
+import com.rex.rexy.ui.app.MusicAccessPrompt
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -47,7 +48,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -413,24 +413,11 @@ internal fun SearchScreen(
 
                 "developerNote" -> DeveloperNote()
 
-                "permission" -> {
-                    Column(Modifier.padding(horizontal = 20.dp)) {
-                        Text(
-                            text = "Allow access to search music stored on your phone.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Spacer(Modifier.height(16.dp))
-
-                        Button(
-                            onClick = {
-                                onRequestMusicPermission()
-                            }
-                        ) {
-                            Text("Allow music access")
-                        }
-                    }
-                }
+                "permission" -> MusicAccessPrompt(
+                    "Searching for the inaccessible.",
+                    onRequestMusicPermission,
+                    Modifier.padding(horizontal = 20.dp).padding(bottom = LocalRexyBottomClearance.current)
+                )
 
                 "loading" -> {
                     Column(Modifier.padding(horizontal = 20.dp)) {

@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.library
 
+import com.rex.rexy.ui.app.MusicAccessPrompt
 import com.rex.rexy.ui.theme.rexySongRowClick
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,6 +46,10 @@ fun LocalMusicScreen(
     hasError: Boolean,
     onRequestMusicPermission: () -> Unit
 ) {
+    if (!permissionGranted) {
+        LibraryMusicAccess("Songs", "Surprisingly, no songs.", onBack, onRequestMusicPermission)
+        return
+    }
     val sort = rememberLibrarySort("local", LibrarySort.Title)
     val ordered = remember(songs, sort.value) { songs.sortedForLibrary(sort.value) }
     val sections = remember(ordered, sort.value) {
@@ -62,18 +66,12 @@ fun LocalMusicScreen(
     LibraryDetailList(onBack) {
         item {
             LibraryPageTitle("Songs", songs.takeIf { it.isNotEmpty() }?.let { "${it.size} songs on this device" },
-                sorting = if (permissionGranted && !isLoading && !hasError && songs.size > 1) ({
+                sorting = if (!isLoading && !hasError && songs.size > 1) ({
                     LibrarySortMenu(sort, listOf(LibrarySort.Title, LibrarySort.Artist, LibrarySort.Album, LibrarySort.Duration))
                 }) else null
             )
-            if (songs.size <= 1 || !permissionGranted || isLoading || hasError) Spacer(Modifier.height(12.dp))
+            if (songs.size <= 1 || isLoading || hasError) Spacer(Modifier.height(12.dp))
             when {
-                !permissionGranted -> {
-                    Text("Allow Rexy to find music stored on your phone.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = onRequestMusicPermission) { Text("Allow music access") }
-                }
                 isLoading -> CircularProgressIndicator()
                 hasError -> Text("Unable to read your music library.")
                 songs.isEmpty() -> Text("No local music found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -206,4 +204,17 @@ private fun formatDuration(durationMs: Long): String {
     val remaining = (seconds % 60).toString().padStart(2, '0')
 
     return "$minutes:$remaining"
+}
+
+@Composable
+internal fun LibraryMusicAccess(
+    title: String,
+    headline: String,
+    onBack: () -> Unit,
+    onRequest: () -> Unit
+) {
+    LibraryDetailList(onBack) {
+        item { LibraryPageTitle(title) }
+        item { MusicAccessPrompt(headline, onRequest, Modifier.fillParentMaxHeight(0.8f)) }
+    }
 }
