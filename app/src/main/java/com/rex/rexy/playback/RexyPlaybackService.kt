@@ -10,6 +10,7 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -44,6 +45,28 @@ class RexyPlaybackService : MediaSessionService() {
     }
 
     private val persistenceListener = object : Player.Listener {
+        override fun onPlayerError(error: PlaybackException) {
+            val player = (mediaSession?.player as? ForwardingPlayer)?.wrappedPlayer ?: return
+            val failedIndex = player.currentMediaItemIndex
+            val failedItem = player.currentMediaItem ?: return
+            Log.w("RexyPlayback", "Playback failed: ${error.errorCodeName}", error)
+            // Run after Media3 has finished dispatching the error and idle transition.
+            saveHandler.post {
+                if (destroyed || player.playerError !== error ||
+                    player.currentMediaItemIndex != failedIndex || player.currentMediaItem != failedItem
+                ) return@post
+                if (error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND &&
+                    player.mediaItemCount > 1
+                ) {
+                    player.removeMediaItem(failedIndex)
+                    player.seekToDefaultPosition(failedIndex.coerceAtMost(player.mediaItemCount - 1))
+                    player.prepare()
+                } else {
+                    player.pause()
+                }
+            }
+        }
+
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
                 playlistChanged = true
@@ -153,6 +176,7 @@ class RexyPlaybackService : MediaSessionService() {
                             .setAlbumTitle(listening?.album)
                             .setExtras(android.os.Bundle().apply {
                                 entry.songKey?.let { putString(PLAYBACK_SONG_KEY, it) }
+                                putString(PLAYBACK_SONG_URI, entry.uri)
                                 listening?.let { putListeningSong(it) }
                                 if (entry.queueIndex == saved.currentIndex) putListeningStart(ListeningStart.RESUMED)
                             })
@@ -176,17 +200,20 @@ class RexyPlaybackService : MediaSessionService() {
         } finally {
             applyingRestore = false
         }
+        savePosition(player)
     }
 
-    private var lastRecordedUri: Uri? = null
+    private var lastRecordedSong: Pair<Uri, String?>? = null
     private val historyListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (!player.isPlaying) return
             val item = player.currentMediaItem ?: return
             val id = item.mediaId.toLongOrNull() ?: return
             val uri = item.localConfiguration?.uri ?: return
-            if (uri == lastRecordedUri) return
-            lastRecordedUri = uri
+            val key = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY)
+            val identity = uri to key
+            if (identity == lastRecordedSong) return
+            lastRecordedSong = identity
 
             val song = LocalSong(
                 id = id,
@@ -194,8 +221,11 @@ class RexyPlaybackService : MediaSessionService() {
                     ?.takeIf { it.isNotBlank() } ?: "Unknown title",
                 artist = item.mediaMetadata.artist?.toString()
                     ?.takeIf { it.isNotBlank() } ?: "Unknown artist",
-                durationMs = player.duration.takeIf { it > 0L } ?: 0L,
-                uri = uri
+                durationMs = item.mediaMetadata.extras?.getLong(LISTENING_DURATION_MS)?.takeIf { it > 0L }
+                    ?: player.duration.coerceAtLeast(0L),
+                uri = uri,
+                album = item.mediaMetadata.albumTitle?.toString() ?: "Unknown album",
+                persistentKey = key
             )
             // MusicCollections already queues the write on a background worker.
             ListeningHistoryStore.record(applicationContext, song)

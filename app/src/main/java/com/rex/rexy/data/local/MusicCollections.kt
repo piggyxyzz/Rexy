@@ -319,7 +319,9 @@ internal object MusicCollections {
     fun toggleFavorite(context: Context, song: LocalSong) {
         submit(context) { db ->
             // Now Playing only has partial tags. Use the full library record.
-            val canonical = libraryByUri[song.uri] ?: return@submit
+            val canonical = libraryByUri[song.uri]?.takeIf {
+                song.persistentKey == null || it.stableKey == song.stableKey
+            } ?: return@submit
             val dao = db.favorites()
             val key = canonical.stableKey
             if (dao.readAll().any { it.songKey == key }) {
@@ -337,7 +339,9 @@ internal object MusicCollections {
     ) {
         submit(context) { db ->
             val dao = db.collections()
-            val canonical = libraryByUri[song.uri] ?: song
+            val canonical = libraryByUri[song.uri]?.takeIf {
+                song.persistentKey == null || it.stableKey == song.stableKey
+            } ?: song
             db.runInTransaction(Runnable {
                 val entries = dao.readCollection(HISTORY)
                 val matching = entries.filter {

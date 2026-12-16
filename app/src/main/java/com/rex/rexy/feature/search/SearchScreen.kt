@@ -215,6 +215,8 @@ internal fun SearchScreen(
         keyboard?.hide()
     }
     val latestDismissSearch by rememberUpdatedState(dismissSearch)
+    val latestQuery by rememberUpdatedState(query.trim())
+    val latestActive by rememberUpdatedState(active)
     var searchBounds by remember { mutableStateOf(Rect.Zero) }
     var screenOrigin by remember { mutableStateOf(Offset.Zero) }
 
@@ -250,14 +252,14 @@ internal fun SearchScreen(
 
     val term = query.trim()
 
-    val searchMatches = session.matches?.takeIf { term.isNotEmpty() && it.library == songs }
+    val searchMatches = session.matches?.takeIf { term.isNotEmpty() }
     LaunchedEffect(songs, term, active, permissionGranted) {
         if (!active || !permissionGranted) return@LaunchedEffect
         if (term.isEmpty()) {
             session.matches = null
             return@LaunchedEffect
         }
-        if (searchMatches?.term == term || songs.isEmpty()) return@LaunchedEffect
+        if ((searchMatches?.term == term && searchMatches.library == songs) || songs.isEmpty()) return@LaunchedEffect
         session.matches = withContext(Dispatchers.Default) {
             val lower = term.lowercase()
             val matches = songs.mapNotNull { song ->
@@ -276,9 +278,9 @@ internal fun SearchScreen(
         }
     }
 
-    val browse = session.browse?.takeIf { it.library == songs }
+    val browse = session.browse
     LaunchedEffect(songs, term.isEmpty(), active, permissionGranted) {
-        if (!active || !permissionGranted || term.isNotEmpty() || browse != null || songs.isEmpty()) return@LaunchedEffect
+        if (!active || !permissionGranted || term.isNotEmpty() || browse?.library == songs || songs.isEmpty()) return@LaunchedEffect
         session.browse = withContext(Dispatchers.Default) {
             val artists = artistEntries(songs).take(12)
             ensureActive()
@@ -287,9 +289,8 @@ internal fun SearchScreen(
     }
 
     // Defer the command until results can confirm that no library item matches.
-    val currentMatches = searchMatches?.takeIf { it.term == term }
-    val savedBrowseScroll = rememberScrollState()
-    val browseScroll = if (browse == null) rememberScrollState() else savedBrowseScroll
+    val currentMatches = searchMatches?.takeIf { it.term == term && it.library == songs }
+    val browseScroll = rememberScrollState()
     val resultsScroll = key(searchMatches?.term ?: term) { rememberLazyListState() }
     val showDeveloperNote = developerNoteRequested && term == DEVELOPER_COMMAND &&
         currentMatches?.isEmpty == true
@@ -533,6 +534,7 @@ internal fun SearchScreen(
                                             artist = artist,
                                             showCount = true,
                                             onClick = {
+                                                if (!latestActive || latestQuery != displayed.term) return@ArtistBubble
                                                 dismissSearch()
                                                 changeQuery(artist.name)
                                                 commitSearch(artist.name)
@@ -567,7 +569,8 @@ internal fun SearchScreen(
                                             MaterialTheme.colorScheme
                                                 .onSurface.copy(alpha = 0.045f)
                                         )
-                                        .clickable(enabled = matches.isNotEmpty()) {
+                                        .clickable(enabled = matches.isNotEmpty() && active && displayed.term == term) {
+                                            if (!latestActive || latestQuery != displayed.term) return@clickable
                                             dismissSearch()
                                             commitSearch(displayed.term)
                                             onSongSelected(
@@ -585,10 +588,11 @@ internal fun SearchScreen(
                             Spacer(Modifier.height(4.dp))
                         }
 
-                        items(matches, key = { it.id }) { song ->
+                        items(matches, key = { it.uri.toString() }) { song ->
                             LocalSongRow(
                                 song = song,
                                 onClick = {
+                                    if (!latestActive || latestQuery != displayed.term) return@LocalSongRow
                                     dismissSearch()
                                     commitSearch(displayed.term)
                                     onSongSelected(song, matches)
@@ -821,7 +825,7 @@ private fun BrowseContent(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                items(albums, key = { it.cover.uri.toString() }) { album ->
+                items(albums, key = { it.cover.displayAlbumKey }) { album ->
                     AlbumTile(
                         album = album,
                         onClick = { onAlbumSelected(album.title) }

@@ -5,6 +5,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.rex.rexy.data.lyrics.LyricsSyncDraft
+import com.rex.rexy.data.local.stableKey
+import com.rex.rexy.data.lyrics.IMPORTED_LYRIC_SOURCE
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.rex.rexy.data.lyrics.LyricsFileExporter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
@@ -161,7 +164,7 @@ internal fun RexyLyrics(
         }
     }
 
-    val timingKey = song.uri.toString()
+    val timingKey = "${song.uri}:${song.stableKey}"
     val timingScope = rememberCoroutineScope()
     var savedOffsetMs by remember(timingKey) { mutableIntStateOf(0) }
     var calibration by remember(timingKey) { mutableStateOf<LyricsCalibration?>(null) }
@@ -189,31 +192,61 @@ internal fun RexyLyrics(
     val effectiveOffsetMs =
         draftOffsetMs ?: savedOffsetMs
 
-    var retry by remember(song.uri, durationMs) {
+    var retry by remember(timingKey, durationMs) {
         mutableIntStateOf(0)
     }
 
-    var result by remember(song.uri, durationMs) {
+    var result by remember(timingKey) {
         mutableStateOf<LyricsResult>(LyricsResult.Loading)
     }
 
-    var isRefreshing by remember(song.uri, durationMs) {
+    var isRefreshing by remember(timingKey, durationMs) {
         mutableStateOf(false)
     }
 
-    var manualRequest by remember(song.uri, durationMs) { mutableStateOf(false) }
-    var lastFailure by remember(song.uri, durationMs) { mutableStateOf<LyricsFailure?>(null) }
+    var manualRequest by remember(timingKey, durationMs) { mutableStateOf(false) }
+    var lastFailure by remember(timingKey, durationMs) { mutableStateOf<LyricsFailure?>(null) }
     var retriedAfterReconnect by remember(song.uri) { mutableStateOf(false) }
 
+    var importing by remember(timingKey) { mutableStateOf(false) }
+    var importRevision by remember(timingKey) { mutableIntStateOf(0) }
+    var pendingImportKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val latestTimingKey by rememberUpdatedState(timingKey)
+    var sourceChoices by remember(timingKey, isOpen) { mutableStateOf<Map<String, LyricsResult>?>(null) }
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = pendingImportKey
+        pendingImportKey = null
+        if (uri != null && target == timingKey) {
+            importing = true
+            timingScope.launch {
+                try {
+                    val imported = LyricsRepository.importFile(context.applicationContext, song, uri)
+                    if (latestTimingKey == target) {
+                        importRevision++
+                        result = imported
+                        lastFailure = null
+                        Toast.makeText(context, "Lyrics imported", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Toast.makeText(context, e.message ?: "Couldn’t import lyrics.", Toast.LENGTH_LONG).show()
+                } finally {
+                    importing = false
+                }
+            }
+        }
+    }
+
     fun requestRefresh(manual: Boolean) {
-        if (isRefreshing || durationMs <= 0L) return
+        if (isRefreshing || importing || durationMs <= 0L) return
         isRefreshing = true
         lastFailure = null
         manualRequest = manual
         retry++
     }
 
-    LaunchedEffect(song.uri, durationMs, isOpen, lastFailure) {
+    LaunchedEffect(timingKey, durationMs, isOpen, lastFailure) {
         val canRetryOnReconnect = when (lastFailure) {
             LyricsFailure.Offline, LyricsFailure.Timeout, LyricsFailure.ServiceUnavailable -> true
             else -> false
@@ -256,7 +289,7 @@ internal fun RexyLyrics(
         }
     }
 
-    LaunchedEffect(song.uri, durationMs, retry) {
+    LaunchedEffect(timingKey, durationMs, retry) {
         if (durationMs <= 0L) {
             return@LaunchedEffect
         }
@@ -265,6 +298,7 @@ internal fun RexyLyrics(
             return@LaunchedEffect
         }
 
+        val loadImportRevision = importRevision
         val hasExistingLyrics =
             result is LyricsResult.Synced ||
                     result is LyricsResult.Plain
@@ -284,6 +318,10 @@ internal fun RexyLyrics(
         } catch (e: Exception) {
             android.util.Log.w("RexyLyrics", "Could not load saved lyrics: ${e.javaClass.simpleName}")
             LyricsResult.Unavailable(LyricsFailure.LoadFailed)
+        }
+        if (importing || loadImportRevision != importRevision) {
+            isRefreshing = false
+            return@LaunchedEffect
         }
         lastFailure = (updatedLyrics as? LyricsResult.Unavailable)?.reason
 
@@ -506,11 +544,48 @@ internal fun RexyLyrics(
             panelTint = panelTint,
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp)
         ) {
-            RexyPopupItem("Share lyrics", divider = true, enabled = vocalIndices.isNotEmpty() && !editorBusy) {
+            RexyPopupItem("Share lyrics", divider = true, enabled = result.fromLocalFile &&
+                vocalIndices.isNotEmpty() && !editorBusy && !importing) {
                 val index = (timedResult as? LyricsResult.Synced)?.let {
                     activeVocalIndex(lyricDisplayLines(it.lines), playbackPosition.value)
                 }
                 startSharing(index)
+            }
+            RexyPopupItem(
+                "Import LRC or TXT",
+                divider = true,
+                enabled = !editorBusy && !importing && pendingImportKey == null
+            ) {
+                if (pendingImportKey == null) {
+                    pendingImportKey = timingKey
+                    try {
+                        importPicker.launch(arrayOf("*/*"))
+                    } catch (_: Exception) {
+                        pendingImportKey = null
+                        Toast.makeText(context, "Couldn’t open the file picker.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            if (vocalIndices.isNotEmpty()) {
+                RexyPopupItem("Choose lyrics source", divider = true,
+                    enabled = !editorBusy && !isRefreshing && !importing
+                ) {
+                    if (!editorBusy) {
+                        editorBusy = true
+                        timingScope.launch {
+                            try {
+                                val choices = LyricsRepository.availableSources(context.applicationContext, song)
+                                if (latestTimingKey == timingKey && choices.isNotEmpty()) sourceChoices = choices
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Couldn’t open saved lyrics.", Toast.LENGTH_SHORT).show()
+                            } finally {
+                                editorBusy = false
+                            }
+                        }
+                    }
+                }
             }
             val canAdjust = result is LyricsResult.Synced && timingReady && !timingSaving
             RexyPopupItem(
@@ -602,18 +677,44 @@ internal fun RexyLyrics(
                         fontSize = 15.sp
                     )
                 },
-                enabled = !isRefreshing &&
+                enabled = !isRefreshing && !importing &&
                         result !is LyricsResult.Loading,
                 onClick = { requestRefresh(manual = true) }
             )
         }
     }
 
+    sourceChoices?.let { choices ->
+        RexyPlayerSheet(
+            title = "Lyrics source",
+            panelTint = panelTint,
+            onDismiss = { sourceChoices = null },
+            showCloseButton = true,
+            dragToDismiss = true
+        ) { close ->
+            choices.forEach { (sourceKey, lyrics) ->
+                TextButton(
+                    onClick = {
+                        result = lyrics
+                        close()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(when (sourceKey) {
+                        "user" -> "My synchronization"
+                        IMPORTED_LYRIC_SOURCE -> "Imported file"
+                        "embedded" -> "Embedded in audio"
+                        else -> "Downloaded"
+                    })
+                }
+            }
+        }
+    }
+
     val shareSelection = selection
     if (isOpen && customizationOpen && shareSelection != null && result.fromLocalFile) {
         val excerpt = remember(shareSelection, shareText) {
-            shareText.subList(vocalIndices[shareSelection.first], vocalIndices[shareSelection.last] + 1)
-                .joinToString("\n")
+            shareSelection.joinToString("\n") { shareText[vocalIndices[it]] }
         }
         LyricShareSheet(
             song = song,

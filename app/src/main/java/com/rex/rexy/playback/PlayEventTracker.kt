@@ -19,7 +19,7 @@ import com.rex.rexy.data.local.PlayEventStore
 import com.rex.rexy.data.local.SongKey
 
 private const val LISTENING_SONG_KEY = "rexy.listening.songKey"
-private const val LISTENING_DURATION_MS = "rexy.listening.durationMs"
+internal const val LISTENING_DURATION_MS = "rexy.listening.durationMs"
 private const val LISTENING_START = "rexy.listening.start"
 private const val CHECKPOINT_INTERVAL_MS = 2_000L
 

@@ -2,9 +2,11 @@ package com.rex.rexy.playback
 
 import android.content.Context
 import android.util.Log
+import android.net.Uri
 import com.rex.rexy.data.local.LegacyImport
 import com.rex.rexy.data.local.LocalSongReader
 import com.rex.rexy.data.local.ListeningSong
+import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.SongKey
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.PlaybackCheckpoint
@@ -15,6 +17,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
 internal const val PLAYBACK_SONG_KEY = "rexy.playback.songKey"
+internal const val PLAYBACK_SONG_URI = "rexy.playback.songUri"
 
 internal data class SavedPlayback(
     val queue: List<PlaybackQueueEntry>,
@@ -69,31 +72,20 @@ internal object PlaybackPersistence {
         }
     }
 
-    private fun resolveRestoredSongs(app: Context, saved: SavedPlayback): SavedPlayback {
-        val library = try {
-            LocalSongReader.read(app)
-        } catch (error: Exception) {
-            Log.w(TAG, "Could not resolve listening metadata for the restored queue", error)
-            emptyList()
-        }
-        val byKey = library.groupBy { it.stableKey }
-        val byUri = library.associateBy { it.uri.toString() }
-        val listening = mutableMapOf<Int, ListeningSong>()
-        val queue = saved.queue.map { entry ->
-            val key = entry.songKey
-            val song = if (key != null) byKey[key]?.singleOrNull() else byUri[entry.uri]?.takeIf {
-                SongKey.normalize(it.title) == SongKey.normalize(entry.title) &&
-                    SongKey.normalize(it.artist) == SongKey.normalize(entry.artist)
-            }
-            if (song != null) listening[entry.queueIndex] = ListeningSong(song)
-            when {
-                key == null -> entry
-                song == null -> entry.copy(uri = "rexy://song/$key")
-                else -> entry.copy(mediaId = song.id.toString(), uri = song.uri.toString(),
-                    title = song.title, artist = song.artist)
+    private fun resolveRestoredSongs(app: Context, saved: SavedPlayback): SavedPlayback? {
+        val library = LocalSongReader.read(app)
+        val readable = mutableMapOf<Uri, Boolean>()
+        val restored = resolvePlaybackQueue(saved, library) { song ->
+            readable.getOrPut(song.uri) {
+                try {
+                    app.contentResolver.openFileDescriptor(song.uri, "r")?.use { true } ?: false
+                } catch (_: java.io.IOException) {
+                    false
+                }
             }
         }
-        return saved.copy(queue = queue, listeningSongs = listening)
+        // Keep the checkpoint when the whole library is temporarily unavailable.
+        return restored.takeIf { it.queue.isNotEmpty() }
     }
 
     fun save(context: Context, snapshot: SavedPlayback) {
@@ -116,14 +108,7 @@ internal object PlaybackPersistence {
                             previous.queue.getOrNull(index) != entry
                         }
                         if (changed.isNotEmpty()) {
-                            val annotated = dao.readQueue().filter { it.songKey != null }
-                                .associateBy { Triple(it.uri, it.title, it.artist) }
-                            dao.putQueue(changed.map { entry ->
-                                if (entry.songKey != null) entry else {
-                                    val key = annotated[Triple(entry.uri, entry.title, entry.artist)]?.songKey
-                                    entry.copy(songKey = key)
-                                }
-                            })
+                            dao.putQueue(changed)
                         }
                         if (snapshot.queue.size < previous.queue.size) {
                             dao.removeTail(snapshot.queue.size)
@@ -200,4 +185,42 @@ internal object PlaybackPersistence {
             Log.i(TAG, "Imported ${queue.size} playback queue entries")
         })
     }
+}
+
+internal fun resolvePlaybackQueue(
+    saved: SavedPlayback,
+    library: List<LocalSong>,
+    isReadable: (LocalSong) -> Boolean
+): SavedPlayback {
+    val byKey = library.groupBy { it.stableKey }
+    val byUri = library.associateBy { it.uri.toString() }
+    val resolved = saved.queue.mapIndexedNotNull { index, entry ->
+        val atUri = byUri[entry.uri]
+        val song = if (entry.songKey != null) {
+            atUri?.takeIf { it.stableKey == entry.songKey && isReadable(it) }
+                ?: byKey[entry.songKey]?.singleOrNull()?.takeIf(isReadable)
+        } else {
+            // Pre-key checkpoints contain only URI, title and artist.
+            atUri?.takeIf {
+                SongKey.normalize(it.title) == SongKey.normalize(entry.title) &&
+                    SongKey.normalize(it.artist) == SongKey.normalize(entry.artist) && isReadable(it)
+            }
+        } ?: return@mapIndexedNotNull null
+        index to song
+    }
+    if (resolved.isEmpty()) return SavedPlayback.Empty
+    val current = resolved.indexOfFirst { it.first >= saved.currentIndex }
+        .takeIf { it >= 0 } ?: resolved.lastIndex
+    val position = if (resolved[current].first == saved.currentIndex) {
+        saved.positionMs.coerceIn(0L, resolved[current].second.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
+    } else 0L
+    return SavedPlayback(
+        queue = resolved.mapIndexed { index, (_, song) ->
+            PlaybackQueueEntry(index, song.id.toString(), song.uri.toString(), song.title,
+                song.artist, song.stableKey)
+        },
+        currentIndex = current,
+        positionMs = position,
+        listeningSongs = resolved.mapIndexed { index, (_, song) -> index to ListeningSong(song) }.toMap()
+    )
 }

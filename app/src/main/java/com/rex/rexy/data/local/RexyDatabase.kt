@@ -437,6 +437,9 @@ interface LyricsDao {
     @Query("DELETE FROM lyrics_entries WHERE songKey = :songKey AND source = 'fetched'")
     fun removeDownloaded(songKey: String)
 
+    @Query("DELETE FROM lyrics_entries WHERE songKey = :songKey AND source = 'draft'")
+    fun removeDraft(songKey: String)
+
     @Query("DELETE FROM lyrics_entries WHERE source = 'fetched'")
     fun clearDownloaded()
 }

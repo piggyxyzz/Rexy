@@ -29,6 +29,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.LocalSongReader
 import com.rex.rexy.data.local.SongFileIdentities
@@ -75,7 +76,6 @@ import com.rex.rexy.data.metadata.MusicMetadataRepository
 import kotlinx.coroutines.flow.conflate
 import androidx.compose.runtime.produceState
 import com.rex.rexy.ui.awaitUiIdle
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import com.rex.rexy.feature.home.currentGreeting
 import com.rex.rexy.data.local.libraryGeneration
@@ -309,13 +309,13 @@ fun RexyApp(
         }
     }
     val rawSongs = musicSongs
-    var metadataSongs by remember(rawSongs) { mutableStateOf<List<LocalSong>?>(null) }
-    LaunchedEffect(rawSongs, metadata) {
-        if (!rawSongs.isNullOrEmpty()) {
-            metadata?.observeLibrary(flowOf(rawSongs))?.collect { metadataSongs = it }
+    var metadataSongs by remember(musicPermissionGranted) { mutableStateOf<List<LocalSong>?>(null) }
+    LaunchedEffect(metadata, musicPermissionGranted) {
+        if (musicPermissionGranted) {
+            metadata?.observeLibrary(snapshotFlow { musicSongs })?.collect { metadataSongs = it }
         }
     }
-    val librarySongs = metadataSongs ?: rawSongs
+    val librarySongs = if (rawSongs.isNullOrEmpty()) rawSongs else metadataSongs ?: rawSongs
     val libraryLifecycle = findLifecycleOwner(context)?.lifecycle
     // A match updates the display. Library tag changes restart identification.
     LaunchedEffect(metadata, rawSongs, libraryLifecycle) {
@@ -405,7 +405,7 @@ fun RexyApp(
     val nestedDestinations = rememberSaveableStateHolder()
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val searchSession = remember(musicPermissionGranted, librarySongs) { SearchSession() }
+    val searchSession = remember(musicPermissionGranted) { SearchSession() }
     val librarySession = remember(musicPermissionGranted) { LibrarySession() }
     val rankings by rememberDiscoverRankings(
         songs = librarySongs,
@@ -562,7 +562,7 @@ fun RexyApp(
                         val discoverPicks = rankings?.picks
                         val mostPlayed = if (musicPermissionGranted) rankings?.mostPlayed.orEmpty() else emptyList()
                         val playRankedSong: (LocalSong) -> Unit = { song ->
-                            if (song.id != playbackState.song?.id || !playbackState.isPlaying) {
+                            if (song.uri != playbackState.song?.uri || !playbackState.isPlaying) {
                                 playbackController.playOrPause(song, mostPlayed)
                             }
                         }
@@ -653,9 +653,12 @@ fun RexyApp(
 
         val displayedPlayerState = playbackState.takeIf { it.song != null } ?: lastPlayerState
         if (displayedPlayerState != null && (miniPlayerVisible || miniPlayerPresent)) {
-            val currentUri = displayedPlayerState.song?.uri
-            val librarySong = remember(librarySongs, currentUri) {
-                librarySongs?.firstOrNull { it.uri == currentUri }
+            val current = displayedPlayerState.song
+            val librarySong = remember(librarySongs, current) {
+                librarySongs?.firstOrNull {
+                    it.uri == current?.uri && (current.persistentKey == null ||
+                        it.stableKey == current.stableKey)
+                }
             }
             RexyPlayerHost(
                 librarySong = librarySong,

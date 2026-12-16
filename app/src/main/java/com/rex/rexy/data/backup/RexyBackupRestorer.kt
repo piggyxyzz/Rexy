@@ -8,6 +8,9 @@ import android.util.JsonToken
 import com.rex.rexy.data.local.*
 import com.rex.rexy.data.metadata.MetadataCorrection
 import com.rex.rexy.data.lyrics.LyricsRepository
+import com.rex.rexy.data.lyrics.LYRIC_DRAFT_SOURCE
+import com.rex.rexy.data.lyrics.IMPORTED_LYRIC_SOURCE
+import com.rex.rexy.data.lyrics.MAX_LYRICS_PAYLOAD_CHARS
 import com.rex.rexy.data.lyrics.LyricsCalibration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -239,6 +242,7 @@ object RexyBackupRestorer {
         if (version >= 2L) labels["songMemories"] = "Song memories"
         if (version >= 5) labels["metadataCorrections"] = "Song information edits"
         if (version >= 6) labels["songFileIdentities"] = "Edited audio file identities"
+        if (version >= 9) labels["lyricsDrafts"] = "Synchronization drafts"
         val manifest = obj(root["counts"])
         require("playEvents" in root) { "Missing listening events." }
         val eventCount = manifest.num("playEvents", max = MAX_EVENTS.toLong()).toInt()
@@ -279,14 +283,15 @@ object RexyBackupRestorer {
         val lyrics = root.array("lyrics").map { raw ->
             val row = obj(raw)
             val source = row.str("source", 32, false)
-            require(source in setOf("fetched", "embedded", "user")) { "Unknown lyrics source." }
+            require(source in setOf("fetched", "embedded", "user") ||
+                (version >= 9 && source == IMPORTED_LYRIC_SOURCE)) { "Unknown lyrics source." }
             val legacy = row["legacyUri"] != null
             if (legacy) {
                 row.str("legacyUri", 16_384)
                 require(source == "fetched") { "Invalid legacy lyrics source." }
             }
             val s = row.song(editedKeys, legacy)
-            val payload = row.str("payload", 512_000, false)
+            val payload = row.str("payload", MAX_LYRICS_PAYLOAD_CHARS, false)
             val synced = row.bool("isSynced")
             require(LyricsRepository.isValidBackupPayload(payload, synced)) { "Invalid saved lyrics payload." }
             // A foreign MediaStore URI is never evidence of a local match. The
@@ -294,6 +299,16 @@ object RexyBackupRestorer {
             LyricsEntry(s.key, source, s.title, s.artist, s.album, s.durationMs, payload, synced,
                 if (legacy) "" else null)
         }.unique("lyrics") { it.songKey to it.source }
+        val drafts = if (version >= 9) root.array("lyricsDrafts").map { raw ->
+            val row = obj(raw)
+            // Earlier builds stored drafts by key without a copy of the tags.
+            val noTags = row["title"] == "" && row["artist"] == "" && row["album"] == "" &&
+                row["durationMs"] == 0L
+            val s = row.song(editedKeys, historicalSession = noTags)
+            val payload = row.str("payload", MAX_LYRICS_PAYLOAD_CHARS, false)
+            require(LyricsRepository.isValidDraftPayload(payload)) { "Invalid synchronization draft." }
+            LyricsEntry(s.key, LYRIC_DRAFT_SOURCE, s.title, s.artist, s.album, s.durationMs, payload, false, null)
+        }.unique("synchronization draft") { it.songKey } else emptyList()
         val corrections = if (version >= 5) root.array("metadataCorrections").map { raw ->
             val row = obj(raw)
             MetadataCorrection(row.str("songKey", 24, false), row.str("title", 200, false),
@@ -344,7 +359,7 @@ object RexyBackupRestorer {
             (it as? String ?: error("Invalid backup warning.")).also { text -> require(text.length <= 4096) }
         }
         require(warnings.size <= 20) { "Too many backup warnings." }
-        return Validated(Data(favorites, playlists, tracks, lyrics, timing, recent,
+        return Validated(Data(favorites, playlists, tracks, lyrics + drafts, timing, recent,
             settings.bool("autoFetchLyrics"), settings.bool("keepLyricsScreenAwake"), searches, memories, corrections, identities),
             counts, warnings, version, eventCount)
     }

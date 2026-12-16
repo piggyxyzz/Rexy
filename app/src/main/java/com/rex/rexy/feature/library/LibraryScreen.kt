@@ -26,6 +26,7 @@ import com.rex.rexy.data.local.PlaylistSummary
 import com.rex.rexy.data.local.PlaylistTrack
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.ui.components.ArtistPortrait
 import com.rex.rexy.ui.components.LocalSongArtwork
 import com.rex.rexy.feature.home.FavoritesScreen
@@ -34,6 +35,7 @@ internal class LibrarySession {
     var groups by mutableStateOf<LibraryGroups?>(null)
     var playlists by mutableStateOf<List<PlaylistSummary>?>(null)
     var tracks by mutableStateOf<Pair<String, List<PlaylistTrack>>?>(null)
+    var openGroup by mutableStateOf<Pair<LibraryRoute, LibraryGroup>?>(null)
 }
 
 @Composable
@@ -107,13 +109,24 @@ internal fun LibraryScreen(
     var lastCollectionKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     val currentGroups = groups?.takeIf { it.source == localSongs }
-    val unavailable = when (route.page) {
-        "albumTracks" -> currentGroups?.albums?.none { it.key == route.collection } == true
-        "artistTracks" -> currentGroups?.artists?.none { it.key == route.collection } == true
-        else -> false
+    val isGroupRoute = route.page == "albumTracks" || route.page == "artistTracks"
+    val openGroup = remember(route, groups, session.openGroup) {
+        val direct = when (route.page) {
+            "albumTracks" -> albums
+            "artistTracks" -> artists
+            else -> emptyList()
+        }.firstOrNull { it.key == route.collection }
+        direct ?: session.openGroup?.takeIf { it.first == route }?.second?.let {
+            followLibraryGroup(it, if (route.page == "albumTracks") albums else artists)
+        }
     }
-    LaunchedEffect(route, unavailable, active) {
-        if (active && unavailable) {
+    LaunchedEffect(route, active, currentGroups, openGroup) {
+        if (!active) return@LaunchedEffect
+        if (!isGroupRoute) {
+            session.openGroup = null
+        } else if (openGroup != null) {
+            session.openGroup = route to openGroup
+        } else if (currentGroups != null) {
             destinationState.removeState(route.stateKey)
             onRouteChange(route.parent)
         }
@@ -152,6 +165,10 @@ internal fun LibraryScreen(
         }
     ) { destination ->
         val screen = destination.page
+        val latestRoute by rememberUpdatedState(route)
+        fun navigate(next: LibraryRoute) {
+            if (active && destination == latestRoute) onRouteChange(next)
+        }
         val selectedGroup = destination.collection
         val waitingForContent = when (screen) {
             "playlists", "playlistTracks" -> summaries == null
@@ -169,14 +186,14 @@ internal fun LibraryScreen(
                     albumCount = groups?.albums?.size,
                     artistCount = groups?.artists?.size,
                     localStatus = localStatus,
-                    onOpen = { onRouteChange(LibraryRoute(it)) }
+                    onOpen = { navigate(LibraryRoute(it)) }
                 )
 
                 "playlists" -> PlaylistsPage(
                     playlists = playlists,
                     library = localSongs.orEmpty(),
-                    onBack = { onRouteChange(LibraryRoute()) },
-                    onOpen = { id -> onRouteChange(LibraryRoute("playlistTracks", id)) }
+                    onBack = { navigate(LibraryRoute()) },
+                    onOpen = { id -> navigate(LibraryRoute("playlistTracks", id)) }
                 )
 
                 "playlistTracks" -> PlaylistTracksPage(
@@ -184,7 +201,7 @@ internal fun LibraryScreen(
                     playlistId = selectedGroup,
                     library = localSongs.orEmpty(),
                     libraryStatus = if (localSongs == null) localStatus else null,
-                    onBack = { onRouteChange(destination.parent) },
+                    onBack = { navigate(destination.parent) },
                     onSongSelected = { song, queue -> onCollectionTrackSelected("playlist:$selectedGroup", song, queue) },
                     active = activeCollectionId == "playlist:$selectedGroup",
                     isPlaying = isPlaying,
@@ -198,12 +215,12 @@ internal fun LibraryScreen(
                     onUnavailable = {
                         if (session.tracks?.first == selectedGroup) session.tracks = null
                         destinationState.removeState(destination.stateKey)
-                        onRouteChange(destination.parent)
+                        navigate(destination.parent)
                     }
                 )
 
                 "local" -> LocalMusicScreen(
-                    onBack = { onRouteChange(LibraryRoute()) },
+                    onBack = { navigate(LibraryRoute()) },
                     onSongSelected = { song, queue -> onCollectionTrackSelected("local", song, queue) },
                     currentSong = currentSong,
                     active = activeCollectionId == "local",
@@ -221,7 +238,7 @@ internal fun LibraryScreen(
                     songs = displayedFavorites,
                     currentSong = currentSong,
                     isPlaying = isPlaying,
-                    onBack = { onRouteChange(LibraryRoute()) },
+                    onBack = { navigate(LibraryRoute()) },
                     onSongSelected = { song, queue -> onCollectionTrackSelected("favorites", song, queue) },
                     active = activeCollectionId == "favorites",
                     onPlayAll = { onToggleCollection("favorites", it) },
@@ -234,7 +251,7 @@ internal fun LibraryScreen(
                     defaultSort = LibrarySort.Recent,
                     songs = displayedHistory,
                     emptyMessage = if (isLoading || !collectionsReady) localStatus else "Your recently played songs will appear here.",
-                    onBack = { onRouteChange(destination.parent) },
+                    onBack = { navigate(destination.parent) },
                     onSongSelected = onSongSelected,
                     currentSong = currentSong
                 )
@@ -255,10 +272,10 @@ internal fun LibraryScreen(
                         } else {
                             "No artists found."
                         },
-                        onBack = { onRouteChange(destination.parent) },
+                        onBack = { navigate(destination.parent) },
                         onSongSelected = onSongSelected,
                         onGroupSelected = { group ->
-                            onRouteChange(LibraryRoute(if (isAlbum) "albumTracks" else "artistTracks", group.key))
+                            navigate(LibraryRoute(if (isAlbum) "albumTracks" else "artistTracks", group.key))
                         }
                     )
                 }
@@ -270,8 +287,8 @@ internal fun LibraryScreen(
                         artists
                     }
 
-                    val group = candidates.firstOrNull {
-                        it.key == selectedGroup
+                    val group = if (destination == route) openGroup else {
+                        candidates.firstOrNull { it.key == selectedGroup }
                     }
                     val songs = remember(group, groups, currentGroups, libraryByUri) {
                         if (currentGroups != null) group?.songs.orEmpty()
@@ -291,7 +308,7 @@ internal fun LibraryScreen(
                         onPlay = { onToggleCollection("$screen:$selectedGroup", it) },
                         onShuffle = { onShuffleCollection("$screen:$selectedGroup", it) },
                         emptyMessage = if (groups == null) localStatus else "No songs found.",
-                        onBack = { onRouteChange(destination.parent) },
+                        onBack = { navigate(destination.parent) },
                         onSongSelected = { song, queue -> onCollectionTrackSelected("$screen:$selectedGroup", song, queue) }
                     )
                 }
@@ -412,5 +429,12 @@ private fun LibraryCollectionScreen(
                 LocalSongRow(song, { onSongSelected(song, orderedSongs) }, song.uri == currentSong?.uri, Modifier.animateItem())
             }
         }
+    }
+}
+
+internal fun followLibraryGroup(previous: LibraryGroup, groups: List<LibraryGroup>): LibraryGroup? {
+    val previousSongs = previous.songs.mapTo(HashSet()) { it.uri to it.stableKey }
+    return groups.singleOrNull { group ->
+        group.songs.any { (it.uri to it.stableKey) in previousSongs }
     }
 }

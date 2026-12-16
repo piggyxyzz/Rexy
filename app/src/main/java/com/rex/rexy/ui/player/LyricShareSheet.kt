@@ -303,6 +303,7 @@ internal fun LyricShareSheet(
             dismissButton = { TextButton(onClick = { confirmRights = false }) { Text("Cancel") } },
             confirmButton = {
                 TextButton(onClick = {
+                    if (sharing || !confirmRights) return@TextButton
                     confirmRights = false
                     sharing = true
                     scope.launch {

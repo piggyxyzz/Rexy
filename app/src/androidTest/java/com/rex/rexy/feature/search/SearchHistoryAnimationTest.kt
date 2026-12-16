@@ -77,6 +77,40 @@ class SearchHistoryAnimationTest {
     }
 
     @Test
+    fun resultScrollAndQuerySurviveRefreshThenBackReturnsToBrowse() {
+        val songs = mutableStateOf((0..80).map { index ->
+            LocalSong(index.toLong(), "Fixture %02d".format(index), "Artist", 1000,
+                Uri.parse("content://media/external/audio/media/$index"))
+        })
+        val query = mutableStateOf("Fixture")
+        compose.setContent {
+            RexyTheme(darkTheme = true) {
+                SearchScreen(
+                    songs = songs.value, permissionGranted = true, isLoading = false, hasError = false,
+                    onRequestMusicPermission = {}, query = query.value,
+                    onQueryChange = { query.value = it }, onSongSelected = { _, _ -> }
+                )
+            }
+        }
+
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("Fixture 65"))
+        compose.onNodeWithText("Fixture 65").assertIsDisplayed()
+        compose.runOnIdle {
+            songs.value = songs.value.map {
+                if (it.title == "Fixture 65") it.copy(artist = "Updated artist") else it
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Updated artist").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Fixture 65").assertIsDisplayed()
+        compose.runOnIdle { assertEquals("Fixture", query.value) }
+        pressBack()
+        compose.onNodeWithText("Browse artists").assertIsDisplayed()
+    }
+
+    @Test
     fun unmatchedEditsKeepTheSameEmptyState() {
         val query = mutableStateOf("zz")
         val songs = listOf(LocalSong(1, "Test song", "Test artist", 1000, Uri.EMPTY))

@@ -6,6 +6,7 @@ import android.util.JsonWriter
 import com.rex.rexy.data.local.*
 import com.rex.rexy.data.metadata.audioDigest
 import com.rex.rexy.data.lyrics.LyricsRepository
+import com.rex.rexy.data.lyrics.LYRIC_DRAFT_SOURCE
 import com.rex.rexy.data.lyrics.LyricsTimingStore
 import com.rex.rexy.data.settings.RexySettings
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +24,7 @@ import kotlin.coroutines.coroutineContext
 /** Versioned interchange format, deliberately independent of Room's schema. */
 object RexyBackupExporter {
     const val FORMAT = "rexy-backup"
-    const val VERSION = 8
+    const val VERSION = 9
 
     data class Result(val bytes: Long, val warnings: List<String>)
 
@@ -80,6 +81,12 @@ object RexyBackupExporter {
                 )
             }
             val warnings = mutableListOf<String>()
+            val (drafts, savedLyrics) = snapshot.lyrics.partition { it.source == LYRIC_DRAFT_SOURCE }
+            val exportableDrafts = drafts.filter { LyricsRepository.isValidDraftPayload(it.payload) }
+            val exportableLyrics = savedLyrics.filter { LyricsRepository.isValidBackupPayload(it.payload, it.isSynced) }
+            if (exportableLyrics.size != savedLyrics.size || exportableDrafts.size != drafts.size) {
+                warnings += "Some older lyrics or drafts exceed this build’s backup limits or are malformed. Their local copies were kept."
+            }
             val byKey = library.groupBy { it.stableKey }
             val byUri = library.associateBy { it.uri.toString() }
             val recent = snapshot.recent.map { entry ->
@@ -135,7 +142,8 @@ object RexyBackupExporter {
                     "favorites" to snapshot.favorites.size,
                     "playlists" to snapshot.playlists.size,
                     "playlistTracks" to snapshot.tracks.size,
-                    "lyrics" to snapshot.lyrics.size,
+                    "lyrics" to exportableLyrics.size,
+                    "lyricsDrafts" to exportableDrafts.size,
                     "lyricsTiming" to snapshot.timing.size,
                     "playEvents" to snapshot.eventCount,
                     "recentSongs" to recent.size,
@@ -168,13 +176,17 @@ object RexyBackupExporter {
                         song(entry.songKey, entry.title, entry.artist, entry.album, entry.durationMs)
                         name("position").value(entry.position)
                     }
-                    w.array("lyrics", snapshot.lyrics) { entry ->
+                    w.array("lyrics", exportableLyrics) { entry ->
                         // Legacy URI is recovery metadata, not a portable identity.
                         song(entry.songKey, entry.title, entry.artist, entry.album, entry.durationMs)
                         name("source").value(entry.source)
                         name("payload").value(entry.payload)
                         name("isSynced").value(entry.isSynced)
                         name("legacyUri").value(entry.legacyUri)
+                    }
+                    w.array("lyricsDrafts", exportableDrafts) { entry ->
+                        song(entry.songKey, entry.title, entry.artist, entry.album, entry.durationMs)
+                        name("payload").value(entry.payload)
                     }
                     w.array("metadataCorrections", snapshot.corrections) { correction ->
                         name("songKey").value(correction.originalKey)
