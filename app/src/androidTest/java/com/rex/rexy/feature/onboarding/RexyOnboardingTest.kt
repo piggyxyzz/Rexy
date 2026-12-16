@@ -2,6 +2,7 @@ package com.rex.rexy.feature.onboarding
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -23,7 +24,7 @@ class RexyOnboardingTest {
         var requests = 0
         var skipped = false
         compose.setContent {
-            RexyTheme {
+            RexyTheme(darkTheme = false) {
                 RexyOnboarding(
                     stage = stage.value,
                     readFailed = false,
@@ -35,9 +36,11 @@ class RexyOnboardingTest {
             }
         }
 
-        compose.onNodeWithText("Meet Rexy.").assertIsDisplayed()
+        compose.onNodeWithText("Welcome to Rexy.").assertIsDisplayed()
         compose.onNodeWithText("Allow music access").assertIsDisplayed()
-        compose.onNodeWithText("No ads. No accounts. Just music.").assertIsDisplayed()
+        compose.onNodeWithText("Allow access to music on your device.").assertIsDisplayed()
+        compose.onNodeWithText("No ads. No accounts. Just music.").assertDoesNotExist()
+        compose.onNodeWithText("Midnight in Violet").assertDoesNotExist()
         compose.onNodeWithText("Get started").assertDoesNotExist()
         compose.onNodeWithText("Not now").performClick()
         compose.runOnIdle {
@@ -47,13 +50,31 @@ class RexyOnboardingTest {
     }
 
     @Test
+    fun pendingPermissionDisablesBothActions() {
+        compose.setContent {
+            RexyTheme {
+                RexyOnboarding(
+                    stage = OnboardingStage.MusicAccess,
+                    readFailed = false,
+                    requestingPermission = true,
+                    onAllowMusic = {},
+                    onSkip = {},
+                    onRetry = {}
+                )
+            }
+        }
+        compose.onNodeWithText("Allow music access").assertIsNotEnabled()
+        compose.onNodeWithText("Not now").assertIsNotEnabled()
+    }
+
+    @Test
     fun allowRequestsPermissionOnlyOnClickAndScanFailureOffersRecovery() {
         val stage = mutableStateOf(OnboardingStage.Welcome)
         val failure = mutableStateOf(false)
         var requests = 0
         var retried = false
         compose.setContent {
-            RexyTheme {
+            RexyTheme(darkTheme = true) {
                 RexyOnboarding(
                     stage = stage.value,
                     readFailed = failure.value,

@@ -38,7 +38,7 @@ object RexySettings {
 
     private fun SharedPreferences.readAppearance(): Appearance {
         val value = getString(APPEARANCE, null)
-        return Appearance.entries.firstOrNull { it.preferenceValue == value } ?: Appearance.System
+        return Appearance.entries.firstOrNull { it.preferenceValue == value } ?: Appearance.Dark
     }
 
     fun appearance(context: Context): Appearance = preferences(context).readAppearance()

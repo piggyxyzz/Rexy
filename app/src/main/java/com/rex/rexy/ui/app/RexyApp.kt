@@ -143,11 +143,10 @@ fun RexyApp(
     val onboardingVisibility = remember { MutableTransitionState(onboardingActive) }
     onboardingVisibility.targetState = onboardingActive
     val view = LocalView.current
-    val onboardingOnScreen = onboardingVisibility.currentState || onboardingVisibility.targetState
-    LaunchedEffect(context, view, darkTheme, onboardingOnScreen) {
+    LaunchedEffect(context, view, darkTheme) {
         findActivity(context)?.window?.let { window ->
             val insets = WindowCompat.getInsetsController(window, view)
-            val useDarkIcons = !darkTheme && !onboardingOnScreen
+            val useDarkIcons = !darkTheme
             insets.isAppearanceLightStatusBars = useDarkIcons
             insets.isAppearanceLightNavigationBars = useDarkIcons
         }
