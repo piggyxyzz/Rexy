@@ -17,6 +17,19 @@ class ManualFadeTest {
         assertEquals(0.4f, fadeGainAt(0.4f, 1f, 0L, 250L), 0f)
     }
 
+    @Test fun partialFadesReverseAtTheSameFullRangeRate() {
+        assertEquals(2_000L, holdFadeDuration(1f, 0f))
+        assertEquals(500L, holdFadeDuration(0.25f, 0f))
+        assertEquals(1_000L, holdFadeDuration(0.5f, 1f))
+        assertTrue(ManualFadePhase.PartialOut.nextHoldFadesIn(playing = true))
+        assertTrue(!ManualFadePhase.PartialIn.nextHoldFadesIn(playing = true))
+        assertTrue(ManualFadePhase.FadedPause.nextHoldFadesIn(playing = false))
+        val partial = ManualFadeState(ManualFadePhase.PartialOut, 0.42f)
+        assertTrue(partial.partial)
+        assertTrue(!partial.ramping)
+        assertEquals(0.42f, partial.displayGain, 0f)
+    }
+
     @Test fun timerAndManualGainsRemainIndependent() {
         assertEquals(0.125f, combinedPlaybackGain(0.25f, 0.5f), 0f)
         assertEquals(0.5f, combinedPlaybackGain(1f, 0.5f), 0f)

@@ -680,6 +680,8 @@ fun RexyApp(
                 openRequest = 0,
                 onTogglePlayback = playbackController::togglePlayback,
                 onFadePlayback = playbackController::togglePlaybackWithFade,
+                onFadeHoldStart = playbackController::startPlaybackFadeHold,
+                onFadeHoldEnd = playbackController::releasePlaybackFadeHold,
                 onSeek = playbackController::seekTo,
                 onReliveMoment = playbackController::reliveMoment,
                 readLyricPosition = playbackController::lyricPosition,

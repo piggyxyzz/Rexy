@@ -47,32 +47,77 @@ class ManualFadePlaybackTest {
                     RexyManualFade.attach(player)
                     player.setMediaItems(listOf(
                         MediaItem.Builder().setMediaId("one").setUri(Uri.fromFile(clip)).build(),
-                        MediaItem.Builder().setMediaId("two").setUri(Uri.fromFile(clip)).build()
+                        MediaItem.Builder().setMediaId("two").setUri(Uri.fromFile(clip)).build(),
+                        MediaItem.Builder().setMediaId("three").setUri(Uri.fromFile(clip)).build()
                     ))
                     player.prepare()
                     player.play()
                     withTimeout(10_000L) { while (!player.isPlaying) delay(20L) }
 
-                    RexyManualFade.toggle()
+                    val first = requireNotNull(RexyManualFade.startHold())
                     withTimeout(4_000L) {
                         RexyManualFade.state.first { it.phase == ManualFadePhase.Out && it.gain < 0.75f }
                     }
                     assertTrue(player.playWhenReady)
                     assertTrue(player.volume < 0.75f)
+                    RexyManualFade.releaseHold(first)
+                    val reduced = RexyManualFade.state.value
+                    assertEquals(ManualFadePhase.PartialOut, reduced.phase)
+                    assertEquals(reduced.gain, player.volume, 0.001f)
+                    delay(2_200L)
+                    assertEquals(reduced, RexyManualFade.state.value)
+                    assertEquals(reduced.gain, player.volume, 0.001f)
+                    assertTrue(player.playWhenReady)
+
+                    // Natural advances keep the reduced level, unlike deliberate skips.
+                    player.seekTo(player.duration - 250L)
+                    withTimeout(5_000L) {
+                        while (player.currentMediaItemIndex != 1) delay(20L)
+                    }
+                    assertEquals(reduced, RexyManualFade.state.value)
+                    assertEquals(reduced.gain, player.volume, 0.001f)
+
+                    // Reverse from the retained level. A stale release must not stop this hold.
+                    val reverse = requireNotNull(RexyManualFade.startHold())
+                    assertEquals(ManualFadePhase.In, RexyManualFade.state.value.phase)
+                    assertEquals(reduced.gain, player.volume, 0.001f)
+                    RexyManualFade.releaseHold(first)
+                    withTimeout(4_000L) {
+                        RexyManualFade.state.first { it.phase == ManualFadePhase.Idle }
+                    }
+                    RexyManualFade.releaseHold(reverse)
+                    assertTrue(player.playWhenReady)
+                    assertEquals(1f, player.volume, 0.001f)
+
+                    val fullOut = requireNotNull(RexyManualFade.startHold())
                     withTimeout(4_000L) {
                         RexyManualFade.state.first { it.phase == ManualFadePhase.FadedPause }
                     }
+                    RexyManualFade.releaseHold(fullOut)
                     assertFalse(player.playWhenReady)
                     assertEquals(1f, player.volume, 0.001f)
                     assertEquals(0f, RexyManualFade.state.value.displayGain, 0f)
 
-                    RexyManualFade.toggle()
+                    val fadeIn = requireNotNull(RexyManualFade.startHold())
                     assertEquals(0f, player.volume, 0.001f)
                     withTimeout(4_000L) {
-                        RexyManualFade.state.first { it.phase == ManualFadePhase.Idle }
+                        RexyManualFade.state.first { it.phase == ManualFadePhase.In && it.gain > 0.25f }
                     }
+                    RexyManualFade.releaseHold(fadeIn)
+                    val partialIn = RexyManualFade.state.value
+                    assertEquals(ManualFadePhase.PartialIn, partialIn.phase)
+                    delay(2_200L)
+                    assertEquals(partialIn, RexyManualFade.state.value)
+                    assertEquals(partialIn.gain, player.volume, 0.001f)
                     assertTrue(player.playWhenReady)
+
+                    // A normal tap still pauses after a released partial fade.
+                    assertFalse(RexyManualFade.interceptToggle())
+                    player.pause()
                     assertEquals(1f, player.volume, 0.001f)
+                    player.play()
+                    assertEquals(1f, player.volume, 0.001f)
+                    withTimeout(10_000L) { while (!player.isPlaying) delay(20L) }
 
                     RexyPlaybackGain.setSleep(player, 0.5f)
                     RexyManualFade.toggle()
@@ -84,15 +129,17 @@ class ManualFadePlaybackTest {
                     assertEquals(0.5f, player.volume, 0.001f)
                     RexyPlaybackGain.setSleep(player, 1f)
 
-                    RexyManualFade.toggle()
+                    val skippedHold = requireNotNull(RexyManualFade.startHold())
                     withTimeout(4_000L) { RexyManualFade.state.first { it.gain < 0.75f } }
                     player.seekToNextMediaItem()
                     withTimeout(4_000L) { RexyManualFade.state.first { it.phase == ManualFadePhase.Idle } }
+                    RexyManualFade.releaseHold(skippedHold)
                     assertEquals(1f, player.volume, 0.001f)
                     assertTrue(player.playWhenReady)
 
-                    RexyManualFade.toggle()
+                    val sliderHold = requireNotNull(RexyManualFade.startHold())
                     withTimeout(4_000L) { RexyManualFade.state.first { it.gain < 0.75f } }
+                    RexyManualFade.releaseHold(sliderHold)
                     RexyManualFade.onVolumeAdjustment()
                     assertEquals(1f, RexyManualFade.state.value.displayGain, 0f)
                     withTimeout(4_000L) { RexyManualFade.state.first { it.phase == ManualFadePhase.Idle } }

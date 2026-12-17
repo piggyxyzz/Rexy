@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import com.rex.rexy.ui.components.RexyFloatingButton
+import com.rex.rexy.ui.components.FloatingButtonStyle
 import androidx.compose.ui.res.painterResource
 import com.rex.rexy.R
 import androidx.compose.material3.MaterialTheme
@@ -64,11 +65,14 @@ internal fun HomeHeader(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            RexyFloatingButton(onClick = onOpenSettings) {
+            RexyFloatingButton(
+                onClick = onOpenSettings,
+                style = FloatingButtonStyle.Glass
+            ) {
                 Icon(
-                    painter = painterResource(R.drawable.rexy_settings),
+                    painter = painterResource(R.drawable.rexy_profile_outline),
                     contentDescription = "Settings",
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(24.dp),
                     tint = MaterialTheme.colorScheme.onSurface
                 )
             }

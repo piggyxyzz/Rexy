@@ -304,6 +304,8 @@ internal fun RexyVolumeControl(
                     contentDescription = "Media volume"
                     when (manualFade.phase) {
                         ManualFadePhase.FadedPause -> stateDescription = "Playback faded out"
+                        ManualFadePhase.PartialOut, ManualFadePhase.PartialIn ->
+                            stateDescription = "Temporarily reduced volume"
                         ManualFadePhase.Out -> stateDescription = "Fading out"
                         ManualFadePhase.In, ManualFadePhase.Restore -> stateDescription = "Fading in"
                         else -> Unit

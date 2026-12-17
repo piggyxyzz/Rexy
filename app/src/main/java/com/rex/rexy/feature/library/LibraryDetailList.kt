@@ -13,18 +13,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
-import com.rex.rexy.ui.components.RexyFloatingButton
+import com.rex.rexy.ui.components.RexyBackButton
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import com.rex.rexy.ui.player.RexyPlayPauseIcon
@@ -49,14 +45,11 @@ internal fun LibraryDetailList(
             ),
             content = content
         )
-        val angle = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 180f else 0f
-        RexyFloatingButton(
+        RexyBackButton(
             onClick = onBack,
             modifier = Modifier.statusBarsPadding().displayCutoutPadding()
-                .padding(start = 16.dp, top = 4.dp).semantics { contentDescription = "Back" }
-        ) {
-            LibraryGlyph("chevron", colors.onSurface, Modifier.size(20.dp).rotate(angle))
-        }
+                .padding(start = 16.dp, top = 4.dp)
+        )
     }
 }
 

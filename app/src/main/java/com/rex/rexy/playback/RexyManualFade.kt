@@ -10,8 +10,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.abs
+import kotlin.math.roundToLong
 
-internal enum class ManualFadePhase { Idle, Out, In, Restore, VolumeOverride, FadedPause }
+internal enum class ManualFadePhase { Idle, Out, In, PartialOut, PartialIn, Restore, VolumeOverride, FadedPause }
 
 internal data class ManualFadeState(
     val phase: ManualFadePhase = ManualFadePhase.Idle,
@@ -25,6 +27,9 @@ internal data class ManualFadeState(
             else -> gain
         }
 
+    val partial: Boolean
+        get() = phase == ManualFadePhase.PartialOut || phase == ManualFadePhase.PartialIn
+
     val ramping: Boolean
         get() = phase == ManualFadePhase.Out || phase == ManualFadePhase.In ||
             phase == ManualFadePhase.Restore || phase == ManualFadePhase.VolumeOverride
@@ -36,18 +41,27 @@ internal fun fadeGainAt(from: Float, to: Float, elapsedMs: Long, durationMs: Lon
     return from + (to - from) * (t * t * (3f - 2f * t))
 }
 
-/** Main-thread, service-owned fade. Collapsing the UI or locking the screen does not cancel it. */
+internal fun ManualFadePhase.nextHoldFadesIn(playing: Boolean): Boolean =
+    !playing || this == ManualFadePhase.Out || this == ManualFadePhase.PartialOut
+
+private const val FULL_FADE_MS = 2_000L
+private const val FRAME_MS = 25L
+
+internal fun holdFadeDuration(from: Float, to: Float): Long =
+    (FULL_FADE_MS * abs(to - from)).roundToLong().coerceAtLeast(FRAME_MS)
+
+/** Service-owned gain, driven by a held gesture even as the player changes surfaces. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal object RexyManualFade {
-    private const val FADE_MS = 2_000L
     private const val RESTORE_MS = 250L
-    private const val FRAME_MS = 25L
     private val handler = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
     private var startGain = 1f
-    private var durationMs = FADE_MS
+    private var durationMs = FULL_FADE_MS
     private var elapsedMs = 0L
     private var lastFrameMs = 0L
+    private var nextHoldId = 0L
+    private var activeHoldId: Long? = null
     private val _state = MutableStateFlow(ManualFadeState())
     val state = _state.asStateFlow()
     private val tick = Runnable { advance() }
@@ -70,13 +84,10 @@ internal object RexyManualFade {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            if (_state.value.phase == ManualFadePhase.Out &&
-                (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
-                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)) {
-                player?.let { finishPause(it) }
-            } else {
-                reset()
-            }
+            // A natural track boundary must not suddenly raise the listening level.
+            if (mediaItem != null && (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)) return
+            reset()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -100,25 +111,57 @@ internal object RexyManualFade {
         this.player = null
     }
 
-    fun toggle() {
-        val active = player ?: return
-        if (active.currentMediaItem == null) return
-        val current = _state.value
-        if (current.phase == ManualFadePhase.Out) {
-            begin(ManualFadePhase.Restore, current.gain, RESTORE_MS)
-            return
-        }
-        if (active.playWhenReady &&
-            (active.playbackState == Player.STATE_READY || active.playbackState == Player.STATE_BUFFERING) &&
-            active.playerError == null) {
-            begin(ManualFadePhase.Out, current.gain, FADE_MS)
-            return
-        }
+    /** Physical holds remember their own identity so a late release cannot stop a newer fade. */
+    fun startHold(): Long? {
+        if (!startFade()) return null
+        val id = ++nextHoldId
+        activeHoldId = id
+        return id
+    }
 
-        if (active.playbackState == Player.STATE_ENDED) active.seekTo(0L)
-        if (active.playbackState == Player.STATE_IDLE || active.playerError != null) active.prepare()
-        begin(ManualFadePhase.In, 0f, FADE_MS)
-        active.play()
+    fun releaseHold(id: Long) {
+        if (activeHoldId != id) return
+        activeHoldId = null
+        handler.removeCallbacks(tick)
+        val current = _state.value
+        val active = player ?: return
+        when {
+            current.gain <= 0f -> finishPause(active)
+            current.gain >= 1f -> reset()
+            current.phase == ManualFadePhase.Out ->
+                _state.value = current.copy(phase = ManualFadePhase.PartialOut)
+            current.phase == ManualFadePhase.In ->
+                _state.value = current.copy(phase = ManualFadePhase.PartialIn)
+        }
+    }
+
+    /** Discrete long-click accessibility action, where there is no physical release event. */
+    fun toggle() {
+        startFade()
+    }
+
+    private fun startFade(): Boolean {
+        val active = player ?: return false
+        if (active.currentMediaItem == null) return false
+        val current = _state.value
+        val playing = active.playWhenReady &&
+            (active.playbackState == Player.STATE_READY || active.playbackState == Player.STATE_BUFFERING) &&
+            active.playerError == null
+        if (playing) {
+            val fadesIn = current.phase.nextHoldFadesIn(playing = true)
+            val target = if (fadesIn) 1f else 0f
+            begin(
+                if (fadesIn) ManualFadePhase.In else ManualFadePhase.Out,
+                current.gain,
+                holdFadeDuration(current.gain, target)
+            )
+        } else {
+            if (active.playbackState == Player.STATE_ENDED) active.seekTo(0L)
+            if (active.playbackState == Player.STATE_IDLE || active.playerError != null) active.prepare()
+            begin(ManualFadePhase.In, 0f, FULL_FADE_MS)
+            active.play()
+        }
+        return true
     }
 
     /** A tap during a fade removes the fade and leaves the song playing. */
@@ -141,13 +184,14 @@ internal object RexyManualFade {
         val current = _state.value
         when {
             current.phase == ManualFadePhase.VolumeOverride -> Unit
-            current.ramping && current.gain < 1f ->
+            (current.ramping || current.partial) && current.gain < 1f ->
                 begin(ManualFadePhase.VolumeOverride, current.gain, RESTORE_MS)
             current.phase != ManualFadePhase.Idle -> reset()
         }
     }
 
     fun reset() {
+        activeHoldId = null
         handler.removeCallbacks(tick)
         _state.value = ManualFadeState()
         player?.let { RexyPlaybackGain.setManual(it, 1f) }
@@ -155,6 +199,7 @@ internal object RexyManualFade {
 
     private fun begin(phase: ManualFadePhase, from: Float, duration: Long) {
         val active = player ?: return
+        activeHoldId = null
         handler.removeCallbacks(tick)
         startGain = from
         durationMs = duration
@@ -190,6 +235,7 @@ internal object RexyManualFade {
     }
 
     private fun finishPause(active: ExoPlayer) {
+        activeHoldId = null
         handler.removeCallbacks(tick)
         RexyPlaybackGain.setManual(active, 0f)
         _state.value = ManualFadeState(ManualFadePhase.FadedPause)

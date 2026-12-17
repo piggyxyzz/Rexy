@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +31,7 @@ import com.rex.rexy.R
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.feature.library.LocalSongRow
 import com.rex.rexy.ui.components.LocalSongArtwork
+import com.rex.rexy.ui.components.RexyBackButton
 import com.rex.rexy.ui.components.SectionHeader
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 
@@ -117,7 +117,7 @@ internal fun MostPlayedScreen(
     ) {
         item {
             Column(Modifier.padding(bottom = 8.dp)) {
-                TextButton(onClick = onBack) { Text("Back") }
+                RexyBackButton(onClick = onBack)
                 SectionHeader(title = MOST_PLAYED_TITLE, subtitle = MOST_PLAYED_PERIOD)
             }
         }

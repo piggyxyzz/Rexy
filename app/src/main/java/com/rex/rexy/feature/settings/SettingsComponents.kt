@@ -1,7 +1,6 @@
 package com.rex.rexy.feature.settings
 
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -24,8 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -37,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.R
+import com.rex.rexy.ui.components.RexyBackButton
 
 private val rowPadding = 16.dp
 private val iconSize = 22.dp
@@ -44,24 +42,7 @@ private val rowGap = 12.dp
 
 @Composable
 internal fun SettingsBackButton(onClick: () -> Unit, enabled: Boolean = true) {
-    val tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f)
-    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
-    Box(
-        modifier = Modifier.size(48.dp)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Back" },
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(Modifier.size(22.dp)) {
-            val tip = center - Offset(7.dp.toPx() * direction, 0f)
-            val end = center + Offset(7.dp.toPx() * direction, 0f)
-            val diagonal = 6.dp.toPx()
-            val stroke = 1.8.dp.toPx()
-            drawLine(tint, tip, end, stroke, StrokeCap.Round)
-            drawLine(tint, tip, tip + Offset(diagonal * direction, -diagonal), stroke, StrokeCap.Round)
-            drawLine(tint, tip, tip + Offset(diagonal * direction, diagonal), stroke, StrokeCap.Round)
-        }
-    }
+    RexyBackButton(onClick = onClick, enabled = enabled)
 }
 
 @Composable

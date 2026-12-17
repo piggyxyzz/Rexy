@@ -406,6 +406,14 @@ class RexyPlaybackController internal constructor(
         updateState()
     }
 
+    fun startPlaybackFadeHold(): Long? {
+        val player = controller ?: return null
+        if (player.currentMediaItem == null) return null
+        return RexyManualFade.startHold()
+    }
+
+    fun releasePlaybackFadeHold(id: Long) = RexyManualFade.releaseHold(id)
+
     fun togglePlaybackWithFade() {
         val player = controller ?: return
         if (player.currentMediaItem == null) return
