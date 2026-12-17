@@ -15,18 +15,23 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.rex.rexy.data.settings.Appearance
 import com.rex.rexy.ui.navigation.RexyCollapsingPage
 import com.rex.rexy.ui.theme.RexyTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -34,6 +39,46 @@ import org.junit.Test
 
 class SettingsHeaderTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun settingsBackRemainsFixedWhileScrolling() {
+        var backs = 0
+        compose.setContent {
+            RexyTheme(darkTheme = true) {
+                SettingsScreen(Appearance.Dark, {}, { backs++ }, {}, {})
+            }
+        }
+
+        val back = compose.onNodeWithContentDescription("Back").assertIsDisplayed()
+        val initialBounds = back.fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("Made for the love of music.").performScrollTo().assertIsDisplayed()
+        back.assertIsDisplayed()
+        assertEquals(initialBounds, back.fetchSemanticsNode().boundsInRoot)
+        back.performClick()
+        compose.runOnIdle { assertEquals(1, backs) }
+    }
+
+    @Test fun backupHeaderCollapsesAndKeepsTitleAndBackVisible() {
+        var backs = 0
+        compose.setContent {
+            RexyTheme(darkTheme = false) {
+                BackupRestoreScreen(onBack = { backs++ })
+            }
+        }
+
+        val back = compose.onNodeWithContentDescription("Back").assertIsDisplayed()
+        val title = compose.onNodeWithText("Backup & Restore").assertIsDisplayed()
+        val expandedTop = title.fetchSemanticsNode().boundsInRoot.top
+
+        compose.onNode(hasScrollAction()).performTouchInput { swipeUp() }
+        compose.onNode(hasScrollAction()).performTouchInput { swipeUp() }
+        title.assertIsDisplayed()
+        assertTrue(title.fetchSemanticsNode().boundsInRoot.top < expandedTop)
+
+        compose.onNodeWithText("Music files are not included.", substring = true).performScrollTo().assertIsDisplayed()
+        title.assertIsDisplayed()
+        back.assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, backs) }
+    }
 
     @Test fun longHeadingWrapsInExpandedAndCollapsedHeadersAtLargeFontSize() {
         val heading = SettingsInfoPage.TagLib.heading

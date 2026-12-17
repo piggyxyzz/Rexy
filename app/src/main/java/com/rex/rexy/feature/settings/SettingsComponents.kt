@@ -1,18 +1,26 @@
 package com.rex.rexy.feature.settings
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +51,29 @@ private val rowGap = 12.dp
 @Composable
 internal fun SettingsBackButton(onClick: () -> Unit, enabled: Boolean = true) {
     RexyBackButton(onClick = onClick, enabled = enabled)
+}
+
+/** Scrollable Settings content with a Library-style floating, stationary back action. */
+@Composable
+internal fun SettingsScrollingPage(
+    scroll: ScrollState,
+    onBack: () -> Unit,
+    contentPadding: PaddingValues,
+    verticalArrangement: Arrangement.Vertical,
+    modifier: Modifier = Modifier,
+    backEnabled: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Box(modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding().navigationBarsPadding()) {
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(contentPadding),
+            verticalArrangement = verticalArrangement,
+            content = content
+        )
+        Box(Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 4.dp)) {
+            SettingsBackButton(onClick = onBack, enabled = backEnabled)
+        }
+    }
 }
 
 @Composable
