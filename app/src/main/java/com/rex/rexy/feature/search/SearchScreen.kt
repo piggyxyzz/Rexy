@@ -52,6 +52,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -209,6 +210,7 @@ internal fun SearchScreen(
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
     active: Boolean = true,
     session: SearchSession = remember { SearchSession() },
+    onRetryLibrary: (() -> Unit)? = null,
     readPlaybackLibrary: () -> List<LocalSong> = { songs }
 ) {
     val context = LocalContext.current
@@ -454,11 +456,17 @@ internal fun SearchScreen(
                 }
 
                 "error" -> {
-                    Text(
-                        text = "Unable to read your music library.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp)
-                    )
+                    Column(Modifier.padding(horizontal = 20.dp)) {
+                        Text(
+                            text = "Unable to read your music library.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (onRetryLibrary != null) {
+                            TextButton(onClick = onRetryLibrary, enabled = active && hasError) {
+                                Text("Try again")
+                            }
+                        }
+                    }
                 }
 
                 "empty" -> {
@@ -521,6 +529,8 @@ internal fun SearchScreen(
                 }
 
                 else -> {
+                    val canPlay = active && permissionGranted && !hasError &&
+                        displayed.term == latestQuery && readPlaybackLibrary().isNotEmpty()
                     LazyColumn(
                         state = resultsScroll,
                         modifier = Modifier.fillMaxSize(),
@@ -584,7 +594,7 @@ internal fun SearchScreen(
                                             MaterialTheme.colorScheme
                                                 .onSurface.copy(alpha = 0.045f)
                                         )
-                                        .clickable(enabled = matches.isNotEmpty() && active && displayed.term == term) {
+                                        .clickable(enabled = matches.isNotEmpty() && canPlay) {
                                             playResults(displayed.term, matches)
                                         }
                                         .padding(
@@ -600,6 +610,7 @@ internal fun SearchScreen(
                         items(matches, key = { it.uri.toString() }) { song ->
                             LocalSongRow(
                                 song = song,
+                                enabled = canPlay,
                                 onClick = { playResults(displayed.term, matches, song) }
                             )
                         }

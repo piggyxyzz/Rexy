@@ -128,6 +128,7 @@ internal fun LocalSongRow(
     isCurrent: Boolean = false,
     modifier: Modifier = Modifier,
     showDuration: Boolean = true,
+    enabled: Boolean = true,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
@@ -141,7 +142,7 @@ internal fun LocalSongRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .rexySongRowClick(onClick = onClick)
+            .rexySongRowClick(enabled = enabled, onClick = onClick)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)

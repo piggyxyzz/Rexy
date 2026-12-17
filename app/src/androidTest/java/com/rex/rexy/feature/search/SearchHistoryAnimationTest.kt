@@ -17,6 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.ui.app.MusicLibraryReadStatus
 import com.rex.rexy.ui.theme.RexyTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -27,6 +28,58 @@ import java.util.concurrent.atomic.AtomicBoolean
 @RunWith(AndroidJUnit4::class)
 class SearchHistoryAnimationTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun failedRefreshDisablesStalePlaybackAndRetryRecoversTheCurrentQuery() {
+        val removed = LocalSong(1, "Fixture removed", "Artist", 1000,
+            Uri.parse("content://media/external/audio/media/1"))
+        val kept = removed.copy(id = 2, title = "Fixture kept",
+            uri = Uri.parse("content://media/external/audio/media/2"))
+        val songs = mutableStateOf(listOf(removed, kept))
+        val revision = mutableStateOf(0 to 0)
+        val libraryRead = MusicLibraryReadStatus().apply { complete(revision.value, succeeded = true) }
+        val played = mutableStateOf<Pair<LocalSong, List<LocalSong>>?>(null)
+        var retries = 0
+
+        compose.setContent {
+            RexyTheme(darkTheme = false) {
+                SearchScreen(
+                    songs = songs.value, permissionGranted = true, isLoading = false,
+                    hasError = libraryRead.hasFailed(revision.value),
+                    onRequestMusicPermission = {}, query = "Fixture", onQueryChange = {},
+                    onSongSelected = { song, queue -> played.value = song to queue },
+                    onRetryLibrary = {
+                        retries++
+                        revision.value = retries + 1 to 0
+                    },
+                    readPlaybackLibrary = { songs.value.takeIf { libraryRead.isVerified(revision.value) }.orEmpty() }
+                )
+            }
+        }
+
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(removed.title).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Play all").assertIsEnabled()
+        compose.runOnIdle { revision.value = 1 to 0 }
+        compose.onNodeWithText(removed.title).assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("Play all").assertIsNotEnabled()
+
+        compose.runOnIdle { libraryRead.complete(revision.value, succeeded = false) }
+        compose.onNodeWithText("Unable to read your music library.").assertIsDisplayed()
+        compose.onNodeWithText("Try again").performClick()
+        compose.runOnIdle {
+            assertEquals(1, retries)
+            assertEquals(null, played.value)
+        }
+        compose.onNodeWithText("Play all").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).assertTextContains("Fixture")
+
+        compose.runOnIdle {
+            songs.value = listOf(kept)
+            libraryRead.complete(revision.value, succeeded = true)
+        }
+        compose.onNodeWithText("Play all").assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { played.value != null }
+        compose.runOnIdle { assertEquals(kept to listOf(kept), played.value) }
+    }
 
     @Test fun retainedRowsUseTheLatestLibraryForBothTrackAndPlayAllActions() {
         fun song(id: Long, title: String) = LocalSong(id, title, "Artist", 1000,

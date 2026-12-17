@@ -164,8 +164,11 @@ fun RexyApp(
         mutableStateOf(context.hasMusicReadPermission())
     }
     var musicSongs by remember(context) { mutableStateOf<List<LocalSong>?>(null) }
-    var musicReadFailed by remember(context) { mutableStateOf(false) }
     var musicRevision by remember(context) { mutableIntStateOf(0) }
+    var sourceRevision by remember(context) { mutableIntStateOf(0) }
+    val libraryRead = remember(context) { MusicLibraryReadStatus() }
+    val libraryRefreshFailed = libraryRead.hasFailed(musicRevision to sourceRevision)
+    val musicReadFailed = libraryRefreshFailed && musicSongs == null
 
     fun needsMusicSettings(): Boolean {
         val activity = findActivity(context) ?: return false
@@ -183,7 +186,7 @@ fun RexyApp(
         if (granted != musicPermissionGranted) {
             musicPermissionGranted = granted
             musicSongs = null
-            musicReadFailed = false
+            libraryRead.reset()
         }
         if (granted && refresh) musicRevision++
     }
@@ -236,8 +239,6 @@ fun RexyApp(
         onDispose { lifecycle?.removeObserver(observer) }
     }
 
-    var sourceRevision by remember(context) { mutableIntStateOf(0) }
-    var loadedLibraryRevision by remember(context) { mutableStateOf<Pair<Int, Int>?>(null) }
     LaunchedEffect(context) {
         SongFileIdentities.libraryChanges.collect { sourceRevision++ }
     }
@@ -275,11 +276,17 @@ fun RexyApp(
         var previousGeneration: Map<String, Pair<String, Long>>? = null
         var processedSource = 0
         snapshotFlow { musicRevision to sourceRevision }.conflate().collect { revision ->
-            try {
-                val (_, source) = revision
-                val force = processedSource != source || musicReadFailed
+            val (_, source) = revision
+            val result = readMusicLibraryWithRetry(
+                isCurrent = { musicPermissionGranted && revision == (musicRevision to sourceRevision) },
+                onFailure = {
+                    previousGeneration = null
+                    refreshMusicPermission()
+                }
+            ) {
                 val previous = musicSongs
-                val (generation, loaded) = withContext(Dispatchers.IO) {
+                val force = processedSource != source
+                withContext(Dispatchers.IO) {
                     val generation = libraryGeneration(app)
                     if (!force && previous != null && generation != null && generation == previousGeneration) {
                         generation to previous
@@ -288,22 +295,19 @@ fun RexyApp(
                         generation to if (fresh == previous) previous else fresh
                     }
                 }
-                if (source != processedSource) LocalArtworkReader.invalidateSources()
-                processedSource = source
-                previousGeneration = generation
-                if (loaded !== previous) {
-                    musicSongs = loaded
-                    FavoritesStore.updateLibrary(app, loaded)
-                }
-                loadedLibraryRevision = revision
-                musicReadFailed = false
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                previousGeneration = null
-                refreshMusicPermission()
-                musicReadFailed = musicPermissionGranted && musicSongs == null
+            } ?: return@collect
+            val (generation, loaded) = result.getOrElse {
+                libraryRead.complete(revision, succeeded = false)
+                return@collect
             }
+            if (source != processedSource) LocalArtworkReader.invalidateSources()
+            processedSource = source
+            previousGeneration = generation
+            if (loaded !== musicSongs) {
+                musicSongs = loaded
+                FavoritesStore.updateLibrary(app, loaded)
+            }
+            libraryRead.complete(revision, succeeded = true)
         }
     }
 
@@ -436,7 +440,7 @@ fun RexyApp(
             }
             if (tab == RexyTab.Discover) showMostPlayed = false
             selectedTab = tab
-            refreshMusicPermission(refresh = musicReadFailed)
+            refreshMusicPermission(refresh = musicReadFailed || (tab == RexyTab.Search && libraryRefreshFailed))
         }
     }
 
@@ -621,16 +625,17 @@ fun RexyApp(
                         songs = librarySongs.orEmpty(),
                         permissionGranted = musicPermissionGranted,
                         isLoading = musicLoading,
-                        hasError = musicReadFailed,
+                        hasError = libraryRefreshFailed,
                         onRequestMusicPermission = ::requestMusicAccess,
                         query = searchQuery,
                         onQueryChange = { searchQuery = it },
                         onSongSelected = playbackController::playOrPause,
                         active = selectedTab == RexyTab.Search,
                         session = searchSession,
+                        onRetryLibrary = { refreshMusicPermission(refresh = true) },
                         readPlaybackLibrary = {
                             musicSongs.takeIf {
-                                musicPermissionGranted && loadedLibraryRevision == (musicRevision to sourceRevision)
+                                musicPermissionGranted && libraryRead.isVerified(musicRevision to sourceRevision)
                             }.orEmpty()
                         }
                     )
@@ -748,10 +753,7 @@ fun RexyApp(
                 requestingPermission = requestingMusicPermission,
                 onAllowMusic = ::requestMusicAccess,
                 onSkip = { advanceOnboarding(OnboardingStage.Complete) },
-                onRetry = {
-                    musicReadFailed = false
-                    refreshMusicPermission(refresh = true)
-                }
+                onRetry = { refreshMusicPermission(refresh = true) }
             )
         }
 
