@@ -7,16 +7,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.pm.PackageManager
 import android.database.ContentObserver
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -32,6 +29,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.LocalSongReader
+import com.rex.rexy.data.local.hasMusicReadPermission
+import com.rex.rexy.data.local.musicReadPermission
 import com.rex.rexy.data.local.SongFileIdentities
 import com.rex.rexy.data.local.LocalArtworkReader
 import kotlinx.coroutines.CancellationException
@@ -160,13 +159,9 @@ fun RexyApp(
     }
 
     // Keep one library snapshot alive across tab changes.
-    val musicPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
-    }
-    var musicPermissionGranted by remember(context, musicPermission) {
-        mutableStateOf(context.checkSelfPermission(musicPermission) == PackageManager.PERMISSION_GRANTED)
+    val musicPermission = musicReadPermission
+    var musicPermissionGranted by remember(context) {
+        mutableStateOf(context.hasMusicReadPermission())
     }
     var musicSongs by remember(context) { mutableStateOf<List<LocalSong>?>(null) }
     var musicReadFailed by remember(context) { mutableStateOf(false) }
@@ -183,7 +178,7 @@ fun RexyApp(
     }
 
     fun refreshMusicPermission(refresh: Boolean = false) {
-        val granted = context.checkSelfPermission(musicPermission) == PackageManager.PERMISSION_GRANTED
+        val granted = context.hasMusicReadPermission()
         openSettingsForMusic = !granted && needsMusicSettings()
         if (granted != musicPermissionGranted) {
             musicPermissionGranted = granted
@@ -656,7 +651,8 @@ fun RexyApp(
                         onShuffleCollection = playbackController::shuffleCollection,
                         onCollectionTrackSelected = playbackController::playCollectionTrack,
                         onSongSelected = playbackController::playOrPause,
-                        session = librarySession
+                        session = librarySession,
+                        groupMetadataReady = rawSongs.isNullOrEmpty() || metadataSongs != null
                     )
                 }
             }

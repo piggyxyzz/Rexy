@@ -57,9 +57,16 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
     var pendingPlaylist by rememberSaveable { mutableStateOf<String?>(null) }
     val busy = operation != null
 
+    fun discardPreview() {
+        preview?.close()
+        preview = null
+    }
+
+    DisposableEffect(Unit) { onDispose { preview?.close() } }
+
     fun goBack() {
         if (busy) return
-        if (preview != null) preview = null else onBack()
+        if (preview != null) discardPreview() else onBack()
     }
 
     // The parent owns navigation; intercept back only when working or previewing.
@@ -199,7 +206,6 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
     }
 
     val pending = preview
-    DisposableEffect(pending) { onDispose { pending?.close() } }
     val scroll = rememberScrollState()
     LaunchedEffect(pending != null) { scroll.scrollTo(0) }
     LaunchedEffect(notice, operation) {
@@ -378,7 +384,7 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
                         scope.launch {
                             try {
                                 val result = RexyBackupRestorer.restore(app, pending)
-                                preview = null
+                                discardPreview()
                                 notice = BackupNotice("Restore complete",
                                     "${result.added} new records · ${result.existing} already present or kept unchanged.",
                                     result.warnings)
@@ -386,7 +392,7 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
                                 throw e
                             } catch (e: Exception) {
                                 Log.e("RexyBackup", "Restore failed", e)
-                                preview = null
+                                discardPreview()
                                 notice = BackupNotice("Restore did not finish",
                                     e.message ?: "Try again.", failed = true)
                             } finally {
@@ -400,7 +406,7 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
                 OutlinedButton(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     enabled = !busy,
-                    onClick = { preview = null }
+                    onClick = ::discardPreview
                 ) { Text("Cancel") }
             }
         }

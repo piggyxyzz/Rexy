@@ -22,6 +22,7 @@ import com.rex.rexy.data.local.ListeningStart
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.PlaybackQueueEntry
 import com.rex.rexy.data.local.PlayEventStore
+import com.rex.rexy.data.local.hasMusicReadPermission
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class RexyPlaybackService : MediaSessionService() {
@@ -29,7 +30,7 @@ class RexyPlaybackService : MediaSessionService() {
     private var playEventTracker: PlayEventTracker? = null
     private val saveHandler = Handler(Looper.getMainLooper())
     private var destroyed = false
-    private var restorePending = true
+    private val restoration = PlaybackRestoration()
     private var applyingRestore = false
     private var playlistChanged = false
 
@@ -39,6 +40,7 @@ class RexyPlaybackService : MediaSessionService() {
 
     private val positionSaver = object : Runnable {
         override fun run() {
+            retryRestore()
             mediaSession?.player?.let { savePosition(it) }
             saveHandler.postDelayed(this, 5_000L)
         }
@@ -81,9 +83,9 @@ class RexyPlaybackService : MediaSessionService() {
             if (applyingRestore || destroyed) return
 
             // A user's new queue takes precedence over a pending cold restore.
-            if (restorePending) {
+            if (restoration.pending) {
                 if (player.mediaItemCount == 0) return
-                restorePending = false
+                restoration.supersede()
                 captureQueue(player)
                 savePosition(player)
                 return
@@ -128,7 +130,7 @@ class RexyPlaybackService : MediaSessionService() {
     }
 
     private fun savePosition(player: Player) {
-        if (restorePending || applyingRestore) return
+        if (restoration.pending || applyingRestore) return
         val queue = queueSnapshot ?: return
         // Never pair the old queue with a new player's position.
         if (player.mediaItemCount != queue.size) return
@@ -147,9 +149,20 @@ class RexyPlaybackService : MediaSessionService() {
         PlaybackPersistence.save(applicationContext, snapshot)
     }
 
+    private fun retryRestore() {
+        if (!restoration.waiting) return
+        val player = (mediaSession?.player as? ForwardingPlayer)?.wrappedPlayer as? ExoPlayer ?: return
+        if (!restoration.start(hasMusicReadPermission())) return
+        PlaybackPersistence.load(applicationContext) { result ->
+            saveHandler.post {
+                if (!destroyed && restoration.complete(result.waitingForMusicAccess)) {
+                    restoreQueue(player, result.snapshot)
+                }
+            }
+        }
+    }
+
     private fun restoreQueue(player: ExoPlayer, saved: SavedPlayback?) {
-        if (destroyed || !restorePending) return
-        restorePending = false
         if (player.mediaItemCount > 0) {
             captureQueue(player)
             savePosition(player)
@@ -259,11 +272,7 @@ class RexyPlaybackService : MediaSessionService() {
         player.addListener(persistenceListener)
         mediaSession = MediaSession.Builder(this, ListeningCommandPlayer(player, tracker)).build()
 
-        PlaybackPersistence.load(applicationContext) { snapshot ->
-            saveHandler.post {
-                if (!destroyed) restoreQueue(player, snapshot)
-            }
-        }
+        retryRestore()
         saveHandler.postDelayed(positionSaver, 5_000L)
     }
 
@@ -276,8 +285,8 @@ class RexyPlaybackService : MediaSessionService() {
         saveHandler.removeCallbacksAndMessages(null)
         mediaSession?.run {
             // Don't overwrite the previous queue if the async restore never finished.
-            if (player.mediaItemCount > 0 || (!restorePending && queueSnapshot != null)) {
-                restorePending = false
+            if (player.mediaItemCount > 0 || (!restoration.pending && queueSnapshot != null)) {
+                restoration.supersede()
                 captureQueue(player)
                 savePosition(player)
             }

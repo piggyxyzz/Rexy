@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.LocalSongReader
 import com.rex.rexy.data.local.LyricsEntry
+import com.rex.rexy.data.local.LyricsSourceChoice
 import com.rex.rexy.data.local.LegacyImport
 import com.rex.rexy.data.local.RexyDatabase
 import com.rex.rexy.data.local.SongKey
@@ -89,6 +90,7 @@ object LyricsRepository {
     private const val LOCAL_TEXT = "fromLocalFile"
     private const val LOCAL_REVISION = "localRevision"
     private const val CALIBRATION_ORIGIN = "calibrationOrigin"
+    private val otherSources = listOf(IMPORTED_LYRIC_SOURCE, EMBEDDED, FETCHED)
     private val lock = Mutex()
 
     private fun normalized(value: String) = SongKey.normalize(value)
@@ -238,15 +240,27 @@ object LyricsRepository {
     internal suspend fun availableSources(context: Context, song: LocalSong): Map<String, LyricsResult> =
         withContext(Dispatchers.IO) { sources(context, song, canonicalSong(context, song)).toMap() }
 
+    internal suspend fun selectSource(context: Context, song: LocalSong, source: String) =
+        withContext(Dispatchers.IO) {
+            require(source == USER || source == EDITED_LYRIC_SOURCE || source in otherSources)
+            lock.withLock {
+                database(context).lyrics().putSourceChoice(LyricsSourceChoice(song.stableKey, source))
+            }
+        }
+
     private suspend fun sources(
-        context: Context, song: LocalSong, canonical: LocalSong?
+        context: Context, song: LocalSong, canonical: LocalSong?, preferred: String? = null
     ): Sequence<Pair<String, LyricsResult>> {
         val rows = lock.withLock {
             canonical?.let { database(context).lyrics().forSong(it.stableKey) }.orEmpty()
         }.associateBy { it.source }
         val localSources = listOf(EDITED_LYRIC_SOURCE, USER)
             .sortedByDescending { localRevision(rows[it]) }
-        return (localSources + listOf(IMPORTED_LYRIC_SOURCE, EMBEDDED, FETCHED)).asSequence().mapNotNull { source ->
+        val ordered = localSources + otherSources
+        val candidates = if (preferred != null && preferred in ordered) {
+            listOf(preferred) + (ordered - preferred)
+        } else ordered
+        return candidates.asSequence().mapNotNull { source ->
             val localFile = canonical ?: song.takeUnless { it.uri.authority == "media" }
             val result = (if (source == EMBEDDED && localFile != null) embeddedLyrics(context, localFile) else null)
                 ?: rows[source]?.let(::decodeEntry)
@@ -588,15 +602,16 @@ object LyricsRepository {
     ): LyricsResult = withContext(Dispatchers.IO) {
 
         val canonical = canonicalSong(context, song)
-        lock.withLock {
+        val preferred = lock.withLock {
             val db = database(context)
             if (canonical != null && db.lyrics().unresolved().any { matches(it, canonical) }) {
                 val library = readLibrary(context)
                 db.runInTransaction(Runnable { reconcile(db, library) })
             }
+            db.lyrics().sourceChoice(song.stableKey)
         }
         if (!forceRefresh || !allowNetwork) {
-            sources(context, song, canonical).firstOrNull()?.let { return@withContext it.second }
+            sources(context, song, canonical, preferred).firstOrNull()?.let { return@withContext it.second }
         }
 
         // Cached lyrics are available in both fetching modes.
@@ -668,6 +683,10 @@ object LyricsRepository {
                     lock.withLock {
                         database(context).lyrics().put(canonical.lyricEntry(FETCHED, body, synced))
                     }
+                }
+                if (preferred != null && preferred != FETCHED) {
+                    val selected = sources(context, song, canonical, preferred).firstOrNull()
+                    if (selected?.first == preferred) return@withContext selected.second
                 }
             }
             result

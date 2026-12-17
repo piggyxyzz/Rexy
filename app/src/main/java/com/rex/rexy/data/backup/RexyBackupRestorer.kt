@@ -472,38 +472,45 @@ object RexyBackupRestorer {
         }
     }
 
-    suspend fun inspect(context: Context, uri: Uri): Preview = withContext(Dispatchers.IO) {
-        // A killed process cannot dispose its preview. Keep the current process's leases intact.
-        synchronized(this@RexyBackupRestorer) {
-            if (!cleanedPreviews) {
-                context.cacheDir.listFiles()?.filter {
-                    it.name.startsWith("rexy-preview-") && it.extension == "json"
-                }?.forEach { it.delete() }
-                cleanedPreviews = true
-            }
-        }
-        val archive = File.createTempFile("rexy-preview-", ".json", context.cacheDir)
+    suspend fun inspect(context: Context, uri: Uri): Preview {
+        var unclaimedArchive: File? = null
         try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                BoundedInput(input, checkTokens = true).use { bounded ->
-                    archive.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val length = bounded.read(buffer)
-                            if (length < 0) break
-                            output.write(buffer, 0, length)
-                        }
+            val preview = withContext(Dispatchers.IO) {
+                // A killed process cannot dispose its preview. Keep the current process's leases intact.
+                synchronized(this@RexyBackupRestorer) {
+                    if (!cleanedPreviews) {
+                        context.cacheDir.listFiles()?.filter {
+                            it.name.startsWith("rexy-preview-") && it.extension == "json"
+                        }?.forEach { it.delete() }
+                        cleanedPreviews = true
                     }
                 }
-            } ?: error("Could not read selected file.")
-            val validated = readValidated(archive)
-            val library = readLibrary(context, validated.data.identities).songs
-            val events = validateEvents(archive, validated, library.keys, true)
-            Preview(validated.data, validated.counts, events.matched, events.missing, validated.warnings,
-                archive, validated.version, events.legacy)
+                val archive = File.createTempFile("rexy-preview-", ".json", context.cacheDir)
+                unclaimedArchive = archive
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    BoundedInput(input, checkTokens = true).use { bounded ->
+                        archive.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val length = bounded.read(buffer)
+                                if (length < 0) break
+                                output.write(buffer, 0, length)
+                            }
+                        }
+                    }
+                } ?: error("Could not read selected file.")
+                val validated = readValidated(archive)
+                val library = readLibrary(context, validated.data.identities).songs
+                val events = validateEvents(archive, validated, library.keys, true)
+                Preview(validated.data, validated.counts, events.matched, events.missing, validated.warnings,
+                    archive, validated.version, events.legacy)
+            }
+            coroutineContext.ensureActive()
+            return preview
         } catch (error: Throwable) {
-            archive.delete()
+            // The IO block can finish before cancellation prevents delivery to the caller.
+            unclaimedArchive?.delete()
             throw error
         }
     }

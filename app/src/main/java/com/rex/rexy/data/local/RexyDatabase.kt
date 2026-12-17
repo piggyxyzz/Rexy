@@ -415,8 +415,17 @@ data class DownloadedLyricsMetadata(
     val sizeBytes: Long
 )
 
+@Entity(tableName = "lyrics_source_choices")
+data class LyricsSourceChoice(@PrimaryKey val songKey: String, val source: String)
+
 @Dao
 interface LyricsDao {
+    @Query("SELECT source FROM lyrics_source_choices WHERE songKey = :songKey")
+    fun sourceChoice(songKey: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun putSourceChoice(choice: LyricsSourceChoice)
+
     @Query("SELECT * FROM lyrics_entries ORDER BY songKey ASC, source ASC")
     fun readAllForBackup(): List<LyricsEntry>
 
@@ -479,6 +488,7 @@ interface LyricsTimingDao {
         PlayEvent::class,
         FavoriteEntry::class,
         LyricsEntry::class,
+        LyricsSourceChoice::class,
         PlaylistEntry::class,
         PlaylistTrack::class,
         LyricsTimingEntry::class,
@@ -491,7 +501,7 @@ interface LyricsTimingDao {
         ListeningSummaryBoundary::class,
         DirtyListeningSummary::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = true
 )
 abstract class RexyDatabase : RoomDatabase() {
@@ -795,6 +805,12 @@ abstract class RexyDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE lyrics_source_choices (songKey TEXT NOT NULL PRIMARY KEY, source TEXT NOT NULL)")
+            }
+        }
+
         fun create(context: Context): RexyDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -802,7 +818,7 @@ abstract class RexyDatabase : RoomDatabase() {
                     RexyDatabase::class.java,
                     "rexy.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
                     .build()
                     .also { instance = it }
             }

@@ -1,8 +1,21 @@
 package com.rex.rexy.data.local
 
+import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.MediaStore
+
+internal val musicReadPermission: String
+    get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+
+internal fun Context.hasMusicReadPermission(): Boolean =
+    checkSelfPermission(musicReadPermission) == PackageManager.PERMISSION_GRANTED
 
 // The external collection merges all mounted volumes. Generations reset on a store rebuild.
 internal fun libraryGeneration(context: Context): Map<String, Pair<String, Long>>? {

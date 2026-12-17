@@ -12,6 +12,7 @@ import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.PlaybackCheckpoint
 import com.rex.rexy.data.local.PlaybackQueueEntry
 import com.rex.rexy.data.local.RexyDatabase
+import com.rex.rexy.data.local.hasMusicReadPermission
 import org.json.JSONArray
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -30,6 +31,36 @@ internal data class SavedPlayback(
     }
 }
 
+internal data class PlaybackLoadResult(
+    val snapshot: SavedPlayback?,
+    val waitingForMusicAccess: Boolean = false
+)
+
+// Confined to the player's application thread.
+internal class PlaybackRestoration {
+    private enum class State { Waiting, Loading, Finished }
+
+    private var state = State.Waiting
+    val pending: Boolean get() = state != State.Finished
+    val waiting: Boolean get() = state == State.Waiting
+
+    fun start(hasMusicAccess: Boolean): Boolean {
+        if (!waiting || !hasMusicAccess) return false
+        state = State.Loading
+        return true
+    }
+
+    fun complete(waitingForMusicAccess: Boolean): Boolean {
+        if (state != State.Loading) return false
+        state = if (waitingForMusicAccess) State.Waiting else State.Finished
+        return !waitingForMusicAccess
+    }
+
+    fun supersede() {
+        state = State.Finished
+    }
+}
+
 /** All database reads, legacy parsing and writes happen on one worker. */
 internal object PlaybackPersistence {
     private const val TAG = "RexyPlaybackStore"
@@ -40,9 +71,13 @@ internal object PlaybackPersistence {
     // Only accessed on the worker. A failed write never advances this cache.
     private var committed: SavedPlayback? = null
 
-    fun load(context: Context, onLoaded: (SavedPlayback?) -> Unit) {
+    fun load(context: Context, onLoaded: (PlaybackLoadResult) -> Unit) {
         val app = context.applicationContext
         worker.execute {
+            if (!app.hasMusicReadPermission()) {
+                onLoaded(PlaybackLoadResult(null, waitingForMusicAccess = true))
+                return@execute
+            }
             val result = try {
                 val db = RexyDatabase.create(app)
                 importLegacy(app, db)
@@ -68,7 +103,11 @@ internal object PlaybackPersistence {
                 Log.e(TAG, "Unable to restore playback", e)
                 null
             }
-            onLoaded(result)
+            onLoaded(if (result?.queue?.isEmpty() == true || app.hasMusicReadPermission()) {
+                PlaybackLoadResult(result)
+            } else {
+                PlaybackLoadResult(null, waitingForMusicAccess = true)
+            })
         }
     }
 

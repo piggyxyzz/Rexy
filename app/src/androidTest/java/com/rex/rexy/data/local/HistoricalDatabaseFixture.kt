@@ -10,7 +10,7 @@ internal fun openMigratedDatabase(app: Context, name: String): RexyDatabase =
     Room.databaseBuilder(app, RexyDatabase::class.java, name).addMigrations(
         RexyDatabase.MIGRATION_8_9, RexyDatabase.MIGRATION_9_10, RexyDatabase.MIGRATION_10_11,
         RexyDatabase.MIGRATION_11_12, RexyDatabase.MIGRATION_12_13, RexyDatabase.MIGRATION_13_14,
-        RexyDatabase.MIGRATION_14_15, RexyDatabase.MIGRATION_15_16
+        RexyDatabase.MIGRATION_14_15, RexyDatabase.MIGRATION_15_16, RexyDatabase.MIGRATION_16_17
     ).build()
 
 internal fun createPreviousDatabase(app: Context, name: String, version: Int, seed: (SQLiteDatabase) -> Unit) {

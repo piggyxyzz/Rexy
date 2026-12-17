@@ -8,10 +8,14 @@ import com.rex.rexy.data.backup.RexyBackupExporter
 import com.rex.rexy.data.backup.RexyBackupRestorer
 import com.rex.rexy.data.local.LocalSongReader
 import com.rex.rexy.data.local.LyricsEntry
+import com.rex.rexy.data.local.LyricsSourceChoice
 import com.rex.rexy.data.local.RexyDatabase
+import com.rex.rexy.data.local.createPreviousDatabase
+import com.rex.rexy.data.local.openMigratedDatabase
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.metadata.MetadataCorrectionTest
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -21,6 +25,72 @@ import org.junit.Test
 
 class LyricsImportBackupTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test fun explicitSourceWinsOnReloadAndFallsBackWhileItIsMissing() = runBlocking<Unit>(Dispatchers.IO) {
+        val media = MetadataCorrectionTest.installFixture(app, "mp3")
+        val song = requireNotNull(LocalSongReader.readById(app, ContentUris.parseId(media)))
+        val db = RexyDatabase.create(app)
+        val downloaded = LyricsEntry(song.stableKey, "fetched", song.title, song.artist, song.album,
+            song.durationMs, """{"plainLyrics":"Downloaded version"}""", false, null)
+        suspend fun load() = LyricsRepository.load(app, song, song.durationMs, allowNetwork = false)
+
+        try {
+            val imported = LyricsRepository.importText(app, song, "Imported version")
+            db.lyrics().put(downloaded)
+            assertEquals(imported, load())
+
+            LyricsRepository.selectSource(app, song, "fetched")
+            assertEquals("fetched", db.lyrics().sourceChoice(song.stableKey))
+            assertEquals(LyricsResult.Plain("Downloaded version"), load())
+
+            db.lyrics().removeDownloaded(song.stableKey)
+            assertEquals(imported, load())
+            db.lyrics().put(downloaded)
+            assertEquals(LyricsResult.Plain("Downloaded version"), load())
+        } finally {
+            db.openHelper.writableDatabase.execSQL(
+                "DELETE FROM lyrics_source_choices WHERE songKey = ?", arrayOf(song.stableKey)
+            )
+            db.openHelper.writableDatabase.execSQL(
+                "DELETE FROM lyrics_entries WHERE songKey = ?", arrayOf(song.stableKey)
+            )
+            app.contentResolver.delete(media, null, null)
+        }
+    }
+
+    @Test fun sourceChoiceMigrationKeepsLyricsAndTimingAndPersistsAcrossDatabaseReopen() {
+        val name = "lyrics-source-migration-${UUID.randomUUID()}.db"
+        val lyric = LyricsEntry("song", "fetched", "Title", "Artist", "Album", 1000,
+            """{"plainLyrics":"Saved lyrics"}""", false, null)
+        try {
+            createPreviousDatabase(app, name, 16) { db ->
+                db.execSQL(
+                    "INSERT INTO lyrics_entries (songKey,source,title,artist,album,durationMs,payload,isSynced) VALUES (?,?,?,?,?,?,?,?)",
+                    arrayOf<Any>(lyric.songKey, lyric.source, lyric.title, lyric.artist, lyric.album,
+                        lyric.durationMs, lyric.payload, 0)
+                )
+                db.execSQL("INSERT INTO lyrics_timing (songKey, offsetMs) VALUES ('song', 125)")
+            }
+            val migrated = openMigratedDatabase(app, name)
+            try {
+                assertEquals(lyric, migrated.lyrics().forSong("song").single())
+                assertEquals(125, migrated.lyricsTiming().find("song")?.offsetMs)
+                assertNull(migrated.lyrics().sourceChoice("song"))
+                migrated.lyrics().putSourceChoice(LyricsSourceChoice("song", "fetched"))
+            } finally {
+                migrated.close()
+            }
+            val reopened = openMigratedDatabase(app, name)
+            try {
+                assertEquals("fetched", reopened.lyrics().sourceChoice("song"))
+                assertEquals(lyric, reopened.lyrics().forSong("song").single())
+            } finally {
+                reopened.close()
+            }
+        } finally {
+            app.deleteDatabase(name)
+        }
+    }
 
     @Test fun localFilesStaySeparateAndUnfinishedDraftSurvivesBackupRestore() = runBlocking(Dispatchers.IO) {
         val media = MetadataCorrectionTest.installFixture(app, "mp3")

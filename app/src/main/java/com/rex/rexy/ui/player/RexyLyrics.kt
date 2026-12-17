@@ -122,7 +122,9 @@ import com.rex.rexy.data.lyrics.LyricsCalibration
 import com.rex.rexy.data.lyrics.timedLines
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
@@ -215,7 +217,7 @@ internal fun RexyLyrics(
     var retriedAfterReconnect by remember(song.uri) { mutableStateOf(false) }
 
     var importing by remember(timingKey) { mutableStateOf(false) }
-    var importRevision by remember(timingKey) { mutableIntStateOf(0) }
+    var lyricsRevision by remember(timingKey) { mutableIntStateOf(0) }
     var pendingImportKey by rememberSaveable { mutableStateOf<String?>(null) }
     val latestTimingKey by rememberUpdatedState(timingKey)
     var sourceChoices by remember(timingKey, isOpen) { mutableStateOf<Map<String, LyricsResult>?>(null) }
@@ -236,7 +238,7 @@ internal fun RexyLyrics(
             try {
                 val imported = read()
                 if (latestTimingKey == target) {
-                    importRevision++
+                    lyricsRevision++
                     result = imported
                     lastFailure = null
                     onImported()
@@ -345,7 +347,7 @@ internal fun RexyLyrics(
             return@LaunchedEffect
         }
 
-        val loadImportRevision = importRevision
+        val loadLyricsRevision = lyricsRevision
         val hasExistingLyrics =
             result is LyricsResult.Synced ||
                     result is LyricsResult.Plain
@@ -366,7 +368,7 @@ internal fun RexyLyrics(
             android.util.Log.w("RexyLyrics", "Could not load saved lyrics: ${e.javaClass.simpleName}")
             LyricsResult.Unavailable(LyricsFailure.LoadFailed)
         }
-        if (importing || loadImportRevision != importRevision) {
+        if (importing || loadLyricsRevision != lyricsRevision) {
             isRefreshing = false
             return@LaunchedEffect
         }
@@ -823,7 +825,7 @@ internal fun RexyLyrics(
                                 )
                             }
                             if (latestTimingKey == timingKey) {
-                                importRevision++
+                                lyricsRevision++
                                 result = saved
                                 lastFailure = null
                                 close()
@@ -854,10 +856,31 @@ internal fun RexyLyrics(
         ) { close ->
             choices.forEach { (sourceKey, lyrics) ->
                 TextButton(
-                    onClick = {
-                        result = lyrics
-                        close()
+                    onClick = chooseSource@{
+                        if (editorBusy || importing) return@chooseSource
+                        editorBusy = true
+                        timingScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                withContext(NonCancellable) {
+                                    LyricsRepository.selectSource(context.applicationContext, song, sourceKey)
+                                }
+                                ensureActive()
+                                if (latestTimingKey == timingKey) {
+                                    lyricsRevision++
+                                    result = lyrics
+                                    lastFailure = null
+                                    close()
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Couldn’t save lyrics source.", Toast.LENGTH_SHORT).show()
+                            } finally {
+                                editorBusy = false
+                            }
+                        }
                     },
+                    enabled = !editorBusy && !importing,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(when (sourceKey) {

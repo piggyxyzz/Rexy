@@ -16,8 +16,13 @@ import com.rex.rexy.data.local.RexyDatabase
 import com.rex.rexy.data.local.SongKey
 import java.io.File
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -32,6 +37,47 @@ class ListeningBackupTest {
     private val key = SongKey.of("Test Song", "Test Artist", "Test Album", 120_000)
     private val event = PlayEvent(songKey = key, title = "Test Song", artist = "Test Artist", album = "Test Album",
         durationMs = 120_000, startedAtMs = 10_000, listenedMs = 35_000, completed = false)
+
+    @Test fun cancellationOnReturnFromIoDeletesOnlyTheUndeliveredPreview() = runBlocking<Unit> {
+        val backup = File.createTempFile("preview-source-", ".rexybackup", app.cacheDir)
+        val uri = Uri.fromFile(backup)
+        fun archives() = app.cacheDir.listFiles().orEmpty().filter {
+            it.name.startsWith("rexy-preview-") && it.extension == "json"
+        }.toSet()
+        val dispatched = Channel<Runnable>(Channel.UNLIMITED)
+        val caller = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                check(dispatched.trySend(block).isSuccess)
+            }
+        }
+
+        try {
+            RexyBackupExporter.export(app, uri)
+            val sourceSize = backup.length()
+            RexyBackupRestorer.inspect(app, uri).use {
+                val before = archives()
+                var delivered = false
+                val inspection = launch(caller) {
+                    RexyBackupRestorer.inspect(app, uri).use { delivered = true }
+                }
+                withTimeout(30_000) { dispatched.receive() }.run()
+                val returning = withTimeout(30_000) { dispatched.receive() }
+                try {
+                    assertEquals(1, (archives() - before).size)
+                } finally {
+                    inspection.cancel()
+                    returning.run()
+                    inspection.join()
+                }
+                assertTrue(!delivered)
+                assertEquals(before, archives())
+                assertTrue(backup.exists())
+                assertEquals(sourceSize, backup.length())
+            }
+        } finally {
+            backup.delete()
+        }
+    }
 
     @Test
     fun legacyAndIdentifiedBackupsMergeInEitherOrderWithoutDroppingMultiplicity() {
