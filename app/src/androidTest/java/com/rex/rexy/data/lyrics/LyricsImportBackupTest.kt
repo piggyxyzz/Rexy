@@ -3,6 +3,7 @@ package com.rex.rexy.data.lyrics
 import android.content.ContentUris
 import android.net.Uri
 import androidx.core.content.FileProvider
+import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rex.rexy.data.backup.RexyBackupExporter
 import com.rex.rexy.data.backup.RexyBackupRestorer
@@ -127,18 +128,21 @@ class LyricsImportBackupTest {
             LyricsRepository.keepSyncDraft(app, song, draft)
             db.lyrics().put(LyricsEntry(song.stableKey, "fetched", song.title, song.artist, song.album,
                 song.durationMs, """{"plainLyrics":"Downloaded version"}""", false, null))
+            LyricsRepository.selectSource(app, song, "fetched")
 
             val plainEdit = LyricsRepository.saveEditedLyrics(
                 app, song, LyricsResult.Plain("Downloaded version"), listOf("Corrected text")
             )
             assertEquals(LyricsResult.Plain("Corrected text"), plainEdit)
             assertEquals(plainEdit, LyricsRepository.availableSources(app, song)[EDITED_LYRIC_SOURCE])
+            assertEquals(plainEdit, LyricsRepository.load(app, song, song.durationMs, allowNetwork = false))
             // Correcting a provider version does not change its original provenance.
             assertTrue(!plainEdit.fromLocalFile)
             val marks = LyricsCalibration(imported.fingerprint, 100L, 150L, 500L, 600L, 0)
             LyricsTimingStore.save(app, song, 120)
             LyricsTimingStore.saveCalibration(app, song, marks)
             val timingBeforeEdit = db.lyricsTiming().find(song.stableKey)
+            LyricsRepository.selectSource(app, song, IMPORTED_LYRIC_SOURCE)
             val edited = LyricsRepository.saveEditedLyrics(
                 app, song, imported, listOf("Corrected first", "Corrected first", "Corrected second"), marks
             ) as LyricsResult.Synced
@@ -151,6 +155,15 @@ class LyricsImportBackupTest {
                 LyricsRepository.saveEditedLyrics(app, song, edited,
                     listOf("[00:02.000]Invalid", "Corrected first", "Corrected second"), marks)
             }.isFailure)
+            val reopened = Room.databaseBuilder(
+                app, RexyDatabase::class.java, requireNotNull(db.openHelper.databaseName)
+            ).build()
+            try {
+                assertEquals(EDITED_LYRIC_SOURCE, reopened.lyrics().sourceChoice(song.stableKey))
+                assertEquals(timingBeforeEdit, reopened.lyricsTiming().find(song.stableKey))
+            } finally {
+                reopened.close()
+            }
 
             val sources = LyricsRepository.availableSources(app, song)
             assertEquals(EDITED_LYRIC_SOURCE, sources.keys.first())
@@ -189,11 +202,15 @@ class LyricsImportBackupTest {
                 assertNull(LyricsRepository.readSyncDraft(app, song))
                 val afterSync = LyricsRepository.availableSources(app, song)
                 assertEquals("user", afterSync.keys.first())
+                assertEquals(expectedUser, LyricsRepository.load(app, song, song.durationMs, allowNetwork = false))
                 assertEquals(edited, afterSync[EDITED_LYRIC_SOURCE])
                 assertEquals(imported, afterSync[IMPORTED_LYRIC_SOURCE])
             }
         } finally {
             clearFixtureLyrics()
+            db.openHelper.writableDatabase.execSQL(
+                "DELETE FROM lyrics_source_choices WHERE songKey = ?", arrayOf(song.stableKey)
+            )
             app.contentResolver.delete(media, null, null)
             listOf(plain, synced, backup).forEach { it.delete() }
         }

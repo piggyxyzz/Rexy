@@ -1,9 +1,16 @@
 package com.rex.rexy.playback
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -33,6 +40,23 @@ class RexyPlaybackService : MediaSessionService() {
     private val restoration = PlaybackRestoration()
     private var applyingRestore = false
     private var playlistChanged = false
+    private var observingLibrary = false
+    private var observingStorage = false
+    private var storageIndexing = false
+    private val restoreRequest = Runnable { retryRestore() }
+    private val libraryObserver = object : ContentObserver(saveHandler) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            val table = uri?.pathSegments?.getOrNull(1)
+            if (table != null && table != "audio" && table != "file") return
+            scheduleRestore()
+        }
+    }
+    private val storageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            storageIndexing = intent.action == Intent.ACTION_MEDIA_MOUNTED
+            scheduleRestore()
+        }
+    }
 
     // The player is main-thread confined. Only immutable data crosses to Room.
     // null means there is not yet a queue we can safely persist.
@@ -40,7 +64,7 @@ class RexyPlaybackService : MediaSessionService() {
 
     private val positionSaver = object : Runnable {
         override fun run() {
-            retryRestore()
+            if (restoration.waitingForMusicAccess) retryRestore()
             mediaSession?.player?.let { savePosition(it) }
             saveHandler.postDelayed(this, 5_000L)
         }
@@ -86,6 +110,7 @@ class RexyPlaybackService : MediaSessionService() {
             if (restoration.pending) {
                 if (player.mediaItemCount == 0) return
                 restoration.supersede()
+                stopObservingRestore()
                 captureQueue(player)
                 savePosition(player)
                 return
@@ -122,7 +147,8 @@ class RexyPlaybackService : MediaSessionService() {
                     uri = uri.toString(),
                     title = item.mediaMetadata.title?.toString().orEmpty(),
                     artist = item.mediaMetadata.artist?.toString().orEmpty(),
-                    songKey = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY)
+                    songKey = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY),
+                    mediaVolume = item.mediaMetadata.extras?.getString(PLAYBACK_MEDIA_VOLUME)
                 )
             )
         }
@@ -149,16 +175,51 @@ class RexyPlaybackService : MediaSessionService() {
         PlaybackPersistence.save(applicationContext, snapshot)
     }
 
+    private fun scheduleRestore() {
+        if (destroyed || !restoration.pending) return
+        restoration.libraryChanged()
+        postRestoreRequest()
+    }
+
+    private fun postRestoreRequest() {
+        saveHandler.removeCallbacks(restoreRequest)
+        saveHandler.postDelayed(restoreRequest, 250L)
+    }
+
     private fun retryRestore() {
-        if (!restoration.waiting) return
+        if (destroyed || !restoration.pending) return
         val player = (mediaSession?.player as? ForwardingPlayer)?.wrappedPlayer as? ExoPlayer ?: return
         if (!restoration.start(hasMusicReadPermission())) return
-        PlaybackPersistence.load(applicationContext) { result ->
+        if (!observingLibrary) {
+            try {
+                contentResolver.registerContentObserver(MediaStore.AUTHORITY_URI, true, libraryObserver)
+                observingLibrary = true
+            } catch (_: SecurityException) {
+                // Permission can change between the check and registration.
+            }
+        }
+        PlaybackPersistence.load(applicationContext, storageIndexing) { result ->
             saveHandler.post {
-                if (!destroyed && restoration.complete(result.waitingForMusicAccess)) {
+                if (destroyed) return@post
+                if (restoration.complete(result.waitingForMusicAccess, result.waitingForStorage)) {
+                    stopObservingRestore()
                     restoreQueue(player, result.snapshot)
+                } else if (restoration.needsLibraryRetry) {
+                    postRestoreRequest()
                 }
             }
+        }
+    }
+
+    private fun stopObservingRestore() {
+        saveHandler.removeCallbacks(restoreRequest)
+        if (observingLibrary) {
+            contentResolver.unregisterContentObserver(libraryObserver)
+            observingLibrary = false
+        }
+        if (observingStorage) {
+            unregisterReceiver(storageReceiver)
+            observingStorage = false
         }
     }
 
@@ -189,6 +250,7 @@ class RexyPlaybackService : MediaSessionService() {
                             .setAlbumTitle(listening?.album)
                             .setExtras(android.os.Bundle().apply {
                                 entry.songKey?.let { putString(PLAYBACK_SONG_KEY, it) }
+                                entry.mediaVolume?.let { putString(PLAYBACK_MEDIA_VOLUME, it) }
                                 putString(PLAYBACK_SONG_URI, entry.uri)
                                 listening?.let { putListeningSong(it) }
                                 if (entry.queueIndex == saved.currentIndex) putListeningStart(ListeningStart.RESUMED)
@@ -272,6 +334,13 @@ class RexyPlaybackService : MediaSessionService() {
         player.addListener(persistenceListener)
         mediaSession = MediaSession.Builder(this, ListeningCommandPlayer(player, tracker)).build()
 
+        ContextCompat.registerReceiver(this, storageReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_MEDIA_MOUNTED)
+            addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+            addAction(Intent.ACTION_MEDIA_SCANNER_FINISHED)
+            addDataScheme("file")
+        }, ContextCompat.RECEIVER_EXPORTED)
+        observingStorage = true
         retryRestore()
         saveHandler.postDelayed(positionSaver, 5_000L)
     }
@@ -282,6 +351,7 @@ class RexyPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         destroyed = true
+        stopObservingRestore()
         saveHandler.removeCallbacksAndMessages(null)
         mediaSession?.run {
             // Don't overwrite the previous queue if the async restore never finished.

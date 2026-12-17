@@ -57,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,13 +81,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rex.rexy.R
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.feature.library.LocalSongRow
 import com.rex.rexy.ui.components.ArtistPortrait
 import com.rex.rexy.ui.components.LocalSongArtwork
 import com.rex.rexy.ui.components.RexySearchField
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val PREFS = "rexy_search"
@@ -204,7 +208,8 @@ internal fun SearchScreen(
     onQueryChange: (String) -> Unit,
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
     active: Boolean = true,
-    session: SearchSession = remember { SearchSession() }
+    session: SearchSession = remember { SearchSession() },
+    readPlaybackLibrary: () -> List<LocalSong> = { songs }
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -217,6 +222,11 @@ internal fun SearchScreen(
     val latestDismissSearch by rememberUpdatedState(dismissSearch)
     val latestQuery by rememberUpdatedState(query.trim())
     val latestActive by rememberUpdatedState(active)
+    val latestPermission by rememberUpdatedState(permissionGranted)
+    val latestLibraryReader by rememberUpdatedState(readPlaybackLibrary)
+    val latestSongSelected by rememberUpdatedState(onSongSelected)
+    val playbackScope = rememberCoroutineScope()
+    var playbackRequest by remember { mutableStateOf<Job?>(null) }
     var searchBounds by remember { mutableStateOf(Rect.Zero) }
     var screenOrigin by remember { mutableStateOf(Offset.Zero) }
 
@@ -247,6 +257,24 @@ internal fun SearchScreen(
                     ).take(MAX_RECENT)
 
             saveRecent(context, recent)
+        }
+    }
+    val latestCommitSearch by rememberUpdatedState(commitSearch)
+
+    fun playResults(term: String, results: List<LocalSong>, selected: LocalSong? = null) {
+        if (!latestActive || !latestPermission || latestQuery != term) return
+        playbackRequest?.cancel()
+        val library = latestLibraryReader()
+        if (library.isEmpty()) return
+        playbackRequest = playbackScope.launch {
+            val (song, queue) = withContext(Dispatchers.Default) {
+                resolveSearchPlayback(results, library, selected) { ensureActive() }
+            } ?: return@launch
+            if (latestActive && latestPermission && latestQuery == term && latestLibraryReader() === library) {
+                latestDismissSearch()
+                latestCommitSearch(term)
+                latestSongSelected(song, queue)
+            }
         }
     }
 
@@ -557,13 +585,7 @@ internal fun SearchScreen(
                                                 .onSurface.copy(alpha = 0.045f)
                                         )
                                         .clickable(enabled = matches.isNotEmpty() && active && displayed.term == term) {
-                                            if (!latestActive || latestQuery != displayed.term) return@clickable
-                                            dismissSearch()
-                                            commitSearch(displayed.term)
-                                            onSongSelected(
-                                                matches.first(),
-                                                matches
-                                            )
+                                            playResults(displayed.term, matches)
                                         }
                                         .padding(
                                             horizontal = 12.dp,
@@ -578,12 +600,7 @@ internal fun SearchScreen(
                         items(matches, key = { it.uri.toString() }) { song ->
                             LocalSongRow(
                                 song = song,
-                                onClick = {
-                                    if (!latestActive || latestQuery != displayed.term) return@LocalSongRow
-                                    dismissSearch()
-                                    commitSearch(displayed.term)
-                                    onSongSelected(song, matches)
-                                }
+                                onClick = { playResults(displayed.term, matches, song) }
                             )
                         }
                     }
@@ -591,6 +608,30 @@ internal fun SearchScreen(
             }
         }
     }
+}
+
+internal fun resolveSearchPlayback(
+    results: List<LocalSong>,
+    library: List<LocalSong>,
+    selected: LocalSong?,
+    checkActive: () -> Unit = {}
+): Pair<LocalSong, List<LocalSong>>? {
+    val displayedByUri = results.associateBy {
+        checkActive()
+        it.uri
+    }
+    val available = library.asSequence().filter {
+        checkActive()
+        val displayed = displayedByUri[it.uri]
+        displayed != null && displayed.stableKey == it.stableKey
+    }.associateBy { it.uri }
+    val queue = results.mapNotNull {
+        checkActive()
+        available[it.uri]
+    }
+    val start = if (selected == null) queue.firstOrNull()
+    else available[selected.uri]?.takeIf { it.stableKey == selected.stableKey }
+    return start?.let { it to queue }
 }
 
 @Composable

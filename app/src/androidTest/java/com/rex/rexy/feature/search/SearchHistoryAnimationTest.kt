@@ -28,6 +28,48 @@ import java.util.concurrent.atomic.AtomicBoolean
 class SearchHistoryAnimationTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun retainedRowsUseTheLatestLibraryForBothTrackAndPlayAllActions() {
+        fun song(id: Long, title: String) = LocalSong(id, title, "Artist", 1000,
+            Uri.parse("content://media/external/audio/media/$id"))
+        val removed = song(1, "Fixture A")
+        val replaced = song(2, "Fixture B")
+        val first = song(3, "Fixture C")
+        val last = song(4, "Fixture D")
+        val displayed = listOf(removed, replaced, first, last)
+        val latest = mutableStateOf(displayed)
+        val played = mutableStateOf(emptyList<Pair<LocalSong, List<LocalSong>>>())
+        compose.setContent {
+            RexyTheme(darkTheme = true) {
+                SearchScreen(
+                    songs = displayed, permissionGranted = true, isLoading = false, hasError = false,
+                    onRequestMusicPermission = {}, query = "Fixture", onQueryChange = {},
+                    onSongSelected = { song, queue -> played.value = played.value + (song to queue) },
+                    readPlaybackLibrary = { latest.value }
+                )
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(removed.title).fetchSemanticsNodes().isNotEmpty() }
+        val updatedFirst = first.copy(dateAddedSeconds = 123)
+        compose.runOnIdle { latest.value = listOf(last, replaced.copy(title = "Different track"), updatedFirst) }
+
+        compose.onNodeWithText(removed.title).assertIsDisplayed().performClick()
+        compose.onNodeWithText(replaced.title).assertIsDisplayed().performClick()
+        compose.onNodeWithText(last.title).performClick()
+        compose.waitUntil(5_000) { played.value.isNotEmpty() }
+        compose.runOnIdle { assertEquals(listOf(last to listOf(updatedFirst, last)), played.value) }
+
+        compose.onNodeWithText("Play all").performClick()
+        compose.waitUntil(5_000) { played.value.size >= 2 }
+        compose.runOnIdle {
+            assertEquals(
+                listOf(last to listOf(updatedFirst, last), updatedFirst to listOf(updatedFirst, last)),
+                played.value
+            )
+            assertEquals(null, resolveSearchPlayback(displayed, latest.value, removed))
+            assertEquals(null, resolveSearchPlayback(displayed, latest.value, replaced))
+        }
+    }
+
     @OptIn(ExperimentalLayoutApi::class)
     @Test
     fun backDismissesKeyboardThenClearsQueryThenDelegates() {

@@ -384,6 +384,7 @@ class RexyPlaybackController internal constructor(
                 id?.let { putString(COLLECTION_ID, it) }
                 putString(PLAYBACK_SONG_KEY, track.stableKey)
                 putString(PLAYBACK_SONG_URI, track.uri.toString())
+                track.mediaVolume?.let { putString(PLAYBACK_MEDIA_VOLUME, it) }
                 putListeningSong(ListeningSong(track))
                 if (index == startIndex) putListeningStart(start)
             }

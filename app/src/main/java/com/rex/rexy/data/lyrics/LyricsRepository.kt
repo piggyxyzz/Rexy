@@ -470,7 +470,10 @@ object LyricsRepository {
             require(isValidBackupPayload(raw, synced)) { "Lyrics are too large or invalid." }
             val entry = current.lyricEntry(EDITED_LYRIC_SOURCE, raw, synced)
             val result = requireNotNull(decodeEntry(entry))
-            db.lyrics().put(entry)
+            db.runInTransaction(Runnable {
+                db.lyrics().put(entry)
+                db.lyrics().putSourceChoice(LyricsSourceChoice(current.stableKey, EDITED_LYRIC_SOURCE))
+            })
             result
         }
     }
@@ -493,6 +496,7 @@ object LyricsRepository {
                     // User-authored timing is absolute. Reset the separate adjustment
                     // atomically; downloaded/embedded lyric rows are untouched.
                     db.lyrics().put(current.lyricEntry(USER, raw, synced = true))
+                    db.lyrics().putSourceChoice(LyricsSourceChoice(current.stableKey, USER))
                     db.lyrics().removeDraft(current.stableKey)
                     db.lyricsTiming().put(com.rex.rexy.data.local.LyricsTimingEntry(current.stableKey, 0))
                 })

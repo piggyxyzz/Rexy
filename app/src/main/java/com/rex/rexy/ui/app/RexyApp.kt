@@ -237,6 +237,7 @@ fun RexyApp(
     }
 
     var sourceRevision by remember(context) { mutableIntStateOf(0) }
+    var loadedLibraryRevision by remember(context) { mutableStateOf<Pair<Int, Int>?>(null) }
     LaunchedEffect(context) {
         SongFileIdentities.libraryChanges.collect { sourceRevision++ }
     }
@@ -273,8 +274,9 @@ fun RexyApp(
         }
         var previousGeneration: Map<String, Pair<String, Long>>? = null
         var processedSource = 0
-        snapshotFlow { musicRevision to sourceRevision }.conflate().collect { (_, source) ->
+        snapshotFlow { musicRevision to sourceRevision }.conflate().collect { revision ->
             try {
+                val (_, source) = revision
                 val force = processedSource != source || musicReadFailed
                 val previous = musicSongs
                 val (generation, loaded) = withContext(Dispatchers.IO) {
@@ -293,6 +295,7 @@ fun RexyApp(
                     musicSongs = loaded
                     FavoritesStore.updateLibrary(app, loaded)
                 }
+                loadedLibraryRevision = revision
                 musicReadFailed = false
             } catch (e: CancellationException) {
                 throw e
@@ -624,7 +627,12 @@ fun RexyApp(
                         onQueryChange = { searchQuery = it },
                         onSongSelected = playbackController::playOrPause,
                         active = selectedTab == RexyTab.Search,
-                        session = searchSession
+                        session = searchSession,
+                        readPlaybackLibrary = {
+                            musicSongs.takeIf {
+                                musicPermissionGranted && loadedLibraryRevision == (musicRevision to sourceRevision)
+                            }.orEmpty()
+                        }
                     )
                     RexyTab.Library -> LibraryScreen(
                         route = libraryRoute,
