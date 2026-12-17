@@ -329,6 +329,10 @@ interface PlayEventDao {
     @Update
     fun updateSession(event: PlayEvent)
 
+    @Query(LISTENING_SUMMARIES_PROJECTION +
+        " WHERE songKey = :key AND ${ListeningRules.RECORDED_SQL} AND ${ListeningRules.NOT_FUTURE_SQL} GROUP BY songKey")
+    fun observeSongActivity(key: String): Flow<SongListeningSummary?>
+
     @Query(LISTENING_SUMMARIES_SQL)
     fun observeListeningSummaries(): Flow<List<SongListeningSummary>>
 

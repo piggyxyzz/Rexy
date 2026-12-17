@@ -1,5 +1,8 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.data.local.stableKey
+import com.rex.rexy.data.local.SongListeningSummary
+import kotlinx.coroutines.flow.collect
 import android.Manifest
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,6 +43,56 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+@Composable
+private fun SongActivity(songKey: String) {
+    val context = LocalContext.current.applicationContext
+    var summary by remember(songKey) { mutableStateOf<SongListeningSummary?>(null) }
+    var status by remember(songKey) { mutableStateOf<String?>("Loading listening activity…") }
+    LaunchedEffect(songKey) {
+        try {
+            RexyDatabase.create(context).playEvents().observeSongActivity(songKey).collect {
+                summary = it
+                status = null
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            status = "Listening activity unavailable."
+        }
+    }
+    val message = status
+    if (message != null) {
+        Text(message, style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    val seconds = (summary?.totalListenedMs ?: 0L) / 1000
+    val duration = when {
+        seconds >= 3600 -> "${seconds / 3600}h ${seconds / 60 % 60}m"
+        seconds >= 60 -> "${seconds / 60}m ${seconds % 60}s"
+        else -> "${seconds}s"
+    }
+    val last = listOfNotNull(summary?.lastMeaningfulListenAtMs, summary?.lastMeaningfulStartedAtMs).maxOrNull()
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text((summary?.meaningfulPlayCount ?: 0).toString(), style = MaterialTheme.typography.titleLarge)
+                Text("Plays", style = MaterialTheme.typography.labelMedium, color = muted)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(duration, style = MaterialTheme.typography.titleLarge)
+                Text("Listening time", style = MaterialTheme.typography.labelMedium, color = muted)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Last played", style = MaterialTheme.typography.bodySmall, color = muted)
+            Text(last?.let { java.text.DateFormat.getDateInstance().format(java.util.Date(it)) } ?: "Never",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        HorizontalDivider()
+    }
+}
 
 private enum class InformationPage(val label: String) {
     Details("Song information"), Edit("Edit information"), Find("Find metadata")
@@ -280,6 +333,7 @@ internal fun SongInformationSheet(
                                 rows == null -> SheetStatus("Reading song information…")
                                 rows.isEmpty() -> SheetStatus("Song information is unavailable.")
                                 else -> LazyColumn(state = detailsScroll, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    item(key = "activity") { SongActivity(song.stableKey) }
                                     items(rows, key = { it.first }) { (label, value) ->
                                         Column(Modifier.fillMaxWidth()) {
                                             Text(label, style = MaterialTheme.typography.labelMedium,

@@ -426,7 +426,11 @@ fun RexyApp(
         rawSongs.orEmpty(),
         active = !onboardingActive && selectedTab == RexyTab.Home && !showSettings
     )
+    var returnFromSong by remember { mutableStateOf<Pair<RexyTab, LibraryRoute>?>(null) }
+    var playerRequest by remember { mutableStateOf(0) }
     fun selectTab(tab: RexyTab) {
+        returnFromSong = null
+        librarySession.locateUri = null
         if (selectedTab != tab) {
             if (selectedTab == RexyTab.Search) {
                 focusManager.clearFocus(force = true)
@@ -635,7 +639,16 @@ fun RexyApp(
                         isLoading = musicLoading,
                         hasError = musicReadFailed,
                         onRequestMusicPermission = ::requestMusicAccess,
-                        onRouteChange = { libraryRoute = it },
+                        onRouteChange = { next ->
+                            val previous = returnFromSong
+                            returnFromSong = null
+                            librarySession.locateUri = null
+                            if (previous != null && libraryRoute.page == "local" && next.page == "overview") {
+                                selectedTab = previous.first
+                                libraryRoute = previous.second
+                                playerRequest++
+                            } else libraryRoute = next
+                        },
                         currentSong = playbackState.song,
                         isPlaying = playbackState.isPlaying,
                         activeCollectionId = playbackState.collectionId,
@@ -668,16 +681,24 @@ fun RexyApp(
                         it.stableKey == current.stableKey)
                 }
             }
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                onDispose { playerRequest = 0 }
+            }
             RexyPlayerHost(
                 librarySong = librarySong,
                 library = librarySongs.orEmpty(),
                 onOpenGroup = { page, key ->
+                    val origin = selectedTab to libraryRoute
                     selectTab(RexyTab.Library)
-                    libraryRoute = LibraryRoute(page, key)
+                    if (page == "local") {
+                        returnFromSong = origin
+                        librarySession.locateUri = key
+                        libraryRoute = LibraryRoute("local")
+                    } else libraryRoute = LibraryRoute(page, key)
                 },
                 state = displayedPlayerState,
                 playbackPosition = playbackPosition,
-                openRequest = 0,
+                openRequest = playerRequest,
                 onTogglePlayback = playbackController::togglePlayback,
                 onFadePlayback = playbackController::togglePlaybackWithFade,
                 onFadeHoldStart = playbackController::startPlaybackFadeHold,

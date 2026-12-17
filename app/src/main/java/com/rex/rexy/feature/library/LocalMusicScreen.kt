@@ -44,7 +44,9 @@ fun LocalMusicScreen(
     permissionGranted: Boolean,
     isLoading: Boolean,
     hasError: Boolean,
-    onRequestMusicPermission: () -> Unit
+    onRequestMusicPermission: () -> Unit,
+    locateUri: String? = null,
+    onLocated: () -> Unit = {}
 ) {
     if (!permissionGranted) {
         LibraryMusicAccess("Songs", "Surprisingly, no songs.", onBack, onRequestMusicPermission)
@@ -63,7 +65,22 @@ fun LocalMusicScreen(
         }.toList()
     }
 
-    LibraryDetailList(onBack) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    androidx.compose.runtime.LaunchedEffect(locateUri, sections, isLoading) {
+        if (locateUri == null || isLoading) return@LaunchedEffect
+        var index = 1 // Page header
+        for ((letter, tracks) in sections) {
+            if (letter != null) index++
+            val offset = tracks.indexOfFirst { it.uri.toString() == locateUri }
+            if (offset >= 0) {
+                list.scrollToItem(index + offset)
+                break
+            }
+            index += tracks.size
+        }
+        onLocated()
+    }
+    LibraryDetailList(onBack, state = list) {
         item {
             LibraryPageTitle("Songs", songs.takeIf { it.isNotEmpty() }?.let { "${it.size} songs on this device" },
                 sorting = if (!isLoading && !hasError && songs.size > 1) ({

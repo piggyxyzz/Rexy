@@ -32,7 +32,7 @@ class NowPlayingMenuTest {
             }
         }
         compose.onNodeWithContentDescription("Now Playing options").performClick()
-        val labels = mutableListOf("Add to playlist", "Save moment", "Song memories")
+        val labels = mutableListOf("Add to playlist", "Save moment", "Song memories", "Show in library")
         if (item == song) labels.addAll(listOf("Go to artist", "Go to album"))
         else {
             compose.onNodeWithText("Go to artist").assertDoesNotExist()

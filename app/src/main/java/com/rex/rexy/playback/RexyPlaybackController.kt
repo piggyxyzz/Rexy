@@ -34,6 +34,9 @@ import kotlinx.coroutines.withContext
 
 private const val COLLECTION_ID = "com.rex.rexy.collectionId"
 
+internal fun <T> shuffledQueue(entries: List<T>, random: kotlin.random.Random = kotlin.random.Random.Default) =
+    entries.shuffled(random)
+
 class RexyPlaybackController internal constructor(
     context: Context,
     private val resolveToken: () -> SessionToken
@@ -341,7 +344,7 @@ class RexyPlaybackController internal constructor(
     }
 
     fun shuffleCollection(id: String, songs: List<LocalSong>) =
-        playCollectionAt(songs.shuffled(), 0L, id)
+        playCollectionAt(shuffledQueue(songs), 0L, id)
 
     fun reliveMoment(song: LocalSong, savedPositionMs: Long) {
         val start = momentStartPosition(savedPositionMs, song.durationMs)

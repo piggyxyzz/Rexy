@@ -33,6 +33,30 @@ class PlaybackRestorationTest {
             PlaybackQueueEntry(i, song.id.toString(), song.uri.toString(), song.title, song.artist, song.stableKey)
         }, index, position)
 
+    @Test fun shuffleCoversEachEntryOnceAndVariesAcrossSeeds() {
+        val tracks = (0 until 100).toList()
+        val orders = (0 until 32).map { seed ->
+            val order = shuffledQueue(tracks, kotlin.random.Random(seed))
+            assertEquals(tracks, order.sorted())
+            assertEquals(tracks.size, order.toSet().size)
+            order
+        }
+        assertEquals(true, orders.distinct().size > 1)
+        assertEquals(emptyList<Int>(), shuffledQueue(emptyList<Int>()))
+        assertEquals(listOf(1), shuffledQueue(listOf(1)))
+        assertEquals(listOf(1, 1, 2), shuffledQueue(listOf(1, 2, 1)).sorted())
+    }
+
+    @Test fun restoredShuffleKeepsOrderCurrentTrackAndPosition() {
+        val library = (1L..30L).map { song(it, "Song $it") }
+        val order = shuffledQueue(library, kotlin.random.Random(17))
+        val snapshot = saved(*order.toTypedArray(), index = 12)
+        val restored = resolvePlaybackQueue(snapshot, library) { true }
+        assertEquals(order.map { it.uri.toString() }, restored.queue.map { it.uri })
+        assertEquals(12, restored.currentIndex)
+        assertEquals(12_000L, restored.positionMs)
+    }
+
     @Test fun resolvesMovedCurrentAndKeepsItsPositionAfterEarlierEntryDisappears() {
         val deleted = song(1, "Missing")
         val old = song(2, "Moved")

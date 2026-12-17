@@ -32,6 +32,7 @@ import com.rex.rexy.ui.components.LocalSongArtwork
 import com.rex.rexy.feature.home.FavoritesScreen
 
 internal class LibrarySession {
+    var locateUri by mutableStateOf<String?>(null)
     var groups by mutableStateOf<LibraryGroups?>(null)
     var playlists by mutableStateOf<List<PlaylistSummary>?>(null)
     var tracks by mutableStateOf<Pair<String, List<PlaylistTrack>>?>(null)
@@ -228,6 +229,8 @@ internal fun LibraryScreen(
                 )
 
                 "local" -> LocalMusicScreen(
+                    locateUri = session.locateUri,
+                    onLocated = { session.locateUri = null },
                     onBack = { navigate(LibraryRoute()) },
                     onSongSelected = { song, queue -> onCollectionTrackSelected("local", song, queue) },
                     currentSong = currentSong,
@@ -250,6 +253,7 @@ internal fun LibraryScreen(
                     onSongSelected = { song, queue -> onCollectionTrackSelected("favorites", song, queue) },
                     active = activeCollectionId == "favorites",
                     onPlayAll = { onToggleCollection("favorites", it) },
+                    onRecentMix = { onShuffleCollection("favorites:recent", it) },
                     onShuffle = { onShuffleCollection("favorites", it) }
                 )
 
