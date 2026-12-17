@@ -1,13 +1,12 @@
 package com.rex.rexy.ui.player
 
 import android.net.Uri
-import android.database.sqlite.SQLiteDatabase
-import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rex.rexy.data.backup.RexyBackupExporter
 import com.rex.rexy.data.backup.RexyBackupRestorer
-import com.rex.rexy.data.local.RexyDatabase
+import com.rex.rexy.data.local.createPreviousDatabase
+import com.rex.rexy.data.local.openMigratedDatabase
 import com.rex.rexy.data.local.SongKey
 import com.rex.rexy.data.local.SongMemory
 import com.rex.rexy.data.local.SongMemoryStore
@@ -31,30 +30,13 @@ class SongMomentsTest {
         val name = "moments-test-${UUID.randomUUID()}.db"
         val old = SongMemory("original", songKey, "Moment test song", "Test artist", "Test album",
             120_000, "Original note", 1, 2)
-        fun open() = Room.databaseBuilder(context, RexyDatabase::class.java, name)
-            .addMigrations(RexyDatabase.MIGRATION_8_9, RexyDatabase.MIGRATION_9_10,
-                RexyDatabase.MIGRATION_10_11, RexyDatabase.MIGRATION_11_12).build()
+        fun open() = openMigratedDatabase(context, name)
 
         try {
-            val initial = open()
-            try { initial.memories().insert(old) } finally { initial.close() }
-            // Reconstruct the tables changed since v8 in this disposable database.
-            SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
-                db.execSQL("ALTER TABLE song_memories RENAME TO memories_v9")
-                db.execSQL("""
-                    CREATE TABLE song_memories (
-                        id TEXT NOT NULL PRIMARY KEY, songKey TEXT NOT NULL, title TEXT NOT NULL,
-                        artist TEXT NOT NULL, album TEXT NOT NULL, durationMs INTEGER NOT NULL,
-                        text TEXT NOT NULL, createdAtMs INTEGER NOT NULL, updatedAtMs INTEGER NOT NULL
-                    )
-                """.trimIndent())
-                db.execSQL("INSERT INTO song_memories SELECT id, songKey, title, artist, album, durationMs, text, createdAtMs, updatedAtMs FROM memories_v9")
-                db.execSQL("DROP TABLE memories_v9")
-                db.execSQL("CREATE INDEX index_song_memories_songKey_createdAtMs ON song_memories (songKey, createdAtMs)")
-                db.execSQL("DROP TABLE music_metadata")
-                db.execSQL("DROP TABLE lyrics_timing")
-                db.execSQL("CREATE TABLE lyrics_timing (songKey TEXT NOT NULL PRIMARY KEY, offsetMs INTEGER NOT NULL)")
-                db.version = 8
+            createPreviousDatabase(context, name, 8) { db ->
+                db.execSQL("INSERT INTO song_memories VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any>(old.id, old.songKey, old.title, old.artist, old.album, old.durationMs,
+                        old.text, old.createdAtMs, old.updatedAtMs))
             }
 
             val moment = old.copy(id = "moment", text = "", playbackPositionMs = 2_000, lyricText = "Saved line")

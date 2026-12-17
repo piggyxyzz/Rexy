@@ -1,13 +1,12 @@
 package com.rex.rexy.ui.player
 
-import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -31,6 +30,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Velocity
 import com.rex.rexy.ui.DragVelocityTracker
@@ -40,7 +41,9 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -50,6 +53,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.flow.first
+import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.sign
 
 @Composable
 internal fun RexyPlayerSheet(
@@ -66,55 +72,100 @@ internal fun RexyPlayerSheet(
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val exitPadding = with(LocalDensity.current) { 24.dp.toPx() }
+    val motion = remember(scope, exitPadding) { SheetMotion(scope, exitPadding) }
     val latestDismiss by rememberUpdatedState(onDismiss)
-    var closing by remember { mutableStateOf(false) }
-    val close: () -> Unit = { closing = true }
+    val latestOpened by rememberUpdatedState(onOpened)
+    val close: () -> Unit = {
+        if (!motion.closing) motion.dismiss { latestDismiss() }
+    }
     val requestDismiss = {
-        if (dismissEnabled && !closing) onRequestDismiss(close)
+        if (dismissEnabled && !motion.closing) onRequestDismiss(close)
+    }
+    val requestBack = {
+        if (dismissEnabled && !motion.closing) (onBackRequest ?: onRequestDismiss)(close)
     }
 
-    val requestBack = {
-        if (dismissEnabled && !closing) (onBackRequest ?: onRequestDismiss)(close)
-    }
-    val scope = rememberCoroutineScope()
-    val pull = remember(scope) { SheetPull(scope) }
-    val canDrag = dragToDismiss && dismissEnabled && !closing
-    val latestClosing by rememberUpdatedState(closing)
-    val latestRequestDismiss by rememberUpdatedState(requestDismiss)
-    val dragModifier = if (canDrag) {
-        Modifier.onSizeChanged { pull.height = it.height }
-            .pointerInput(pull) {
-                val distanceThreshold = 88.dp.toPx()
-                val velocityThreshold = 900.dp.toPx()
+    val finishDrag by rememberUpdatedState<(Boolean, Float, Float, Float) -> Unit>(
+        { released, velocity, distanceThreshold, velocityThreshold ->
+            if (dismissEnabled && motion.shouldDismiss(released, velocity, distanceThreshold, velocityThreshold)) {
+                onRequestDismiss {
+                    if (!motion.closing) motion.dismiss(velocity) { latestDismiss() }
+                }
+            }
+            if (!motion.closing) motion.settle(if (released) velocity else 0f)
+        }
+    )
+    val dragModifier = if (dragToDismiss && dismissEnabled) {
+        Modifier.pointerInput(motion) {
+            val distanceThreshold = 88.dp.toPx()
+            val velocityThreshold = 900.dp.toPx()
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                motion.beginPointer()
+                val tracker = DragVelocityTracker()
+                var released = false
                 try {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        pull.begin()
+                    if (motion.regrabbableExit) {
+                        // The outgoing sheet owns hits, but keeps settling until vertical slop wins.
+                        down.consume()
+                        var distance = Offset.Zero
+                        val slop = viewConfiguration.touchSlop
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                released = change.changedToUp()
+                                if (motion.dragging) change.consume()
+                                break
+                            }
+                            if (change.isConsumed) break
+                            val delta = change.positionChange()
+                            if (delta.y != 0f) tracker.addDelta(change.uptimeMillis, change.previousUptimeMillis, delta.y)
+                            if (motion.dragging) {
+                                motion.pullBy(delta.y)
+                            } else {
+                                distance += delta
+                                if (abs(distance.x) > maxOf(slop, abs(distance.y))) break
+                                if (abs(distance.y) <= slop) continue
+                                if (!motion.regrabbableExit) break
+                                motion.grab()
+                                motion.pullBy(distance.y - sign(distance.y) * slop)
+                            }
+                            change.consume()
+                        }
+                    } else {
+                        var trackedPointer = down.id
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Final)
-                            if (event.changes.any { it.pressed }) continue
-                            if (pull.shouldDismiss(event.changes.any { it.changedToUp() }, distanceThreshold, velocityThreshold)) {
-                                latestRequestDismiss()
-                            } else pull.settle()
-                            break
+                            val change = event.changes.firstOrNull { it.id == trackedPointer } ?: break
+                            if (!change.pressed) {
+                                val next = event.changes.firstOrNull { it.pressed }
+                                if (next != null) {
+                                    trackedPointer = next.id
+                                    continue
+                                }
+                                // Compose delivers pointer cancellation as a consumed up.
+                                released = change.changedToUp()
+                                break
+                            }
+                            val delta = change.positionChangeIgnoreConsumed().y
+                            if (delta != 0f) tracker.addDelta(change.uptimeMillis, change.previousUptimeMillis, delta)
                         }
                     }
                 } finally {
-                    if (!latestClosing) pull.settle()
+                    if (motion.dragging) {
+                        val velocity = if (released) tracker.velocity(currentEvent.changes.first().uptimeMillis) else 0f
+                        finishDrag(released, velocity, distanceThreshold, velocityThreshold)
+                    }
+                    motion.endPointer()
                 }
             }
-            .nestedScroll(pull)
+        }.nestedScroll(motion)
     } else Modifier
 
-    LaunchedEffect(closing) {
-        if (closing) {
-            progress.animateTo(0f, tween(190))
-            latestDismiss()
-        } else {
-            progress.animateTo(1f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f))
-        }
-    }
+    LaunchedEffect(motion) { motion.open() }
 
     Dialog(
         onDismissRequest = requestBack,
@@ -125,32 +176,33 @@ internal fun RexyPlayerSheet(
         )
     ) {
         val keyboard = LocalSoftwareKeyboardController.current
+        val closing = motion.closing
+        var opened by remember(motion) { mutableStateOf(false) }
         LaunchedEffect(closing) {
             if (closing) {
                 keyboard?.hide()
-            } else {
-                snapshotFlow { progress.value }.first { it >= 0.99f }
-                onOpened()
+            } else if (!opened) {
+                snapshotFlow { motion.fraction }.first { it <= 0.01f }
+                opened = true
+                latestOpened()
             }
         }
         Box(
-            Modifier.fillMaxSize().then(
-                if (closing) Modifier
-                    .semantics { hideFromAccessibility() }
-                    .pointerInput(Unit) {
+            Modifier.fillMaxSize()
+                .then(if (closing) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
+                .then(
+                    if (closing && (!motion.regrabbableExit || !dismissEnabled)) Modifier.pointerInput(Unit) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).consume()
                         }
-                    }
-                else Modifier
-            )
+                    } else Modifier
+                )
         ) {
             Box(
                 Modifier.matchParentSize()
                     .drawWithCache {
                         onDrawBehind {
-                            val dragFraction = (pull.offset / pull.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            drawRect(colors.scrim.copy(alpha = 0.32f * progress.value * (1f - dragFraction)))
+                            drawRect(colors.scrim.copy(alpha = 0.32f * (1f - motion.fraction)))
                         }
                     }
                     .clickable(interactionSource = null, indication = null, enabled = dismissEnabled && !closing, onClick = requestDismiss)
@@ -164,11 +216,9 @@ internal fun RexyPlayerSheet(
             ) {
                 Surface(
                     modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()
-                        .then(dragModifier)
-                        .graphicsLayer {
-                            translationY = (size.height + 24.dp.toPx()) * (1f - progress.value) +
-                                pull.offset * progress.value
-                        },
+                        .onSizeChanged { motion.measure(it.height) }
+                        .graphicsLayer { translationY = motion.fraction * (size.height + 24.dp.toPx()) }
+                        .then(dragModifier),
                     shape = RoundedCornerShape(38.dp),
                     color = colors.surface,
                     contentColor = colors.onSurface
@@ -227,52 +277,103 @@ internal fun <T> RexySheetContent(target: T, modifier: Modifier = Modifier, cont
     ) { content(it) }
 }
 
-private class SheetPull(private val scope: CoroutineScope) : NestedScrollConnection {
-    var offset by mutableFloatStateOf(0f)
+private class SheetMotion(private val scope: CoroutineScope, private val exitPadding: Float) : NestedScrollConnection {
+    var fraction by mutableFloatStateOf(1f)
         private set
-    var height by mutableIntStateOf(0)
-    private var tracker = DragVelocityTracker()
-    private var lastSample = 0L
-    private var settleJob: Job? = null
+    var closing by mutableStateOf(false)
+        private set
+    var regrabbableExit by mutableStateOf(false)
+        private set
+    var dragging = false
+        private set
+    private var height = 0
+    private val travel get() = (height + exitPadding).coerceAtLeast(1f)
+    private var ownsPointer = false
+    private var trackingPointer = false
+    private var job: Job? = null
 
-    fun begin() {
-        settleJob?.cancel()
-        tracker = DragVelocityTracker()
-        lastSample = 0L
+    fun measure(height: Int) {
+        this.height = height
     }
 
-    private fun move(delta: Float): Offset {
-        val next = (offset + delta).coerceIn(0f, height.toFloat())
-        val used = next - offset
-        if (used != 0f) {
-            val now = SystemClock.uptimeMillis()
-            tracker.addDelta(now, if (lastSample == 0L) now - 1L else lastSample, used)
-            lastSample = now
-            offset = next
-        }
-        return Offset(0f, used)
+    fun beginPointer() {
+        ownsPointer = false
+        trackingPointer = true
+    }
+
+    fun endPointer() {
+        trackingPointer = false
+    }
+
+    fun grab() {
+        job?.cancel()
+        dragging = true
+        ownsPointer = true
+        closing = false
+        regrabbableExit = false
+    }
+
+    fun pullBy(delta: Float): Offset {
+        val previous = fraction
+        val next = (previous + delta / travel).coerceIn(0f, maxOf(previous, height / travel))
+        if (next == previous || height == 0) return Offset.Zero
+        if (!dragging) grab()
+        fraction = next
+        return Offset(0f, (next - previous) * travel)
     }
 
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
-        if (source == NestedScrollSource.UserInput && offset > 0f && available.y < 0f) move(available.y)
-        else Offset.Zero
+        if (trackingPointer && !closing && source == NestedScrollSource.UserInput && fraction > 0f && available.y < 0f) {
+            pullBy(available.y)
+        } else Offset.Zero
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
-        if (source == NestedScrollSource.UserInput && available.y > 0f) move(available.y) else Offset.Zero
+        if (trackingPointer && !closing && source == NestedScrollSource.UserInput && available.y > 0f) pullBy(available.y)
+        else Offset.Zero
 
     override suspend fun onPreFling(available: Velocity): Velocity =
-        if (offset > 0f) Velocity(0f, available.y) else Velocity.Zero
+        if (ownsPointer && fraction > 0f) Velocity(0f, available.y) else Velocity.Zero
 
-    fun shouldDismiss(released: Boolean, threshold: Float, velocity: Float): Boolean =
-        released && (offset >= minOf(threshold, height * 0.3f) && offset > 0f ||
-            offset >= threshold / 3f && tracker.velocity() > velocity)
+    fun shouldDismiss(released: Boolean, velocity: Float, threshold: Float, fling: Float): Boolean {
+        val offset = fraction * travel
+        return released && offset > 0f && (
+            (offset + min(0f, velocity) * 0.12f >= min(threshold, height * 0.3f)) ||
+                (offset >= threshold / 3f && velocity > fling)
+            )
+    }
 
-    fun settle() {
-        settleJob?.cancel()
-        if (offset > 0f) settleJob = scope.launch {
-            animate(offset, 0f, initialVelocity = tracker.velocity(),
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f)
-            ) { value, _ -> offset = value.coerceIn(0f, height.toFloat()) }
+    fun open() {
+        if (!closing && !dragging) {
+            animateTo(0f, 0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f))
+        }
+    }
+
+    fun settle(velocity: Float = 0f) {
+        animateTo(0f, velocity, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f))
+    }
+
+    fun dismiss(velocity: Float? = null, finished: () -> Unit) {
+        closing = true
+        regrabbableExit = velocity != null
+        val spec = if (velocity == null) tween<Float>(190)
+        else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f)
+        animateTo(1f, velocity ?: 0f, spec, finished)
+    }
+
+    private fun animateTo(
+        target: Float,
+        velocity: Float,
+        spec: AnimationSpec<Float>,
+        finished: () -> Unit = {}
+    ) {
+        job?.cancel()
+        dragging = false
+        job = scope.launch {
+            animate(fraction, target, initialVelocity = velocity / travel, animationSpec = spec) { value, _ ->
+                fraction = value.coerceIn(0f, 1f)
+            }
+            fraction = target
+            finished()
         }
     }
 }

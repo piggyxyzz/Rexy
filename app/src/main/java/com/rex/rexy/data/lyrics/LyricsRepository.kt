@@ -2,13 +2,18 @@ package com.rex.rexy.data.lyrics
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.InputStream
+import java.nio.ByteBuffer
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.LocalSongReader
 import com.rex.rexy.data.local.LyricsEntry
+import com.rex.rexy.data.local.LyricsSourceChoice
 import com.rex.rexy.data.local.LegacyImport
 import com.rex.rexy.data.local.RexyDatabase
 import com.rex.rexy.data.local.SongKey
 import com.rex.rexy.data.local.stableKey
+import com.rex.rexy.data.metadata.readEmbeddedTags
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
@@ -28,19 +33,23 @@ data class LyricLine(
 )
 
 sealed interface LyricsResult {
+    val fromLocalFile: Boolean get() = false
 
     data object Loading : LyricsResult
 
     data object ManualFetchRequired : LyricsResult
 
     data class Synced(
-        val lines: List<LyricLine>
+        val lines: List<LyricLine>,
+        override val fromLocalFile: Boolean = false,
+        internal val calibrationOrigin: String? = null
     ) : LyricsResult {
         internal val fingerprint by lazy { lyricFingerprint(lines) }
     }
 
     data class Plain(
-        val text: String
+        val text: String,
+        override val fromLocalFile: Boolean = false
     ) : LyricsResult
 
     data class Unavailable(val reason: LyricsFailure) : LyricsResult
@@ -55,6 +64,11 @@ enum class LyricsFailure(val message: String) {
     RateLimited("The lyrics service is busy. Try again in a little while."),
     LoadFailed("Something went wrong while loading lyrics. Try again.")
 }
+
+internal const val MAX_LYRICS_PAYLOAD_CHARS = 512_000
+internal const val LYRIC_DRAFT_SOURCE = "draft"
+internal const val IMPORTED_LYRIC_SOURCE = "imported"
+internal const val EDITED_LYRIC_SOURCE = "edited"
 
 object LyricsRepository {
     data class SavedLyricsEntry(
@@ -71,6 +85,12 @@ object LyricsRepository {
     private const val FETCHED = "fetched"
     private const val USER = "user"
     private const val EMBEDDED = "embedded"
+    private const val DRAFT_PREFS = "rexy_lyrics_sync_drafts"
+    private const val DRAFT_IMPORT = "lyrics:sync-drafts"
+    private const val LOCAL_TEXT = "fromLocalFile"
+    private const val LOCAL_REVISION = "localRevision"
+    private const val CALIBRATION_ORIGIN = "calibrationOrigin"
+    private val otherSources = listOf(IMPORTED_LYRIC_SOURCE, EMBEDDED, FETCHED)
     private val lock = Mutex()
 
     private fun normalized(value: String) = SongKey.normalize(value)
@@ -92,8 +112,7 @@ object LyricsRepository {
         // Prefer the original local URI only after validating its metadata.
         candidates.firstOrNull { it.uri.toString() == entry.legacyUri }?.let { return it }
         val exactAlbum = candidates.filter { normalized(it.album) == normalized(entry.album) }
-        return exactAlbum.distinctBy { it.stableKey }.singleOrNull()
-            ?: candidates.distinctBy { it.stableKey }.singleOrNull()
+        return exactAlbum.singleOrNull() ?: candidates.singleOrNull()
     }
 
     private fun LyricsEntry.forSong(song: LocalSong) = copy(
@@ -159,6 +178,20 @@ object LyricsRepository {
                 }
             })
         }
+        if (db.collections().importCount(DRAFT_IMPORT) == 0) {
+            val old = context.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE).all
+            db.runInTransaction(Runnable {
+                if (db.collections().importCount(DRAFT_IMPORT) == 0) {
+                    old.forEach { (key, value) ->
+                        val raw = value as? String ?: return@forEach
+                        if (key.matches(Regex("[0-9a-f]{24}")) && isValidDraftPayload(raw, bounded = false)) {
+                            db.lyrics().insert(LyricsEntry(key, LYRIC_DRAFT_SOURCE, "", "", "", 0L, raw, false, null))
+                        }
+                    }
+                    db.collections().markImported(LegacyImport(DRAFT_IMPORT))
+                }
+            })
+        }
         return db
     }
 
@@ -186,25 +219,93 @@ object LyricsRepository {
             null
         }
         return current?.takeIf {
-            it.uri == song.uri &&
-                normalized(it.title) == normalized(song.title) &&
-                normalized(it.artist) == normalized(song.artist) &&
-                (song.durationMs <= 0L ||
-                    kotlin.math.abs(it.durationMs - song.durationMs) <= 1000L)
+            it.uri == song.uri && it.stableKey == song.stableKey
         }
     }
 
-    private fun preferred(db: RexyDatabase, songKey: String, refresh: Boolean): LyricsResult? =
-        db.lyrics().forSong(songKey)
-            .sortedBy { when (it.source) { USER -> 0; EMBEDDED -> 1; FETCHED -> 2; else -> 3 } }
-            .firstNotNullOfOrNull { entry ->
-                if (refresh && entry.source == FETCHED) null
-                else try {
-                    decode(JSONObject(entry.payload)).takeIf {
-                        it is LyricsResult.Synced || it is LyricsResult.Plain
-                    }
-                } catch (_: Exception) { null }
+    private fun decodeEntry(entry: LyricsEntry): LyricsResult? = try {
+        val payload = JSONObject(entry.payload)
+        val result = decode(payload, fromLocalFile = entry.source == EMBEDDED || entry.source == IMPORTED_LYRIC_SOURCE ||
+            (entry.source in setOf(USER, EDITED_LYRIC_SOURCE) && payload.optBoolean(LOCAL_TEXT)))
+        when (result) {
+            is LyricsResult.Synced -> if (entry.source == EDITED_LYRIC_SOURCE) {
+                result.copy(calibrationOrigin = payload.optString(CALIBRATION_ORIGIN)
+                    .takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } })
+            } else result
+            is LyricsResult.Plain -> result
+            else -> null
+        }
+    } catch (_: Exception) { null }
+
+    internal suspend fun availableSources(context: Context, song: LocalSong): Map<String, LyricsResult> =
+        withContext(Dispatchers.IO) { sources(context, song, canonicalSong(context, song)).toMap() }
+
+    internal suspend fun selectSource(context: Context, song: LocalSong, source: String) =
+        withContext(Dispatchers.IO) {
+            require(source == USER || source == EDITED_LYRIC_SOURCE || source in otherSources)
+            lock.withLock {
+                database(context).lyrics().putSourceChoice(LyricsSourceChoice(song.stableKey, source))
             }
+        }
+
+    private suspend fun sources(
+        context: Context, song: LocalSong, canonical: LocalSong?, preferred: String? = null
+    ): Sequence<Pair<String, LyricsResult>> {
+        val rows = lock.withLock {
+            canonical?.let { database(context).lyrics().forSong(it.stableKey) }.orEmpty()
+        }.associateBy { it.source }
+        val localSources = listOf(EDITED_LYRIC_SOURCE, USER)
+            .sortedByDescending { localRevision(rows[it]) }
+        val ordered = localSources + otherSources
+        val candidates = if (preferred != null && preferred in ordered) {
+            listOf(preferred) + (ordered - preferred)
+        } else ordered
+        return candidates.asSequence().mapNotNull { source ->
+            val localFile = canonical ?: song.takeUnless { it.uri.authority == "media" }
+            val result = (if (source == EMBEDDED && localFile != null) embeddedLyrics(context, localFile) else null)
+                ?: rows[source]?.let(::decodeEntry)
+            result?.let { source to it }
+        }
+    }
+
+    internal suspend fun importFile(context: Context, song: LocalSong, uri: Uri): LyricsResult =
+        withContext(Dispatchers.IO) {
+            val resolver = context.contentResolver
+            val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            val extension = name?.substringAfterLast('.', "")?.lowercase()
+            require(extension == "lrc" || extension == "txt" ||
+                (extension.isNullOrEmpty() && resolver.getType(uri) == "text/plain")) {
+                "Choose an LRC or TXT file."
+            }
+            val text = resolver.openInputStream(uri)?.use { decodeLyricFile(it.readBoundedLyrics { ensureActive() }) }
+                ?: error("Couldn’t open lyrics file.")
+            saveImportedLyrics(context, song, text, extension == "lrc")
+        }
+
+    internal suspend fun importText(context: Context, song: LocalSong, text: String): LyricsResult =
+        withContext(Dispatchers.IO) {
+            require(text.length <= MAX_LYRICS_PAYLOAD_CHARS) { "Lyrics are too large to import." }
+            val normalized = text.removePrefix("\uFEFF")
+            saveImportedLyrics(context, song, normalized, timestamp.containsMatchIn(normalized))
+        }
+
+    private suspend fun saveImportedLyrics(
+        context: Context, song: LocalSong, text: String, lrc: Boolean
+    ): LyricsResult {
+        val raw = importedLyricPayload(text, lrc)
+        val result = decode(JSONObject(raw), fromLocalFile = true)
+        val synced = result is LyricsResult.Synced
+        require(isValidBackupPayload(raw, synced)) { "Lyrics are too large or invalid." }
+        lock.withLock {
+            val current = canonicalSong(context, song) ?: error("Song is unavailable.")
+            database(context).lyrics().put(current.lyricEntry(IMPORTED_LYRIC_SOURCE, raw, synced))
+        }
+        return result
+    }
+
+    private fun LocalSong.lyricEntry(source: String, raw: String, synced: Boolean = false) =
+        LyricsEntry(stableKey, source, title, artist, album, durationMs, raw, synced, null)
 
     // Include old lyrics even if the user has never opened the Lyrics screen.
     suspend fun prepareForBackup(context: Context) = withContext(Dispatchers.IO) {
@@ -257,21 +358,13 @@ object LyricsRepository {
         }
     }
 
-    // Drafts are separate from saved lyrics. A draft never replaces playable lyrics.
-    private const val DRAFT_PREFS = "rexy_lyrics_sync_drafts"
-
     internal suspend fun readSyncDraft(context: Context, song: LocalSong): LyricsSyncDraft? =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 val current = canonicalSong(context, song) ?: error("Song is unavailable.")
-                val raw = context.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)
-                    .getString(current.stableKey, null) ?: return@withLock null
-                val json = JSONObject(raw)
-                val texts = json.getJSONArray("text")
-                val times = json.getJSONArray("times")
-                require(texts.length() == times.length() && texts.length() in 1..2000)
-                LyricsSyncDraft(List(texts.length()) { texts.getString(it) },
-                    List(times.length()) { if (times.isNull(it)) null else times.getLong(it) })
+                database(context).lyrics().forSong(current.stableKey)
+                    .firstOrNull { it.source == LYRIC_DRAFT_SOURCE }
+                    ?.let { decodeDraft(it.payload) }
             }
         }
 
@@ -283,11 +376,107 @@ object LyricsRepository {
                 val times = org.json.JSONArray()
                 draft.text.forEach { texts.put(it) }
                 draft.times.forEach { times.put(it ?: JSONObject.NULL) }
-                val raw = JSONObject().put("text", texts).put("times", times).toString()
-                check(context.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)
-                    .edit().putString(current.stableKey, raw).commit()) { "Could not save draft." }
+                val raw = JSONObject().put("text", texts).put("times", times)
+                    .put(LOCAL_TEXT, draft.fromLocalFile).toString()
+                require(raw.length <= MAX_LYRICS_PAYLOAD_CHARS) { "Draft is too large to save." }
+                database(context).lyrics().put(current.lyricEntry(LYRIC_DRAFT_SOURCE, raw))
             }
         }
+
+    internal suspend fun discardSyncDraft(context: Context, song: LocalSong) =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val current = canonicalSong(context, song) ?: error("Song is unavailable.")
+                database(context).lyrics().removeDraft(current.stableKey)
+            }
+        }
+
+    private fun decodeDraft(raw: String): LyricsSyncDraft {
+        val json = JSONObject(raw)
+        val texts = json.getJSONArray("text")
+        val times = json.getJSONArray("times")
+        require(texts.length() == times.length() && texts.length() in 1..2000)
+        return LyricsSyncDraft(
+            List(texts.length()) { texts.get(it) as String },
+            List(times.length()) { index ->
+                if (times.isNull(index)) null else when (val time = times.get(index)) {
+                    is Int -> time.toLong()
+                    is Long -> time
+                    else -> error("Invalid draft timestamp.")
+                }
+            },
+            fromLocalFile = json.optBoolean(LOCAL_TEXT)
+        )
+    }
+
+    internal fun isValidDraftPayload(raw: String, bounded: Boolean = true): Boolean =
+        (!bounded || raw.length <= MAX_LYRICS_PAYLOAD_CHARS) &&
+            runCatching { decodeDraft(raw) }.isSuccess
+
+    // A new local correction or manually synchronized version becomes the preferred
+    // version, without deleting the other sources.
+    private fun localRevision(entry: LyricsEntry?): Long = runCatching {
+        JSONObject(entry?.payload ?: "{}").optLong(LOCAL_REVISION).coerceIn(0L, Long.MAX_VALUE - 1)
+    }.getOrDefault(0L)
+
+    private fun nextLocalRevision(rows: List<LyricsEntry>): Long =
+        (rows.filter { it.source == USER || it.source == EDITED_LYRIC_SOURCE }
+            .maxOfOrNull(::localRevision) ?: 0L) + 1L
+
+    internal suspend fun saveEditedLyrics(
+        context: Context,
+        song: LocalSong,
+        base: LyricsResult,
+        text: List<String>,
+        calibration: LyricsCalibration? = null
+    ): LyricsResult = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val current = canonicalSong(context, song) ?: error("Song is unavailable.")
+            require(text.sumOf { it.length.toLong() } <= MAX_LYRICS_PAYLOAD_CHARS) {
+                "Lyrics are too large to save."
+            }
+            val db = database(context)
+            val payload = JSONObject()
+                .put(LOCAL_TEXT, base.fromLocalFile)
+                .put(LOCAL_REVISION, nextLocalRevision(db.lyrics().forSong(current.stableKey)))
+            val synced = base is LyricsResult.Synced
+            when (base) {
+                is LyricsResult.Synced -> {
+                    require(text.size == base.lines.size) { "Keep the existing synchronized lines." }
+                    val lines = base.lines.zip(text).map { (line, replacement) ->
+                        require(replacement.none { it == '\n' || it == '\r' } &&
+                            line.text.isBlank() == replacement.isBlank()) {
+                            "Keep each synchronized lyric on its original line."
+                        }
+                        line.copy(text = if (line.text.isBlank()) line.text else replacement.trim())
+                    }
+                    val lrc = encodeLrc(lines)
+                    // Reject timestamp tags, offset tags or duplicate lines that would
+                    // change the original timing when parsed again.
+                    require(parseLrc(lrc) == lines) { "Edits must preserve every original timestamp and line." }
+                    payload.put("syncedLyrics", lrc)
+                        .put("plainLyrics", lines.joinToString("\n") { it.text })
+                        .put(CALIBRATION_ORIGIN,
+                            calibration?.takeIf { it.matches(base, current.durationMs) }?.fingerprint
+                                ?: base.calibrationOrigin ?: base.fingerprint)
+                }
+                is LyricsResult.Plain -> {
+                    require(text.size == 1 && text.single().isNotBlank()) { "Enter some lyrics." }
+                    payload.put("plainLyrics", text.single())
+                }
+                else -> error("Get lyrics before editing them.")
+            }
+            val raw = payload.toString()
+            require(isValidBackupPayload(raw, synced)) { "Lyrics are too large or invalid." }
+            val entry = current.lyricEntry(EDITED_LYRIC_SOURCE, raw, synced)
+            val result = requireNotNull(decodeEntry(entry))
+            db.runInTransaction(Runnable {
+                db.lyrics().put(entry)
+                db.lyrics().putSourceChoice(LyricsSourceChoice(current.stableKey, EDITED_LYRIC_SOURCE))
+            })
+            result
+        }
+    }
 
     internal suspend fun saveUserSync(context: Context, song: LocalSong, draft: LyricsSyncDraft): LyricsResult.Synced =
         withContext(Dispatchers.IO) {
@@ -297,20 +486,21 @@ object LyricsRepository {
                 val current = canonicalSong(context, song) ?: error("Song is unavailable.")
                 val lines = draft.lines()
                 require(lines.all { it.timeMs <= current.durationMs }) { "A timestamp exceeds the song duration." }
-                val raw = JSONObject().put("syncedLyrics", encodeLrc(lines))
-                    .put("plainLyrics", draft.text.joinToString("\n")).toString()
-                require(raw.length <= 512_000 && isValidBackupPayload(raw, true)) { "Lyrics are too large or invalid." }
                 val db = database(context)
+                val raw = JSONObject().put("syncedLyrics", encodeLrc(lines))
+                    .put("plainLyrics", draft.text.joinToString("\n"))
+                    .put(LOCAL_TEXT, draft.fromLocalFile)
+                    .put(LOCAL_REVISION, nextLocalRevision(db.lyrics().forSong(current.stableKey))).toString()
+                require(isValidBackupPayload(raw, true)) { "Lyrics are too large or invalid." }
                 db.runInTransaction(Runnable {
                     // User-authored timing is absolute. Reset the separate adjustment
                     // atomically; downloaded/embedded lyric rows are untouched.
-                    db.lyrics().put(LyricsEntry(current.stableKey, USER, current.title,
-                        current.artist, current.album, current.durationMs, raw, true, null))
+                    db.lyrics().put(current.lyricEntry(USER, raw, synced = true))
+                    db.lyrics().putSourceChoice(LyricsSourceChoice(current.stableKey, USER))
+                    db.lyrics().removeDraft(current.stableKey)
                     db.lyricsTiming().put(com.rex.rexy.data.local.LyricsTimingEntry(current.stableKey, 0))
                 })
-                context.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)
-                    .edit().remove(current.stableKey).apply()
-                LyricsResult.Synced(lines)
+                LyricsResult.Synced(lines, draft.fromLocalFile)
             }
         }
 
@@ -330,11 +520,12 @@ object LyricsRepository {
 
         return lrc.lineSequence()
             .flatMap { line ->
-                val matches = timestamp.findAll(line).toList()
                 val text = timestamp.replace(line, "").trim()
 
-                matches.asSequence().map { match ->
-                    val minutes = match.groupValues[1].toLong()
+                timestamp.findAll(line).mapNotNull { match ->
+                    val minutes = match.groupValues[1].toLongOrNull()
+                        ?.takeIf { it <= Long.MAX_VALUE / 60_000L - 2L }
+                        ?: return@mapNotNull null
                     val seconds = match.groupValues[2].toLong()
 
                     val milliseconds = match.groupValues[3]
@@ -342,14 +533,10 @@ object LyricsRepository {
                         .take(3)
                         .toLongOrNull() ?: 0L
 
-                    LyricLine(
-                        timeMs = (
-                                minutes * 60_000L +
-                                        seconds * 1_000L +
-                                        milliseconds - offset
-                                ).coerceAtLeast(0L),
-                        text = text
-                    )
+                    val time = minutes * 60_000L + seconds * 1_000L + milliseconds
+                    val adjusted = if (offset < 0 && time > Long.MAX_VALUE + offset) Long.MAX_VALUE
+                        else (time - offset).coerceAtLeast(0L)
+                    LyricLine(adjusted, text)
                 }
             }
             .distinct()
@@ -358,14 +545,14 @@ object LyricsRepository {
     }
 
     internal fun isValidBackupPayload(raw: String, isSynced: Boolean): Boolean = try {
-        when (decode(JSONObject(raw))) {
+        raw.length <= MAX_LYRICS_PAYLOAD_CHARS && when (decode(JSONObject(raw))) {
             is LyricsResult.Synced -> isSynced
             is LyricsResult.Plain -> !isSynced
             else -> false
         }
     } catch (_: Exception) { false }
 
-    private fun decode(json: JSONObject): LyricsResult {
+    private fun decode(json: JSONObject, fromLocalFile: Boolean = false): LyricsResult {
         if (json.optBoolean("instrumental")) {
             return LyricsResult.Unavailable(LyricsFailure.Instrumental)
         }
@@ -379,7 +566,7 @@ object LyricsRepository {
         val lines = parseLrc(synced)
 
         if (lines.any { it.text.isNotBlank() }) {
-            return LyricsResult.Synced(lines)
+            return LyricsResult.Synced(lines, fromLocalFile)
         }
 
         val plain = if (json.isNull("plainLyrics")) {
@@ -389,10 +576,25 @@ object LyricsRepository {
         }
 
         if (plain.isNotBlank()) {
-            return LyricsResult.Plain(plain)
+            return LyricsResult.Plain(plain, fromLocalFile)
         }
 
         return LyricsResult.Unavailable(LyricsFailure.NoMatch)
+    }
+
+    private fun embeddedLyrics(context: Context, song: LocalSong): LyricsResult? {
+        val tags = try {
+            readEmbeddedTags(context, song.uri)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        }
+        val synced = tags["SYNCEDLYRICS"]?.firstOrNull { it.isNotBlank() && it.length <= MAX_LYRICS_PAYLOAD_CHARS }
+        val plain = tags["LYRICS"]?.firstOrNull { it.isNotBlank() && it.length <= MAX_LYRICS_PAYLOAD_CHARS }
+        if (synced == null && plain == null) return null
+        return decode(JSONObject().put("syncedLyrics", synced ?: plain).put("plainLyrics", plain), fromLocalFile = true)
+            .takeIf { it is LyricsResult.Synced || it is LyricsResult.Plain }
     }
 
     suspend fun load(
@@ -404,15 +606,17 @@ object LyricsRepository {
     ): LyricsResult = withContext(Dispatchers.IO) {
 
         val canonical = canonicalSong(context, song)
-        val cached = lock.withLock {
+        val preferred = lock.withLock {
             val db = database(context)
             if (canonical != null && db.lyrics().unresolved().any { matches(it, canonical) }) {
                 val library = readLibrary(context)
                 db.runInTransaction(Runnable { reconcile(db, library) })
             }
-            canonical?.let { preferred(db, it.stableKey, forceRefresh && allowNetwork) }
+            db.lyrics().sourceChoice(song.stableKey)
         }
-        if (cached != null) return@withContext cached
+        if (!forceRefresh || !allowNetwork) {
+            sources(context, song, canonical, preferred).firstOrNull()?.let { return@withContext it.second }
+        }
 
         // Cached lyrics are available in both fetching modes.
         if (!allowNetwork) {
@@ -470,37 +674,23 @@ object LyricsRepository {
                 return@withContext LyricsResult.Unavailable(lyricsHttpFailure(status))
             }
 
-            val body = http.inputStream
-                .bufferedReader()
-                .use { it.readText() }
+            val body = http.inputStream.use {
+                it.readBoundedLyrics { ensureActive() }.toString(Charsets.UTF_8)
+            }
 
-            ensureActive()
-            val result = decode(JSONObject(body))
-
-            if (
-                result is LyricsResult.Synced ||
-                result is LyricsResult.Plain
-            ) {
-                // Keep user/embedded rows untouched. If full library metadata
-                // is unavailable, show the result without inventing a portable key.
+            val payload = JSONObject(body)
+            val result = decode(payload)
+            if (result is LyricsResult.Synced || result is LyricsResult.Plain) {
+                val synced = result is LyricsResult.Synced
+                require(isValidBackupPayload(body, synced)) { "Lyrics are too large or invalid." }
                 if (canonical != null) {
                     lock.withLock {
-                        val db = database(context)
-                        db.lyrics().put(
-                            LyricsEntry(
-                                songKey = canonical.stableKey,
-                                source = FETCHED,
-                                title = canonical.title,
-                                artist = canonical.artist,
-                                album = canonical.album,
-                                durationMs = canonical.durationMs,
-                                payload = body,
-                                isSynced = result is LyricsResult.Synced,
-                                legacyUri = null
-                            )
-                        )
-                        preferred(db, canonical.stableKey, false)
-                    }?.let { return@withContext it }
+                        database(context).lyrics().put(canonical.lyricEntry(FETCHED, body, synced))
+                    }
+                }
+                if (preferred != null && preferred != FETCHED) {
+                    val selected = sources(context, song, canonical, preferred).firstOrNull()
+                    if (selected?.first == preferred) return@withContext selected.second
                 }
             }
             result
@@ -528,4 +718,37 @@ internal fun lyricsHttpFailure(status: Int): LyricsFailure = when (status) {
     408, 504 -> LyricsFailure.Timeout
     429 -> LyricsFailure.RateLimited
     else -> LyricsFailure.ServiceUnavailable
+}
+
+internal fun InputStream.readBoundedLyrics(checkActive: () -> Unit = {}): ByteArray {
+    val output = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (true) {
+        checkActive()
+        val count = read(buffer, 0, minOf(buffer.size, MAX_LYRICS_PAYLOAD_CHARS - output.size() + 1))
+        if (count == -1) return output.toByteArray()
+        require(output.size() + count <= MAX_LYRICS_PAYLOAD_CHARS) { "Lyrics file or response is too large." }
+        output.write(buffer, 0, count)
+    }
+}
+
+internal fun decodeLyricFile(bytes: ByteArray): String {
+    val charset = when {
+        bytes.size >= 2 && bytes[0] == 0xff.toByte() && bytes[1] == 0xfe.toByte() -> Charsets.UTF_16LE
+        bytes.size >= 2 && bytes[0] == 0xfe.toByte() && bytes[1] == 0xff.toByte() -> Charsets.UTF_16BE
+        else -> Charsets.UTF_8
+    }
+    return charset.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().removePrefix("﻿")
+}
+
+internal fun importedLyricPayload(text: String, lrc: Boolean): String {
+    require(text.isNotBlank() && text.none { it.isISOControl() && it !in "\t\r\n" }) {
+        "Choose a non-empty text lyrics file."
+    }
+    if (lrc) {
+        require(LyricsRepository.parseLrc(text).any { it.text.isNotBlank() }) {
+            "This LRC file has no timestamped lyrics."
+        }
+    }
+    return JSONObject().put(if (lrc) "syncedLyrics" else "plainLyrics", text).toString()
 }

@@ -1,5 +1,10 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.RexyColors
+import com.rex.rexy.playback.RexyManualFade
+import com.rex.rexy.playback.ManualFadePhase
+import androidx.compose.ui.semantics.stateDescription
+
 import com.rex.rexy.R
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
@@ -151,8 +156,11 @@ internal fun RexyVolumeControl(
         label = "Volume track response"
     )
 
+    val manualFade by RexyManualFade.state.collectAsState()
+    // Keep system volume as the editable baseline, and render the temporary gain separately.
+    val displayedValue = minimum + (sliderValue - minimum) * manualFade.displayGain
     val fraction = (
-            (sliderValue - minimum) /
+            (displayedValue - minimum) /
                     (upperBound - minimum)
             ).coerceIn(0f, 1f)
 
@@ -163,16 +171,17 @@ internal fun RexyVolumeControl(
     ) {
         VolumeSpeakerIcon(
             loud = false,
-            muted = volume <= minimum
+            muted = displayedValue <= minimum
         )
 
         Slider(
-            value = sliderValue.coerceIn(
+            value = displayedValue.coerceIn(
                 minimum.toFloat(),
                 upperBound.toFloat()
             ),
 
             onValueChange = { value ->
+                RexyManualFade.onVolumeAdjustment()
                 lastInputAt = SystemClock.elapsedRealtime()
 
                 sliderValue = value
@@ -236,7 +245,7 @@ internal fun RexyVolumeControl(
                             .height(trackHeight)
                             .background(
                                 color = colors.onSurface.copy(
-                                    alpha = 0.16f
+                                    alpha = if (colors.background == RexyColors.LightBackground) 0.23f else 0.16f
                                 ),
                                 shape = CircleShape
                             )
@@ -293,6 +302,14 @@ internal fun RexyVolumeControl(
                 }
                 .semantics {
                     contentDescription = "Media volume"
+                    when (manualFade.phase) {
+                        ManualFadePhase.FadedPause -> stateDescription = "Playback faded out"
+                        ManualFadePhase.PartialOut, ManualFadePhase.PartialIn ->
+                            stateDescription = "Temporarily reduced volume"
+                        ManualFadePhase.Out -> stateDescription = "Fading out"
+                        ManualFadePhase.In, ManualFadePhase.Restore -> stateDescription = "Fading in"
+                        else -> Unit
+                    }
                 }
         )
 

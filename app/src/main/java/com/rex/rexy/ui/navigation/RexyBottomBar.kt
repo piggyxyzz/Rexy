@@ -118,11 +118,11 @@ fun RexyBottomBar(
     val edgeHighlight = Brush.verticalGradient(
         colors = listOf(
             colors.onSurface.copy(
-                alpha = if (isDark) 0.10f else 0.08f
+                alpha = if (isDark) 0.10f else 0.05f
             ),
             colors.onSurface.copy(alpha = 0.03f),
             colors.onSurface.copy(
-                alpha = if (isDark) 0.09f else 0.06f
+                alpha = if (isDark) 0.09f else 0.04f
             )
         )
     )

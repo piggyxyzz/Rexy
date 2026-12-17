@@ -14,6 +14,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.ListeningEvidence
 import com.rex.rexy.data.local.PlayEvent
 import com.rex.rexy.data.local.RexyDatabase
 import com.rex.rexy.data.local.stableKey
@@ -22,6 +23,7 @@ import com.rex.rexy.ui.theme.RexyTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -44,15 +46,16 @@ class DiscoverColdStartTest {
         val dao = database.playEvents()
         val song = LocalSong(1L, "Fixture song", "Fixture artist", 60_000L, Uri.EMPTY)
         val library = MutableStateFlow(listOf(song))
-        val picksFlow = observeDiscoverPicks(library) { dao }
+        val picksFlow = observeDiscoverPicks(library) { database }.mapNotNull { it.data }
         val dark = mutableStateOf(false)
         val permission = mutableStateOf(false)
         val loading = mutableStateOf(false)
         val error = mutableStateOf(false)
         val hasSongs = mutableStateOf(true)
         val ranked = mutableStateOf(emptyList<LocalSong>())
+        val unavailable = mutableStateOf(false)
         var explored = false
-        val coldStart = "What are you looking at?\nWe just met."
+        val coldStart = "No recommendations yet"
 
         fun record(listenedMs: Long, startedAtMs: Long = System.currentTimeMillis()) = runBlocking(Dispatchers.IO) {
             dao.insert(
@@ -74,7 +77,8 @@ class DiscoverColdStartTest {
                         isLoading = loading.value, hasError = error.value, onRequestMusicPermission = {},
                         onSongSelected = { _, _ -> }, mostPlayed = ranked.value, onOpenMostPlayed = {},
                         onExploreLibrary = { explored = true }, onMostPlayedSongSelected = {},
-                        scrollState = rememberScrollState()
+                        scrollState = rememberScrollState(),
+                        statisticsUnavailable = unavailable.value
                     )
                 }
             }
@@ -89,13 +93,19 @@ class DiscoverColdStartTest {
             compose.runOnIdle { hasSongs.value = true }
             compose.onNodeWithText(coldStart).assertIsDisplayed()
             compose.onNodeWithText("Rediscover").assertDoesNotExist()
+            compose.runOnIdle { unavailable.value = true }
+            compose.onNodeWithText("Listening history is temporarily unavailable.").assertIsDisplayed()
+            compose.onNodeWithText(coldStart).assertDoesNotExist()
+            compose.runOnIdle { unavailable.value = false }
             compose.onNodeWithText("Explore your library").performClick()
             compose.runOnIdle { assertTrue(explored); dark.value = true }
             compose.onNodeWithText(coldStart).assertIsDisplayed()
 
             compose.runOnIdle { ranked.value = listOf(song) }
             compose.onNodeWithText("Most Played").assertIsDisplayed()
+            compose.onNodeWithText("Explore your library").assertIsDisplayed()
             compose.onNodeWithText("Rediscover").assertDoesNotExist()
+            compose.onNodeWithText("Deep listens").assertDoesNotExist()
             compose.runOnIdle { ranked.value = emptyList() }
             compose.onNodeWithText(coldStart).assertIsDisplayed()
 
@@ -105,15 +115,17 @@ class DiscoverColdStartTest {
             // The recent skip blocks the original track, even when there is an old substantial listen.
             record(30_000L, System.currentTimeMillis() - TimeUnit.DAYS.toMillis(16))
             assertTrue(runBlocking {
-                withTimeout(5_000) { observeDiscoverPicks(library) { dao }.first() } is DiscoverPicks.ColdStart
+                withTimeout(5_000) { observeDiscoverPicks(library) { database }.mapNotNull { it.data }.first() } is DiscoverPicks.ColdStart
             })
             runBlocking(Dispatchers.IO) {
-                dao.insert(PlayEvent(
-                    songKey = rediscover.stableKey, title = rediscover.title, artist = rediscover.artist,
-                    album = rediscover.album, durationMs = rediscover.durationMs,
-                    startedAtMs = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(15),
-                    listenedMs = 30_000, completed = false
-                ))
+                for (daysAgo in listOf(15L, 16L)) {
+                    dao.insert(PlayEvent(
+                        songKey = rediscover.stableKey, title = rediscover.title, artist = rediscover.artist,
+                        album = rediscover.album, durationMs = rediscover.durationMs,
+                        startedAtMs = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(daysAgo),
+                        listenedMs = 30_000, completed = false
+                    ))
+                }
             }
             library.value = listOf(song, rediscover)
             compose.waitUntil(5_000) {
@@ -128,7 +140,34 @@ class DiscoverColdStartTest {
     }
 
     @Test
-    fun repeatListeningAcrossTracksUnlocksAnArtistWithoutRediscover() = runBlocking<Unit> {
+    fun deepListensCanRenderAsTheOnlySection() {
+        val long = LocalSong(1L, "Long fixture", "Fixture artist", 420_000L, Uri.EMPTY)
+        compose.setContent {
+            RexyTheme {
+                DiscoverScreen(
+                    hasSongs = true,
+                    picks = DiscoverPicks.Ready(emptyList(), null, emptyList(), listOf(long)),
+                    permissionGranted = true,
+                    isLoading = false,
+                    hasError = false,
+                    onRequestMusicPermission = {},
+                    onSongSelected = { _, _ -> },
+                    mostPlayed = emptyList(),
+                    onOpenMostPlayed = {},
+                    onExploreLibrary = {},
+                    onMostPlayedSongSelected = {},
+                    scrollState = rememberScrollState()
+                )
+            }
+        }
+        compose.onNodeWithText("Deep listens").assertIsDisplayed()
+        compose.onNodeWithText("Most Played").assertDoesNotExist()
+        compose.onNodeWithText("Rediscover").assertDoesNotExist()
+        compose.onNodeWithText("Explore your library").assertDoesNotExist()
+    }
+
+    @Test
+    fun repeatListeningToOneTrackUnlocksAnArtistWithoutRediscover() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, RexyDatabase::class.java).build()
         try {
@@ -136,14 +175,16 @@ class DiscoverColdStartTest {
             val library = (1L..4L).map { id ->
                 LocalSong(id, "Track $id", if (id == 4L) "Other artist" else "Fixture artist", 60_000, Uri.EMPTY)
             }
-            val picks = observeDiscoverPicks(flowOf(library)) { dao }
+            val picks = observeDiscoverPicks(flowOf(library)) { database }.mapNotNull { it.data }
             val now = System.currentTimeMillis()
             fun record(song: LocalSong) = dao.insert(PlayEvent(
                 songKey = song.stableKey, title = song.title, artist = song.artist, album = song.album,
                 durationMs = song.durationMs, startedAtMs = now, listenedMs = 30_000, completed = false
             ))
+            assertEquals(ListeningEvidence.NO_HISTORY, (withTimeout(5_000) { picks.first() } as DiscoverPicks.ColdStart).evidence)
             withContext(Dispatchers.IO) { repeat(2) { record(library.first()) } }
-            assertTrue(withTimeout(5_000) { picks.first() } is DiscoverPicks.ColdStart)
+            val firstRail = withTimeout(5_000) { picks.first() } as DiscoverPicks.Ready
+            assertEquals(library.subList(1, 3).toSet(), firstRail.moreFromArtist.toSet())
             withContext(Dispatchers.IO) { record(library[1]) }
             val ready = withTimeout(5_000) { picks.first() } as DiscoverPicks.Ready
             assertEquals("Fixture artist", ready.topArtist)

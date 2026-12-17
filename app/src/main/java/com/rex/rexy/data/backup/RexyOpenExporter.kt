@@ -14,7 +14,7 @@ import java.security.MessageDigest
 import java.util.concurrent.Callable
 import kotlin.coroutines.coroutineContext
 
-/** Standalone exports, not Rexy restore files. No audio or database changes. */
+/** Standalone exports outside the Rexy restore format. */
 object RexyOpenExporter {
     data class PlaylistChoice(val token: String, val name: String, val count: Int)
     data class Result(val records: Int, val skipped: Int, val bytes: Long)
@@ -111,35 +111,31 @@ object RexyOpenExporter {
 
     suspend fun exportHistory(context: Context, destination: Uri): Result = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        val events = RexyDatabase.create(app).playEvents().readAllForBackup()
+        val work = coroutineContext
         val temp = File.createTempFile("rexy-history-", ".json", app.cacheDir)
         try {
-            JsonWriter(temp.bufferedWriter(Charsets.UTF_8)).use { w ->
-                w.setIndent("  ")
-                w.beginObject()
-                w.name("format").value("rexy-listening-history")
-                w.name("version").value(1L)
-                w.name("songKeyVersion").value(1L)
-                w.name("exportedAtMs").value(System.currentTimeMillis())
-                w.name("count").value(events.size.toLong())
-                w.name("events").beginArray()
-                for (event in events) {
-                    coroutineContext.ensureActive()
+            val count = PlayEventStore.snapshot(app) { db ->
+                val dao = db.playEvents()
+                val expected = dao.count()
+                JsonWriter(temp.bufferedWriter(Charsets.UTF_8)).use { w ->
                     w.beginObject()
-                    w.name("songKey").value(event.songKey)
-                    w.name("title").value(event.title)
-                    w.name("artist").value(event.artist)
-                    w.name("album").value(event.album)
-                    w.name("durationMs").value(event.durationMs)
-                    w.name("startedAtMs").value(event.startedAtMs)
-                    w.name("listenedMs").value(event.listenedMs)
-                    w.name("completed").value(event.completed)
+                    w.name("format").value("rexy-listening-history")
+                    w.name("version").value(2L)
+                    w.name("songKeyVersion").value(1L)
+                    w.name("exportedAtMs").value(System.currentTimeMillis())
+                    w.name("count").value(expected.toLong())
+                    w.name("events").beginArray()
+                    val written = dao.forEachBackupEvent { event ->
+                        work.ensureActive()
+                        w.writeListeningEvent(event)
+                    }
+                    check(written == expected)
+                    w.endArray()
                     w.endObject()
                 }
-                w.endArray()
-                w.endObject()
+                expected
             }
-            Result(events.size, 0, copyVerified(app, temp, destination))
+            Result(count, 0, copyVerified(app, temp, destination))
         } finally { temp.delete() }
     }
 

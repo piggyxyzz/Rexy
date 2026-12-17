@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.home
 
+import com.rex.rexy.ui.theme.rexySongRowClick
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.Animatable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import com.rex.rexy.ui.components.RexyFloatingButton
+import com.rex.rexy.ui.components.FloatingButtonStyle
 import androidx.compose.ui.res.painterResource
 import com.rex.rexy.R
 import androidx.compose.material3.MaterialTheme
@@ -29,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.ui.components.LocalSongArtwork
-import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.graphicsLayer
@@ -64,11 +65,14 @@ internal fun HomeHeader(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            RexyFloatingButton(onClick = onOpenSettings) {
+            RexyFloatingButton(
+                onClick = onOpenSettings,
+                style = FloatingButtonStyle.Glass
+            ) {
                 Icon(
-                    painter = painterResource(R.drawable.rexy_settings),
+                    painter = painterResource(R.drawable.rexy_profile_outline),
                     contentDescription = "Settings",
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(24.dp),
                     tint = MaterialTheme.colorScheme.onSurface
                 )
             }
@@ -226,7 +230,7 @@ fun HomeHistoryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .rexySongRowClick(onClick = onClick)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)

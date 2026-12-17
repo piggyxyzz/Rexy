@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.rexySongRowClick
 import android.os.SystemClock
 import com.rex.rexy.R
 import androidx.compose.ui.res.painterResource
@@ -8,7 +9,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
@@ -755,7 +755,7 @@ internal fun RexyQueueSheet(
                                             .Color.Transparent
                                     }
                                 )
-                                .clickable(
+                                .rexySongRowClick(
                                     enabled = !current &&
                                             draggedIndex == null
                                 ) {

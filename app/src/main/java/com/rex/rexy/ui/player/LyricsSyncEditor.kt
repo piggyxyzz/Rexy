@@ -1,6 +1,7 @@
 package com.rex.rexy.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -25,6 +27,7 @@ import com.rex.rexy.ui.theme.RexyFontFamily
 @Composable
 internal fun LyricsSyncEditor(
     initial: LyricsSyncDraft,
+    hasSavedDraft: Boolean,
     onCalibrate: (() -> Unit)?,
     panelTint: State<Color>,
     positionMs: Long,
@@ -39,6 +42,8 @@ internal fun LyricsSyncEditor(
     onDismiss: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val groupShape = RoundedCornerShape(16.dp)
+    val groupOutline = colors.onSurface.copy(alpha = 0.14f)
     var draft by remember(initial) { mutableStateOf(initial) }
     var selected by remember(initial) { mutableIntStateOf(initial.times.indexOfFirst { it == null }.coerceAtLeast(0)) }
     var undo by remember(initial) { mutableStateOf<List<Pair<LyricsSyncDraft, Int>>>(emptyList()) }
@@ -99,7 +104,13 @@ internal fun LyricsSyncEditor(
                         onSeek(0L)
                     }, enabled = draft.count > 0 && !saving) { Text("Start over") }
                 }
-                LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth().clip(groupShape)
+                        .border(1.dp, groupOutline, groupShape),
+                    contentPadding = PaddingValues(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     itemsIndexed(draft.text, key = { index, _ -> index }) { index, line ->
                         val highlighted = index == active
                         Row(Modifier.fillMaxWidth().background(if (highlighted) colors.surfaceContainerHighest else Color.Transparent, RoundedCornerShape(12.dp))
@@ -114,14 +125,24 @@ internal fun LyricsSyncEditor(
                     }
                 }
                 if (message != null) Text(message.orEmpty(), fontSize = 12.sp, color = colors.error)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().border(1.dp, groupOutline, groupShape)
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(lrcTimestamp(positionMs), fontSize = 14.sp)
                     TextButton(onClick = { onSeek((readPosition()?.minus(5000L) ?: positionMs).coerceAtLeast(0L)) }, enabled = !saving) { Text("−5s") }
                     TextButton(onClick = onTogglePlayback, enabled = !saving) { Text(if (isPlaying) "Pause" else "Play") }
                     TextButton(onClick = { onSeek((readPosition()?.plus(5000L) ?: positionMs).coerceAtMost(durationMs)) }, enabled = !saving) { Text("+5s") }
                 }
                 if (!preview) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().border(1.dp, groupOutline, groupShape)
+                            .padding(horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         TextButton(onClick = { adjust(-100L) }, enabled = !saving && draft.times[selected] != null) { Text("−0.1s") }
                         TextButton(onClick = { draft.times[selected]?.let(onSeek) }, enabled = !saving && draft.times[selected] != null) { Text("Seek line") }
                         TextButton(onClick = { adjust(100L) }, enabled = !saving && draft.times[selected] != null) { Text("+0.1s") }
@@ -143,7 +164,11 @@ internal fun LyricsSyncEditor(
         var keepDraftOnClose by remember { mutableStateOf<Boolean?>(null) }
         PlaylistConfirmSheet(
             title = "Keep your draft?",
-            message = "Your existing lyrics won't change until you save the completed synchronization.",
+            message = if (hasSavedDraft) {
+                "Discard changes returns to your last saved draft. Your existing lyrics won't change."
+            } else {
+                "Your existing lyrics won't change until you save the completed synchronization."
+            },
             action = "Keep draft",
             busy = saving,
             error = null,

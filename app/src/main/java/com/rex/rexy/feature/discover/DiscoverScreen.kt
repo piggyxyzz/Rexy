@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.discover
 
+import com.rex.rexy.ui.app.MusicAccessPrompt
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -27,7 +28,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +42,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.ListeningEvidence
+import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.feature.home.MostPlayedSection
+import com.rex.rexy.feature.home.MOST_PLAYED_PREVIEW_LIMIT
 import com.rex.rexy.ui.components.LocalSongArtwork
 import com.rex.rexy.ui.components.RexyReaction
 
@@ -56,15 +62,20 @@ internal fun DiscoverScreen(
     onOpenMostPlayed: () -> Unit,
     onExploreLibrary: () -> Unit,
     onMostPlayedSongSelected: (LocalSong) -> Unit,
-    scrollState: ScrollState
+    scrollState: ScrollState,
+    statisticsLoading: Boolean = picks == null,
+    statisticsUnavailable: Boolean = false
 ) {
-    val ready = picks as? DiscoverPicks.Ready
+    val ready = remember(picks, mostPlayed) {
+        (picks as? DiscoverPicks.Ready)?.preferOutsideRankedPreview(mostPlayed.take(MOST_PLAYED_PREVIEW_LIMIT))
+    }
     val destination = when {
         !permissionGranted -> DiscoverPage.Permission
         isLoading -> DiscoverPage.Loading
         hasError -> DiscoverPage.Error
         !hasSongs -> DiscoverPage.Empty
-        picks == null && mostPlayed.isEmpty() -> DiscoverPage.Loading
+        ready == null && mostPlayed.isEmpty() && statisticsLoading -> DiscoverPage.Loading
+        ready == null && mostPlayed.isEmpty() && statisticsUnavailable -> DiscoverPage.StatisticsError
         ready == null && mostPlayed.isEmpty() -> DiscoverPage.ColdStart
         else -> DiscoverPage.Content
     }
@@ -72,7 +83,7 @@ internal fun DiscoverScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .verticalScroll(scrollState)
+            .then(if (destination == DiscoverPage.Permission) Modifier else Modifier.verticalScroll(scrollState))
             .padding(bottom = LocalRexyBottomClearance.current)
     ) {
         Spacer(Modifier.height(12.dp))
@@ -99,22 +110,11 @@ internal fun DiscoverScreen(
         ) { page ->
             Column(Modifier.fillMaxWidth()) {
                 when (page) {
-                    DiscoverPage.Permission -> {
-                        Column(Modifier.padding(horizontal = 20.dp)) {
-                            Text(
-                                text = "Allow access to your music to get mixes and picks.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            Spacer(Modifier.height(16.dp))
-
-                            Button(
-                                onClick = { onRequestMusicPermission() }
-                            ) {
-                                Text("Allow music access")
-                            }
-                        }
-                    }
+                    DiscoverPage.Permission -> MusicAccessPrompt(
+                        "Hard to discover what we can’t access.",
+                        onRequestMusicPermission,
+                        Modifier.padding(horizontal = 20.dp)
+                    )
 
                     DiscoverPage.Loading -> {
                         Column(Modifier.padding(horizontal = 20.dp)) {
@@ -130,6 +130,14 @@ internal fun DiscoverScreen(
                         )
                     }
 
+                    DiscoverPage.StatisticsError -> {
+                        Text(
+                            text = "Listening history is temporarily unavailable.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    }
+
                     DiscoverPage.Empty -> {
                         Text(
                             text = "No local music found.",
@@ -138,17 +146,30 @@ internal fun DiscoverScreen(
                         )
                     }
 
-                    DiscoverPage.ColdStart -> DiscoverColdStart(onExploreLibrary)
+                    DiscoverPage.ColdStart -> DiscoverColdStart(
+                        noHistory = (picks as? DiscoverPicks.ColdStart)?.evidence == ListeningEvidence.NO_HISTORY,
+                        onExploreLibrary = onExploreLibrary
+                    )
 
-                    DiscoverPage.Content -> {
+                    DiscoverPage.Content -> Column(verticalArrangement = Arrangement.spacedBy(28.dp)) content@ {
                         if (mostPlayed.isNotEmpty()) {
                             Column(Modifier.padding(horizontal = 20.dp)) {
                                 MostPlayedSection(mostPlayed, onOpenMostPlayed, onMostPlayedSongSelected)
                             }
-                            if (ready != null) Spacer(Modifier.height(28.dp))
                         }
 
-                        if (ready == null) return@AnimatedContent
+                        if (ready == null && !statisticsLoading) {
+                            if (statisticsUnavailable) {
+                                Text("Listening history is temporarily unavailable.",
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                TextButton(onClick = onExploreLibrary, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                    Text("Explore your library")
+                                }
+                            }
+                        }
+                        if (ready == null) return@content
 
                         if (ready.rediscover.isNotEmpty()) SongRail(
                             title = "Rediscover",
@@ -158,19 +179,15 @@ internal fun DiscoverScreen(
                         )
 
                         if (ready.topArtist != null && ready.moreFromArtist.isNotEmpty()) {
-                            if (ready.rediscover.isNotEmpty()) Spacer(Modifier.height(28.dp))
-
                             SongRail(
                                 title = "More from ${ready.topArtist}",
-                                subtitle = "An artist you keep coming back to",
+                                subtitle = "More to explore in your library",
                                 songs = ready.moreFromArtist,
                                 onSongSelected = onSongSelected
                             )
                         }
 
-                        if (ready.deepListens.size >= 3) {
-                            Spacer(Modifier.height(28.dp))
-
+                        if (ready.deepListens.isNotEmpty()) {
                             SongRail(
                                 title = "Deep listens",
                                 subtitle = "Long tracks, six minutes and up",
@@ -185,10 +202,10 @@ internal fun DiscoverScreen(
     }
 }
 
-private enum class DiscoverPage { Permission, Loading, Error, Empty, ColdStart, Content }
+private enum class DiscoverPage { Permission, Loading, Error, StatisticsError, Empty, ColdStart, Content }
 
 @Composable
-private fun DiscoverColdStart(onExploreLibrary: () -> Unit) {
+private fun DiscoverColdStart(noHistory: Boolean, onExploreLibrary: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
@@ -197,20 +214,22 @@ private fun DiscoverColdStart(onExploreLibrary: () -> Unit) {
         RexyReaction(Modifier.size(108.dp))
         Spacer(Modifier.height(20.dp))
         Text(
-            "What are you looking at?\nWe just met.",
+            if (noHistory) "What are you looking at?\nWe just met." else "No recommendations yet",
             modifier = Modifier.semantics { heading() },
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             color = colors.onSurface
         )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "Play some music first. I'll figure out your taste along the way.",
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-            color = colors.onSurfaceVariant
-        )
+        if (noHistory) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Play some music first. I'll figure out your taste along the way.",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = colors.onSurfaceVariant
+            )
+        }
         Spacer(Modifier.height(20.dp))
         Button(onClick = onExploreLibrary) { Text("Explore your library") }
     }
@@ -250,7 +269,7 @@ private fun SongRail(
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            items(songs, key = { it.uri.toString() }) { song ->
+            items(songs, key = LocalSong::stableKey) { song ->
                 RailCard(
                     song = song,
                     onClick = { onSongSelected(song, songs) }

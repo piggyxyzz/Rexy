@@ -29,7 +29,7 @@ interface SongFileIdentityDao {
     @Query("SELECT * FROM song_file_identities")
     fun all(): List<SongFileIdentity>
 
-    @Query("SELECT * FROM song_file_identities WHERE path = :path OR songKey = :tagKey OR (path = '' AND tagKey = :tagKey)")
+    @Query("SELECT * FROM song_file_identities WHERE path = :path OR songKey = :tagKey OR tagKey = :tagKey")
     fun candidates(path: String?, tagKey: String): List<SongFileIdentity>
 
     @Query("UPDATE song_file_identities SET indexStamp = :stamp WHERE songKey = :key AND revision = :revision")
@@ -61,11 +61,11 @@ internal object SongFileIdentities {
     fun resolve(context: Context, songs: List<LocalSong>, identities: List<SongFileIdentity>? = null): List<LocalSong> {
         val rows = identities ?: RexyDatabase.create(context).songFileIdentities().all()
         if (rows.isEmpty()) return songs
-        val bound = rows.filter { it.path.isNotEmpty() }
-        val imported = portableMatches(context, songs, rows.filter { it.path.isEmpty() }, bound)
-        val byPath = (bound + imported).groupBy { it.path }
-        val reserved = rows.mapTo(HashSet()) { it.songKey }
         val paths = songs.groupingBy { it.mediaPath }.eachCount()
+        val bound = rows.filter { it.path.isNotEmpty() && it.path in paths }
+        val relocated = portableMatches(context, songs, rows - bound.toSet(), bound)
+        val byPath = (bound + relocated).groupBy { it.path }
+        val reserved = rows.mapTo(HashSet()) { it.songKey }
         return songs.map { song ->
             val candidates = byPath[song.mediaPath].orEmpty().takeIf { paths[song.mediaPath] == 1 }.orEmpty()
             resolve(context, song, candidates, song.tagKey in reserved)
@@ -74,7 +74,9 @@ internal object SongFileIdentities {
 
     fun resolveOne(context: Context, song: LocalSong): LocalSong {
         val rows = RexyDatabase.create(context).songFileIdentities().candidates(song.mediaPath, song.tagKey)
-        if (rows.any { it.path.isEmpty() }) return LocalSongReader.read(context).firstOrNull { it.uri == song.uri } ?: song
+        if (rows.any { it.path != song.mediaPath && (it.path.isEmpty() || it.tagKey == song.tagKey) }) {
+            return LocalSongReader.read(context).firstOrNull { it.uri == song.uri } ?: song
+        }
         return resolve(context, song, rows.filter { it.path == song.mediaPath }, rows.any { it.songKey == song.tagKey })
     }
 

@@ -50,6 +50,9 @@ internal fun NowPlayingMenu(
         RexyPopupItem("Add to playlist", divider = true, enabled = librarySong != null) { librarySong?.let(onAdd) }
         RexyPopupItem("Save moment", onClick = onSaveMoment)
         RexyPopupItem("Song memories", divider = true, onClick = onOpenMemories)
+        if (librarySong != null) RexyPopupItem("Show in library", divider = artist == null && album == null) {
+            onOpenGroup("local", librarySong.uri.toString())
+        }
         if (artist != null) RexyPopupItem("Go to artist", divider = album == null) {
             onOpenGroup("artistTracks", artist)
         }

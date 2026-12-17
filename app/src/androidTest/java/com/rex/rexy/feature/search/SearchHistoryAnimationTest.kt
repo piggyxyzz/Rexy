@@ -17,6 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.ui.app.MusicLibraryReadStatus
 import com.rex.rexy.ui.theme.RexyTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -27,6 +28,100 @@ import java.util.concurrent.atomic.AtomicBoolean
 @RunWith(AndroidJUnit4::class)
 class SearchHistoryAnimationTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun failedRefreshDisablesStalePlaybackAndRetryRecoversTheCurrentQuery() {
+        val removed = LocalSong(1, "Fixture removed", "Artist", 1000,
+            Uri.parse("content://media/external/audio/media/1"))
+        val kept = removed.copy(id = 2, title = "Fixture kept",
+            uri = Uri.parse("content://media/external/audio/media/2"))
+        val songs = mutableStateOf(listOf(removed, kept))
+        val revision = mutableStateOf(0 to 0)
+        val libraryRead = MusicLibraryReadStatus().apply { complete(revision.value, succeeded = true) }
+        val played = mutableStateOf<Pair<LocalSong, List<LocalSong>>?>(null)
+        var retries = 0
+
+        compose.setContent {
+            RexyTheme(darkTheme = false) {
+                SearchScreen(
+                    songs = songs.value, permissionGranted = true, isLoading = false,
+                    hasError = libraryRead.hasFailed(revision.value),
+                    onRequestMusicPermission = {}, query = "Fixture", onQueryChange = {},
+                    onSongSelected = { song, queue -> played.value = song to queue },
+                    onRetryLibrary = {
+                        retries++
+                        revision.value = retries + 1 to 0
+                    },
+                    readPlaybackLibrary = { songs.value.takeIf { libraryRead.isVerified(revision.value) }.orEmpty() }
+                )
+            }
+        }
+
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(removed.title).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Play all").assertIsEnabled()
+        compose.runOnIdle { revision.value = 1 to 0 }
+        compose.onNodeWithText(removed.title).assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("Play all").assertIsNotEnabled()
+
+        compose.runOnIdle { libraryRead.complete(revision.value, succeeded = false) }
+        compose.onNodeWithText("Unable to read your music library.").assertIsDisplayed()
+        compose.onNodeWithText("Try again").performClick()
+        compose.runOnIdle {
+            assertEquals(1, retries)
+            assertEquals(null, played.value)
+        }
+        compose.onNodeWithText("Play all").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).assertTextContains("Fixture")
+
+        compose.runOnIdle {
+            songs.value = listOf(kept)
+            libraryRead.complete(revision.value, succeeded = true)
+        }
+        compose.onNodeWithText("Play all").assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { played.value != null }
+        compose.runOnIdle { assertEquals(kept to listOf(kept), played.value) }
+    }
+
+    @Test fun retainedRowsUseTheLatestLibraryForBothTrackAndPlayAllActions() {
+        fun song(id: Long, title: String) = LocalSong(id, title, "Artist", 1000,
+            Uri.parse("content://media/external/audio/media/$id"))
+        val removed = song(1, "Fixture A")
+        val replaced = song(2, "Fixture B")
+        val first = song(3, "Fixture C")
+        val last = song(4, "Fixture D")
+        val displayed = listOf(removed, replaced, first, last)
+        val latest = mutableStateOf(displayed)
+        val played = mutableStateOf(emptyList<Pair<LocalSong, List<LocalSong>>>())
+        compose.setContent {
+            RexyTheme(darkTheme = true) {
+                SearchScreen(
+                    songs = displayed, permissionGranted = true, isLoading = false, hasError = false,
+                    onRequestMusicPermission = {}, query = "Fixture", onQueryChange = {},
+                    onSongSelected = { song, queue -> played.value = played.value + (song to queue) },
+                    readPlaybackLibrary = { latest.value }
+                )
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(removed.title).fetchSemanticsNodes().isNotEmpty() }
+        val updatedFirst = first.copy(dateAddedSeconds = 123)
+        compose.runOnIdle { latest.value = listOf(last, replaced.copy(title = "Different track"), updatedFirst) }
+
+        compose.onNodeWithText(removed.title).assertIsDisplayed().performClick()
+        compose.onNodeWithText(replaced.title).assertIsDisplayed().performClick()
+        compose.onNodeWithText(last.title).performClick()
+        compose.waitUntil(5_000) { played.value.isNotEmpty() }
+        compose.runOnIdle { assertEquals(listOf(last to listOf(updatedFirst, last)), played.value) }
+
+        compose.onNodeWithText("Play all").performClick()
+        compose.waitUntil(5_000) { played.value.size >= 2 }
+        compose.runOnIdle {
+            assertEquals(
+                listOf(last to listOf(updatedFirst, last), updatedFirst to listOf(updatedFirst, last)),
+                played.value
+            )
+            assertEquals(null, resolveSearchPlayback(displayed, latest.value, removed))
+            assertEquals(null, resolveSearchPlayback(displayed, latest.value, replaced))
+        }
+    }
 
     @OptIn(ExperimentalLayoutApi::class)
     @Test
@@ -74,6 +169,40 @@ class SearchHistoryAnimationTest {
 
         pressBack()
         compose.runOnIdle { assertEquals(1, parentBackCount) }
+    }
+
+    @Test
+    fun resultScrollAndQuerySurviveRefreshThenBackReturnsToBrowse() {
+        val songs = mutableStateOf((0..80).map { index ->
+            LocalSong(index.toLong(), "Fixture %02d".format(index), "Artist", 1000,
+                Uri.parse("content://media/external/audio/media/$index"))
+        })
+        val query = mutableStateOf("Fixture")
+        compose.setContent {
+            RexyTheme(darkTheme = true) {
+                SearchScreen(
+                    songs = songs.value, permissionGranted = true, isLoading = false, hasError = false,
+                    onRequestMusicPermission = {}, query = query.value,
+                    onQueryChange = { query.value = it }, onSongSelected = { _, _ -> }
+                )
+            }
+        }
+
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("Fixture 65"))
+        compose.onNodeWithText("Fixture 65").assertIsDisplayed()
+        compose.runOnIdle {
+            songs.value = songs.value.map {
+                if (it.title == "Fixture 65") it.copy(artist = "Updated artist") else it
+            }
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Updated artist").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Fixture 65").assertIsDisplayed()
+        compose.runOnIdle { assertEquals("Fixture", query.value) }
+        pressBack()
+        compose.onNodeWithText("Browse artists").assertIsDisplayed()
     }
 
     @Test

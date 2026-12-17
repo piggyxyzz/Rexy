@@ -1,6 +1,8 @@
 
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.RexyColors
+
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -17,12 +19,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.animation.core.Animatable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+import kotlin.math.roundToLong
+
+private class PendingSeek(
+    val targetMs: Long,
+    val startingPositionMs: Long,
+    val requiresExactPosition: Boolean
+) {
+    fun isAcknowledged(positionMs: Long): Boolean =
+        positionMs == targetMs && (!requiresExactPosition || positionMs != startingPositionMs) ||
+            !requiresExactPosition && positionMs != startingPositionMs &&
+            abs(positionMs - targetMs) <= 500L
+}
 
 @Composable
 fun RexySeekBar(
@@ -31,37 +50,37 @@ fun RexySeekBar(
     expansion: Float,
     onSeek: (Long) -> Unit,
     onScrubPreview: (Long?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     val progress = playbackProgress(playbackPosition.value, durationMs)
 
-    var isScrubbing by remember {
-        mutableStateOf(false)
+    var scrubPositionMs by remember { mutableStateOf<Long?>(null) }
+    var pendingSeek by remember { mutableStateOf<PendingSeek?>(null) }
+    val latestScrubPreview by rememberUpdatedState(onScrubPreview)
+    val latestSeek by rememberUpdatedState(onSeek)
+    val previewPositionMs = scrubPositionMs ?: pendingSeek?.targetMs
+
+    fun updateScrub(positionMs: Long?) {
+        scrubPositionMs = positionMs
+        latestScrubPreview(positionMs ?: pendingSeek?.targetMs)
     }
 
-    var scrubFraction by remember {
-        mutableFloatStateOf(0f)
+    fun commitSeek(positionMs: Long) {
+        val targetMs = positionMs.coerceIn(0L, durationMs)
+        // A nearby update for an earlier seek must not acknowledge its replacement.
+        pendingSeek = PendingSeek(targetMs, playbackPosition.value, pendingSeek != null)
+        updateScrub(null)
+        latestSeek(targetMs)
     }
-
-    var pendingSeekMs by remember {
-        mutableStateOf<Long?>(null)
-    }
-
-    val latestProgress by rememberUpdatedState(
-        progress.coerceIn(0f, 1f)
-    )
-
-    val latestScrubPreview by rememberUpdatedState(
-        onScrubPreview
-    )
 
     val animatedProgress = remember {
         Animatable(progress.coerceIn(0f, 1f))
     }
 
-    LaunchedEffect(progress, isScrubbing, pendingSeekMs) {
-        if (!isScrubbing && pendingSeekMs == null) {
+    LaunchedEffect(progress, previewPositionMs == null) {
+        if (previewPositionMs == null) {
             animatedProgress.animateTo(
                 targetValue = progress.coerceIn(0f, 1f),
                 animationSpec = tween(300)
@@ -69,32 +88,25 @@ fun RexySeekBar(
         }
     }
 
-    LaunchedEffect(pendingSeekMs, durationMs) {
-        val target = pendingSeekMs
-            ?: return@LaunchedEffect
-
-        animatedProgress.snapTo(scrubFraction)
-
+    LaunchedEffect(pendingSeek, playbackPosition, durationMs) {
+        val request = pendingSeek ?: return@LaunchedEffect
         withTimeoutOrNull(1200L) {
-            snapshotFlow { latestProgress }.first {
-                abs(it.toDouble() * durationMs - target) <= 500.0
+            snapshotFlow { playbackPosition.value }.first(request::isAcknowledged)
+        }
+        if (pendingSeek === request) {
+            animatedProgress.snapTo(playbackProgress(request.targetMs, durationMs))
+            if (pendingSeek === request) {
+                pendingSeek = null
+                latestScrubPreview(scrubPositionMs)
             }
         }
-
-        pendingSeekMs = null
-        latestScrubPreview(null)
     }
 
-    val displayedFraction = if (
-        isScrubbing || pendingSeekMs != null
-    ) {
-        scrubFraction
-    } else {
-        animatedProgress.value
-    }
+    val displayedFraction = previewPositionMs?.let { playbackProgress(it, durationMs) }
+        ?: animatedProgress.value
 
     val thumbScale by animateFloatAsState(
-        targetValue = if (isScrubbing) 1.4f else 1f,
+        targetValue = if (scrubPositionMs != null) 1.4f else 1f,
         animationSpec = spring(
             stiffness = Spring.StiffnessMedium
         ),
@@ -112,70 +124,42 @@ fun RexySeekBar(
     val trackHeight = lerpDp(2.dp, 4.dp, expansion)
     val touchHeight = lerpDp(2.dp, 40.dp, expansion)
 
-    val seekGestures = if (
-        expansion >= 0.98f && durationMs > 0L
-    ) {
+    val seekGestures = if (enabled && expansion >= 0.98f && durationMs > 0L) {
         Modifier
+            .semantics {
+                contentDescription = "Playback position"
+                progressBarRangeInfo = ProgressBarRangeInfo(
+                    (previewPositionMs ?: playbackPosition.value).coerceIn(0L, durationMs).toFloat(),
+                    0f..durationMs.toFloat()
+                )
+                setProgress { target ->
+                    if (!target.isFinite()) false else {
+                        commitSeek(target.roundToLong())
+                        true
+                    }
+                }
+            }
             .pointerInput(durationMs) {
                 detectTapGestures(
                     onTap = { position ->
-                        pendingSeekMs = null
-                        onScrubPreview(null)
-
-                        val fraction = fractionAt(
-                            position.x,
-                            size.width
-                        )
-
-                        onSeek(
-                            (fraction * durationMs.toFloat()).toLong()
-                        )
+                        commitSeek(positionAt(position.x, size.width, durationMs))
                     }
                 )
             }
             .pointerInput(durationMs) {
-                detectHorizontalDragGestures(
-                    onDragStart = { position ->
-                        isScrubbing = true
-                        pendingSeekMs = null
-
-                        scrubFraction = fractionAt(
-                            position.x,
-                            size.width
-                        )
-
-                        onScrubPreview(
-                            (scrubFraction * durationMs.toFloat()).toLong()
-                        )
-                    },
-
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-
-                        scrubFraction = fractionAt(
-                            change.position.x,
-                            size.width
-                        )
-
-                        onScrubPreview(
-                            (scrubFraction * durationMs.toFloat()).toLong()
-                        )
-                    },
-
-                    onDragEnd = {
-                        val target =
-                            (scrubFraction * durationMs.toFloat()).toLong()
-
-                        pendingSeekMs = target
-                        onSeek(target)
-                        isScrubbing = false
-                    },
-
-                    onDragCancel = {
-                        isScrubbing = false
-                        onScrubPreview(null)
-                    }
-                )
+                try {
+                    detectHorizontalDragGestures(
+                        onDragStart = { position -> updateScrub(positionAt(position.x, size.width, durationMs)) },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            updateScrub(positionAt(change.position.x, size.width, durationMs))
+                        },
+                        onDragEnd = { scrubPositionMs?.let(::commitSeek) },
+                        onDragCancel = { updateScrub(null) }
+                    )
+                } finally {
+                    if (scrubPositionMs != null) updateScrub(null)
+                }
             }
     } else {
         Modifier
@@ -193,7 +177,7 @@ fun RexySeekBar(
                 .height(trackHeight)
                 .clip(CircleShape)
                 .background(
-                    colors.onSurface.copy(alpha = 0.16f)
+                    colors.onSurface.copy(alpha = if (colors.background == RexyColors.LightBackground) 0.23f else 0.16f)
                 )
         ) {
             Box(
@@ -227,13 +211,8 @@ fun RexySeekBar(
     }
 }
 
-private fun fractionAt(
-    x: Float,
-    width: Int
-): Float {
-    return (x / width.coerceAtLeast(1).toFloat())
-        .coerceIn(0f, 1f)
-}
+private fun positionAt(x: Float, width: Int, durationMs: Long): Long =
+    ((x / width.coerceAtLeast(1)).coerceIn(0f, 1f) * durationMs).roundToLong()
 
 internal fun playbackProgress(positionMs: Long, durationMs: Long): Float =
     if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f

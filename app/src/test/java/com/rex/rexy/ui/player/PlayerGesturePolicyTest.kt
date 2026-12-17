@@ -51,4 +51,66 @@ class PlayerGesturePolicyTest {
 
         assertFalse(PlayerGesturePolicy.expansionTarget(1f, reversed, 0.15f, 0f))
     }
+
+    @Test
+    fun expandedControlsRequireTheOpenDestinationAndAnUnobstructedSurface() {
+        assertFalse(PlayerGesturePolicy.expandedControlsEnabled(false, 0.99f, false, false))
+        assertFalse(PlayerGesturePolicy.expandedControlsEnabled(true, 0.5f, false, false))
+        assertFalse(PlayerGesturePolicy.expandedControlsEnabled(true, 1f, true, false))
+        assertFalse(PlayerGesturePolicy.expandedControlsEnabled(true, 1f, false, true))
+        assertTrue(PlayerGesturePolicy.expandedControlsEnabled(true, 1f, false, false))
+    }
+
+    @Test
+    fun backReversesOpeningAndOwnsBackUntilThePlayerHasCollapsed() {
+        assertEquals(PlayerBackAction.Collapse, back(expanded = true, expansion = 0.3f))
+        assertEquals(PlayerBackAction.Collapse, back(expanded = false, expansion = 0.3f, dragging = true))
+        assertEquals(PlayerBackAction.Wait, back(expanded = false, expansion = 0.3f))
+        assertNull(back(expanded = false, expansion = 0f))
+    }
+
+    @Test
+    fun repeatedBackDuringAnOverlayExitDoesNotCollapseThePlayer() {
+        assertEquals(PlayerBackAction.CloseQueue, back(queueOpen = true, queueProgress = 0.3f))
+        assertEquals(PlayerBackAction.Wait, back(queueProgress = 0.3f))
+        assertEquals(PlayerBackAction.CloseLyrics, back(lyricsOpen = true, lyricsProgress = 0.3f))
+        assertEquals(PlayerBackAction.Wait, back(lyricsProgress = 0.3f))
+        assertEquals(PlayerBackAction.Collapse, back())
+    }
+
+    @Test
+    fun lyricsCanReverseFromTheirRenderedPositionAndCancelToTheOriginalTarget() {
+        val closing = PlayerGesturePolicy.lyricsProgress(0.62f, 40f, 260f)
+        assertEquals(0.466f, closing, 0.001f)
+        assertFalse(PlayerGesturePolicy.lyricsTarget(0.62f, closing, 40f, 110f, true, true))
+        assertTrue(PlayerGesturePolicy.lyricsTarget(0.62f, closing, 40f, 110f, false, true))
+
+        val opening = PlayerGesturePolicy.lyricsProgress(0.39f, -35f, 260f)
+        assertEquals(0.525f, opening, 0.001f)
+        assertTrue(PlayerGesturePolicy.lyricsTarget(0.39f, opening, -35f, 110f, true, false))
+        assertFalse(PlayerGesturePolicy.lyricsTarget(0.39f, opening, -35f, 110f, false, false))
+    }
+
+    @Test
+    fun theMovingCoverCanBeRegrabbedWhileTheLyricsListKeepsScroll() {
+        assertEquals(PlayerGestureMode.LyricsTransition,
+            PlayerGesturePolicy.classify(true, true, false, 0f, 20f, lyricsSettling = true))
+        assertNull(PlayerGesturePolicy.classify(true, false, false, 0f, 20f, lyricsSettling = true))
+        assertEquals(PlayerGestureMode.PlayerExpansion,
+            PlayerGesturePolicy.classify(true, false, true, 0f, 20f))
+        assertEquals(PlayerGestureMode.TrackSwipe,
+            PlayerGesturePolicy.classify(false, true, false, 20f, 0f))
+    }
+
+    private fun back(
+        expanded: Boolean = true,
+        expansion: Float = 1f,
+        dragging: Boolean = false,
+        queueOpen: Boolean = false,
+        queueProgress: Float = 0f,
+        lyricsOpen: Boolean = false,
+        lyricsProgress: Float = 0f
+    ) = PlayerGesturePolicy.backAction(
+        expanded, dragging, expansion, queueOpen, queueProgress, lyricsOpen, false, lyricsProgress
+    )
 }

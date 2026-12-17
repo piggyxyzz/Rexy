@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.library
 
+import com.rex.rexy.ui.theme.rexySongRowClick
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -76,7 +77,11 @@ internal fun PlaylistsPage(
     }
     LibraryDetailList(onBack) {
         item {
-            LibraryPageTitle("Playlists", if (playlists.isEmpty()) null else libraryCount(playlists.size, "playlist"))
+            LibraryPageTitle("Playlists", if (playlists.isEmpty()) null else libraryCount(playlists.size, "playlist"),
+                sorting = if (playlists.size > 1) ({
+                    LibrarySortMenu(sort, listOf(LibrarySort.Recent, LibrarySort.Name, LibrarySort.SongCount))
+                }) else null
+            )
             if (playlists.isEmpty()) {
                 PlaylistEmptyState("Create a playlist to collect songs you want to hear together.")
             }
@@ -86,9 +91,6 @@ internal fun PlaylistsPage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(onClick = { creating = true }) { Text("New playlist") }
-                if (playlists.size > 1) {
-                    LibrarySortMenu(sort, listOf(LibrarySort.Recent, LibrarySort.Name, LibrarySort.SongCount))
-                }
             }
         }
         items(ordered, key = { it.id }) { playlist ->
@@ -139,14 +141,29 @@ internal fun PlaylistTracksPage(
     isPlaying: Boolean,
     onPlay: (List<LocalSong>) -> Unit,
     onShuffle: (List<LocalSong>) -> Unit,
-    currentSong: LocalSong?
+    currentSong: LocalSong?,
+    playlistExists: Boolean? = null,
+    onUnavailable: () -> Unit = onBack,
+    session: LibrarySession? = null,
+    retainTracks: Boolean = true
 ) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val flow = remember(context, playlistId) { PlaylistStore.observeTracks(context, playlistId) }
-    val tracks by flow.collectAsState(initial = emptyList<PlaylistTrack>())
+    var loadedTracks by remember(playlistId, session) {
+        mutableStateOf(session?.tracks?.takeIf { it.first == playlistId }?.second)
+    }
+    val shouldRetainTracks by rememberUpdatedState(retainTracks)
+    LaunchedEffect(flow, session) {
+        flow.collect { tracks ->
+            loadedTracks = tracks
+            if (shouldRetainTracks) session?.tracks = playlistId to tracks
+        }
+    }
+    val tracks = loadedTracks.orEmpty()
     val libraryByKey = remember(library) { library.associateBy { it.stableKey } }
-    val list = rememberLazyListState()
+    val savedList = rememberLazyListState()
+    val list = if (loadedTracks == null) rememberLazyListState() else savedList
     val reorder = remember(list, playlistId) { PlaylistReorder(list) }
     val sort = rememberLibrarySort("playlist:$playlistId", LibrarySort.Custom)
     val ordered = remember(tracks, sort.value, libraryByKey) {
@@ -168,6 +185,13 @@ internal fun PlaylistTracksPage(
 
     var sheetError by remember { mutableStateOf<String?>(null) }
     var deleted by remember { mutableStateOf(false) }
+
+    LaunchedEffect(playlistExists, dialog) {
+        // The summaries flow can lag behind a successful playlist creation.
+        if (playlistExists == false && dialog != "delete" && !deleted &&
+            !PlaylistStore.exists(context, playlistId)
+        ) onUnavailable()
+    }
 
     fun dismissSheet() {
         busy = false
@@ -234,7 +258,10 @@ internal fun PlaylistTracksPage(
                     playlist?.name ?: "Playlist",
                     libraryCount(tracks.size, "song") +
                         if (tracks.size != playable.size) " · ${tracks.size - playable.size} unavailable" else "",
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    sorting = if (tracks.size > 1) ({
+                        LibrarySortMenu(sort, listOf(LibrarySort.Custom, LibrarySort.Title, LibrarySort.Artist, LibrarySort.Album, LibrarySort.Duration), enabled = !busy && reorder.draggedKey == null)
+                    }) else null
                 )
                 if (playable.isNotEmpty()) {
                     LibraryPlaybackControls(active, isPlaying, { onPlay(playable) }, { onShuffle(playable) })
@@ -244,7 +271,7 @@ internal fun PlaylistTracksPage(
                         TextButton(onClick = { dialog = "add" }, enabled = !busy && library.isNotEmpty()) {
                             Text("Add songs")
                         }
-                        RexyOverflowMenu("Playlist options", panelTint) {
+                        RexyOverflowMenu("Playlist options", panelTint, compact = true) {
                             RexyPopupItem(divider = true, enabled = !busy, text = { Text("Rename") }) { dialog = "rename" }
                             RexyPopupItem(enabled = !busy, text = { Text("Delete playlist") }) { dialog = "delete" }
                         }
@@ -254,13 +281,7 @@ internal fun PlaylistTracksPage(
             error?.let { Text(it, color = colors.error) }
             if (libraryStatus != null) Text(libraryStatus, color = colors.onSurfaceVariant)
             if (tracks.isEmpty()) PlaylistEmptyState("Add songs to start this playlist.")
-            if (tracks.size > 1) {
-                LibrarySortMenu(
-                    sort, listOf(LibrarySort.Custom, LibrarySort.Title, LibrarySort.Artist, LibrarySort.Album, LibrarySort.Duration),
-                    modifier = Modifier.fillMaxWidth().wrapContentWidth(Alignment.End),
-                    enabled = !busy && reorder.draggedKey == null
-                )
-            }
+
             Spacer(Modifier.height(8.dp))
         }
         itemsIndexed(reorder.preview ?: displayed, key = { _, track -> track.songKey }) { index, track ->
@@ -273,7 +294,7 @@ internal fun PlaylistTracksPage(
                 clip = true
             }.background(colors.surfaceContainerHigh) else Modifier.animateItem()
             val playRow = if (song != null) {
-                Modifier.clickable(enabled = !dragging) { onSongSelected(song, playable) }
+                Modifier.rexySongRowClick(enabled = !dragging) { onSongSelected(song, playable) }
             } else Modifier
             Row(
                 Modifier.fillMaxWidth().then(rowMotion).padding(vertical = 6.dp),
@@ -309,7 +330,7 @@ internal fun PlaylistTracksPage(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                RexyOverflowMenu("Options for ${song?.displayTitle ?: track.title}", panelTint) {
+                RexyOverflowMenu("Options for ${song?.displayTitle ?: track.title}", panelTint, compact = true) {
                     RexyPopupItem(enabled = !busy, text = { Text("Remove from playlist") }) {
                         removeKey = track.songKey
                     }

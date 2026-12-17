@@ -26,7 +26,7 @@ data class LyricsCalibration(
     }
 
     internal fun matches(source: LyricsResult.Synced, durationMs: Long): Boolean =
-        lastVoiceMs < durationMs && fingerprint == source.fingerprint &&
+        lastVoiceMs < durationMs && (fingerprint == source.fingerprint || fingerprint == source.calibrationOrigin) &&
             source.lines.any { it.timeMs == firstLineMs && it.text.isNotBlank() } &&
             source.lines.any { it.timeMs == lastLineMs && it.text.isNotBlank() }
 }

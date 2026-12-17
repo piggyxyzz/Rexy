@@ -57,6 +57,9 @@ internal class RexyPopupState {
     internal var visible by mutableStateOf(false)
     internal var anchorReady by mutableStateOf(false)
 
+    // Crossfade the morph with the actual sort label and chevron at the anchor.
+    internal fun sortReveal() = (progress.floatValue / 0.32f).coerceIn(0f, 1f)
+
     fun open() { expanded = true }
     fun dismiss() { expanded = false }
 }
@@ -69,6 +72,7 @@ internal fun RexyOverflowMenu(
     description: String,
     panelTint: State<Color>,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
     content: @Composable RexyPopupActions.() -> Unit
 ) {
     val state = rememberRexyPopupState()
@@ -78,7 +82,7 @@ internal fun RexyOverflowMenu(
         onClick = state::open,
         modifier = modifier,
         faceVisible = { !state.visible || !state.anchorReady },
-        overlay = { RexyAnimatedPopup(state, panelTint, content) }
+        overlay = { RexyAnimatedPopup(state, panelTint, compact = compact, content = content) }
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             repeat(3) { Box(Modifier.size(3.dp).background(colors.onSurface.copy(alpha = 0.94f), CircleShape)) }
@@ -128,6 +132,8 @@ internal fun RexyCircularPlayerButton(
 internal fun RexyAnimatedPopup(
     state: RexyPopupState,
     panelTint: State<Color>,
+    compact: Boolean = false,
+    sortAnchor: Boolean = false,
     content: @Composable RexyPopupActions.() -> Unit
 ) {
     LaunchedEffect(state, state.expanded, state.anchorReady) {
@@ -149,20 +155,27 @@ internal fun RexyAnimatedPopup(
     }
     if (state.visible) {
         RexyPopupSurface(
-            panelTint, state.progress, state.expanded,
+            panelTint, state.progress, state.expanded, compact, sortAnchor,
+            surfaceAlpha = { if (sortAnchor) state.sortReveal() else 1f },
             onAnchorReady = { state.anchorReady = true },
             onDismiss = state::dismiss, onReopen = state::open
         ) {
-            RexyPopupActions(state).content()
+            RexyPopupActions(state, compact).content()
         }
     }
 }
 
-internal class RexyPopupActions(private val state: RexyPopupState) {
+internal class RexyPopupActions(private val state: RexyPopupState, private val compact: Boolean = false) {
     @Composable
-    fun RexyPopupItem(label: String, divider: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-        RexyPopupItem(divider = divider, enabled = enabled, text = {
-            Text(label, fontFamily = RexyFontFamily, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+    fun RexyPopupItem(
+        label: String,
+        divider: Boolean = false,
+        enabled: Boolean = true,
+        dismissOnClick: Boolean = true,
+        onClick: () -> Unit
+    ) {
+        RexyPopupItem(divider = divider, enabled = enabled, dismissOnClick = dismissOnClick, text = {
+            Text(label, fontFamily = RexyFontFamily, fontWeight = FontWeight.Medium, fontSize = if (compact) 14.sp else 15.sp)
         }, onClick = onClick)
     }
 
@@ -171,6 +184,7 @@ internal class RexyPopupActions(private val state: RexyPopupState) {
         divider: Boolean = false,
         enabled: Boolean = true,
         text: @Composable () -> Unit,
+        dismissOnClick: Boolean = true,
         onClick: () -> Unit
     ) {
         val dividerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
@@ -187,7 +201,7 @@ internal class RexyPopupActions(private val state: RexyPopupState) {
             text = text, modifier = modifier, enabled = enabled,
             onClick = {
                 if (state.expanded) {
-                    state.dismiss()
+                    if (dismissOnClick) state.dismiss()
                     onClick()
                 }
             }
@@ -202,7 +216,6 @@ private val popupSpring = spring<Float>(
 )
 
 private const val POPUP_REVEAL_START = 0.5f
-private val popupCorner = 20.dp
 
 private fun popupBounds(source: Rect, destination: Size, amount: Float): Rect {
     val remaining = 1f - amount
@@ -225,6 +238,9 @@ private fun RexyPopupSurface(
     panelTint: State<Color>,
     progress: State<Float>,
     expanded: Boolean,
+    compact: Boolean,
+    sortAnchor: Boolean,
+    surfaceAlpha: () -> Float,
     onAnchorReady: () -> Unit,
     onDismiss: () -> Unit,
     onReopen: () -> Unit,
@@ -232,6 +248,7 @@ private fun RexyPopupSurface(
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
+    val popupCorner = if (compact) 15.dp else 20.dp
     val anchorSpace = 40.dp
     val anchorSpacePx = with(density) { anchorSpace.roundToPx() }
     val edgeMarginPx = with(density) { 8.dp.roundToPx() }
@@ -280,7 +297,7 @@ private fun RexyPopupSurface(
     ) {
         // Reserve space above the final menu so its source can draw inside the popup.
         Box(
-            modifier = Modifier.pointerInput(anchorSpacePx) {
+            modifier = Modifier.then(if (sortAnchor) Modifier.graphicsLayer { alpha = surfaceAlpha() } else Modifier).pointerInput(anchorSpacePx, popupCorner) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val source = sourceBounds ?: return@awaitEachGesture
@@ -354,7 +371,7 @@ private fun RexyPopupSurface(
                             }
 
                             val dotAlpha = (1f - amount / 0.42f).coerceIn(0f, 1f)
-                            if (dotAlpha > 0f) {
+                            if (!sortAnchor && dotAlpha > 0f) {
                                 for (dot in -1..1) {
                                     drawCircle(
                                         color = colors.onSurface.copy(alpha = 0.94f * dotAlpha),
@@ -376,7 +393,7 @@ private fun RexyPopupSurface(
                             translationY = -6.dp.toPx() * (1f - reveal)
                         }
                         .verticalScroll(rememberScrollState())
-                        .padding(vertical = 8.dp)
+                        .padding(vertical = if (compact) 2.dp else 8.dp)
                         .then(if (!expanded) Modifier.semantics { hideFromAccessibility() } else Modifier),
                     content = content
                 )

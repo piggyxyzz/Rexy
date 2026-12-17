@@ -29,13 +29,18 @@ internal fun FavoritesScreen(
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
     active: Boolean,
     onPlayAll: (List<LocalSong>) -> Unit,
+    onRecentMix: (List<LocalSong>) -> Unit,
     onShuffle: (List<LocalSong>) -> Unit
 ) {
     val sort = rememberLibrarySort("favorites", LibrarySort.Recent)
     val ordered = remember(songs, sort.value) { songs.sortedForLibrary(sort.value) }
     LibraryDetailList(onBack) {
         item {
-            LibraryPageTitle("Favorites", if (songs.isEmpty()) null else libraryCount(songs.size, "song"))
+            LibraryPageTitle("Favorites", if (songs.isEmpty()) null else libraryCount(songs.size, "song"),
+                sorting = if (songs.size > 1) ({
+                    LibrarySortMenu(sort, listOf(LibrarySort.Recent, LibrarySort.Title, LibrarySort.Artist))
+                }) else null
+            )
             if (songs.isEmpty()) {
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -44,7 +49,11 @@ internal fun FavoritesScreen(
                 )
             } else {
                 LibraryPlaybackControls(active, isPlaying, { onPlayAll(ordered) }, { onShuffle(ordered) })
-                if (songs.size > 1) LibrarySortMenu(sort, listOf(LibrarySort.Recent, LibrarySort.Title, LibrarySort.Artist))
+                if (songs.size > 20) {
+                    androidx.compose.material3.TextButton(onClick = { onRecentMix(songs.take(20)) }) {
+                        Text("Shuffle latest 20")
+                    }
+                }
             }
         }
         items(ordered, key = { it.uri.toString() }) { song ->

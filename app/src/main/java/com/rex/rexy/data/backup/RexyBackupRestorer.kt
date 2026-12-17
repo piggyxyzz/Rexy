@@ -1,12 +1,17 @@
 package com.rex.rexy.data.backup
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.util.JsonReader
 import android.util.JsonToken
 import com.rex.rexy.data.local.*
 import com.rex.rexy.data.metadata.MetadataCorrection
 import com.rex.rexy.data.lyrics.LyricsRepository
+import com.rex.rexy.data.lyrics.LYRIC_DRAFT_SOURCE
+import com.rex.rexy.data.lyrics.IMPORTED_LYRIC_SOURCE
+import com.rex.rexy.data.lyrics.EDITED_LYRIC_SOURCE
+import com.rex.rexy.data.lyrics.MAX_LYRICS_PAYLOAD_CHARS
 import com.rex.rexy.data.lyrics.LyricsCalibration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -20,23 +25,26 @@ import java.io.InputStream
 import java.nio.charset.CodingErrorAction
 import java.util.Locale
 import java.util.concurrent.Callable
+import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
-/** Reads v1 through v6 interchange formats. No database writes are made during inspection. */
+/** Reads current and legacy interchange formats. Inspection only writes disposable staging files. */
 object RexyBackupRestorer {
-    private const val MAX_BYTES = 16L * 1024 * 1024
+    private const val MAX_BYTES = 1024L * 1024 * 1024
+    private const val MAX_EVENTS = 2_000_000
     private const val MAX_ROWS = 100_000
     private const val MAX_NUMBER = 1_000_000_000_000L
     private const val MAX_TIME = 253_402_300_799_999L
     private val keyPattern = Regex("[0-9a-f]{24}")
     private val restoreLock = Mutex()
+    private var cleanedPreviews = false
 
     internal data class SongRef(val key: String, val title: String, val artist: String,
         val album: String, val durationMs: Long)
     internal data class Data(
         val favorites: List<FavoriteEntry>, val playlists: List<PlaylistEntry>,
         val tracks: List<PlaylistTrack>, val lyrics: List<LyricsEntry>,
-        val timing: List<LyricsTimingEntry>, val events: List<PlayEvent>,
+        val timing: List<LyricsTimingEntry>,
         val recent: List<SongRef>, val autoFetch: Boolean, val keepAwake: Boolean,
         val searches: List<String>, val memories: List<SongMemory>,
         val corrections: List<MetadataCorrection>,
@@ -45,25 +53,101 @@ object RexyBackupRestorer {
     class Preview internal constructor(
         internal val data: Data,
         val counts: Map<String, Int>, val matchedSongs: Int, val missingSongs: Int,
-        val warnings: List<String>
-    )
+        val warnings: List<String>,
+        private val archive: File,
+        private val version: Long,
+        internal val legacyEvents: Int
+    ) : AutoCloseable {
+        private var leases = 0
+        private var closed = false
+
+        @Synchronized internal fun acquire() {
+            check(!closed) { "Backup preview is closed." }
+            leases++
+        }
+
+        @Synchronized internal fun release() {
+            leases--
+            if (closed && leases == 0) archive.delete()
+        }
+
+        @Synchronized override fun close() {
+            closed = true
+            if (leases == 0) archive.delete()
+        }
+
+        internal fun forEachEvent(consume: (PlayEvent) -> Unit) =
+            readEvents(archive, version, data.identities.mapTo(HashSet()) { it.songKey }, consume)
+    }
     data class Result(val added: Int, val existing: Int, val warnings: List<String>)
 
     // Limit input even when a document provider cannot report file length.
-    private class BoundedInput(input: InputStream) : FilterInputStream(input) {
+    private class BoundedInput(input: InputStream, private val checkTokens: Boolean = false) : FilterInputStream(input) {
         private var total = 0L
+        private var quoted = false
+        private var escaped = false
+        private var tokenBytes = 0
+        private var nesting = 0
+
+        private fun token(byte: Int) {
+            if (!quoted) {
+                when (byte) {
+                    '['.code, '{'.code -> require(++nesting <= 12) { "Backup is nested too deeply." }
+                    ']'.code, '}'.code -> require(--nesting >= 0) { "Invalid backup structure." }
+                }
+            }
+            when {
+                escaped -> escaped = false
+                quoted && byte == '\\'.code -> escaped = true
+                byte == '"'.code -> {
+                    quoted = !quoted
+                    tokenBytes = 0
+                }
+                !quoted && (byte <= 32 || byte == ','.code || byte == ':'.code ||
+                    byte == '['.code || byte == ']'.code || byte == '{'.code || byte == '}'.code) -> tokenBytes = 0
+            }
+            require(++tokenBytes <= if (quoted) 3_072_002 else 128) { "Backup contains an oversized JSON token." }
+        }
+
         private fun count(n: Int) {
             if (n > 0) total += n
-            require(total <= MAX_BYTES) { "Backup exceeds this build's 16 MiB restore limit." }
+            require(total <= MAX_BYTES) { "Backup exceeds this build's 1 GiB restore limit." }
         }
-        override fun read(): Int = super.read().also { if (it >= 0) count(1) }
-        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { count(it) }
+        override fun read(): Int = super.read().also {
+            if (it >= 0) {
+                count(1)
+                if (checkTokens) token(it)
+            }
+        }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also {
+            count(it)
+            if (checkTokens) for (index in off until off + it) token(b[index].toInt() and 0xff)
+        }
     }
 
-    private class Parser(private val reader: JsonReader) {
+    private class Parser(private val reader: JsonReader, private val maxNodes: Int = 1_500_000) {
         private var nodes = 0
+        private var textSize = 0
+
+        fun metadata(): Map<String, Any?> {
+            reader.beginObject()
+            val fields = linkedMapOf<String, Any?>()
+            while (reader.hasNext()) {
+                val name = reader.nextName()
+                require(name.length <= 128 && !fields.containsKey(name) && fields.size < 100) {
+                    "Invalid or duplicate JSON field."
+                }
+                fields[name] = if (name == "playEvents") {
+                    require(reader.peek() == JsonToken.BEGIN_ARRAY) { "Invalid listening events." }
+                    reader.skipValue()
+                    null
+                } else value(1)
+            }
+            reader.endObject()
+            return fields
+        }
         fun value(depth: Int = 0): Any? {
-            require(depth <= 12 && ++nodes <= 1_500_000) { "Backup structure is too large." }
+            require(depth <= 12 && ++nodes <= maxNodes) { "Backup structure is too large." }
             return when (reader.peek()) {
                 JsonToken.BEGIN_OBJECT -> {
                     val fields = linkedMapOf<String, Any?>()
@@ -84,7 +168,10 @@ object RexyBackupRestorer {
                     }
                     reader.endArray(); items
                 }
-                JsonToken.STRING -> reader.nextString().also { require(it.length <= 512_000) { "Backup text field is too large." } }
+                JsonToken.STRING -> reader.nextString().also {
+                    textSize += it.length
+                    require(it.length <= 512_000 && textSize <= 16 * 1024 * 1024) { "Backup text is too large." }
+                }
                 JsonToken.NUMBER -> reader.nextString().toLongOrNull() ?: error("Invalid integer in backup.")
                 JsonToken.BOOLEAN -> reader.nextBoolean()
                 JsonToken.NULL -> { reader.nextNull(); null }
@@ -102,13 +189,22 @@ object RexyBackupRestorer {
     private fun Map<String, Any?>.num(name: String, min: Long = 0, max: Long = MAX_NUMBER): Long =
         (get(name) as? Long ?: error("Missing or invalid $name.")).also { require(it in min..max) { "Invalid $name." } }
     private fun Map<String, Any?>.bool(name: String): Boolean = get(name) as? Boolean ?: error("Missing or invalid $name.")
+    private inline fun <reified T : Enum<T>> Map<String, Any?>.enum(name: String): T? {
+        if (name !in this) return null
+        val value = str(name, 40, false)
+        return enumValues<T>().firstOrNull { it.name == value } ?: error("Invalid $name.")
+    }
     private fun Map<String, Any?>.array(name: String): List<*> = get(name) as? List<*> ?: error("Missing or invalid $name.")
-    private fun Map<String, Any?>.song(editedKeys: Set<String>, legacy: Boolean = false): SongRef {
+    private fun Map<String, Any?>.song(
+        editedKeys: Set<String>, legacy: Boolean = false, historicalSession: Boolean = false
+    ): SongRef {
         val k = str("songKey", 16_384, false)
         val t = str("title"); val a = str("artist"); val b = str("album"); val d = num("durationMs")
-        val tagKey = SongKey.of(t, a, b, d)
         require(if (legacy) k.startsWith("legacy:") && k.length > 7
-            else keyPattern.matches(k) && (k == tagKey || k in editedKeys || tagKey in editedKeys)) { "Invalid song identity." }
+            else keyPattern.matches(k) && (historicalSession || k in editedKeys ||
+                SongKey.of(t, a, b, d).let { it == k || it in editedKeys })) {
+            "Invalid song identity."
+        }
         return SongRef(k, t, a, b, d)
     }
     private fun <T, K> List<T>.unique(label: String, key: (T) -> K): List<T> {
@@ -116,17 +212,26 @@ object RexyBackupRestorer {
         return this
     }
 
-    suspend fun inspect(context: Context, uri: Uri): Preview = withContext(Dispatchers.IO) {
-        val root = context.contentResolver.openInputStream(uri)?.use { input ->
-            val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-            JsonReader(java.io.InputStreamReader(BoundedInput(input), decoder)).use { reader ->
-                reader.isLenient = false
-                val value = obj(Parser(reader).value())
-                require(reader.peek() == JsonToken.END_DOCUMENT) { "Unexpected content after backup." }
-                value
-            }
-        } ?: error("Could not read selected file.")
+    private data class Validated(val data: Data, val counts: Map<String, Int>, val warnings: List<String>,
+        val version: Long, val eventCount: Int)
+
+    private fun openReader(file: File): JsonReader {
+        val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        return JsonReader(java.io.InputStreamReader(BoundedInput(file.inputStream()), decoder)).apply { isLenient = false }
+    }
+
+    // Exercise the same validator before touching a destination.
+    internal suspend fun validateGenerated(file: File) {
+        validateEvents(file, readValidated(file), emptySet(), false)
+    }
+
+    private fun readValidated(file: File): Validated {
+        val root = openReader(file).use { reader ->
+            val value = Parser(reader).metadata()
+            require(reader.peek() == JsonToken.END_DOCUMENT) { "Unexpected content after backup." }
+            value
+        }
         require(root.str("format") == RexyBackupExporter.FORMAT) { "This is not a Rexy backup." }
         val version = root.num("version")
         require(version in 1L..RexyBackupExporter.VERSION.toLong()) { "Unsupported backup version." }
@@ -138,13 +243,16 @@ object RexyBackupRestorer {
         if (version >= 2L) labels["songMemories"] = "Song memories"
         if (version >= 5) labels["metadataCorrections"] = "Song information edits"
         if (version >= 6) labels["songFileIdentities"] = "Edited audio file identities"
+        if (version >= 9) labels["lyricsDrafts"] = "Synchronization drafts"
         val manifest = obj(root["counts"])
+        require("playEvents" in root) { "Missing listening events." }
+        val eventCount = manifest.num("playEvents", max = MAX_EVENTS.toLong()).toInt()
         val counts = labels.map { (field, label) ->
-            val size = root.array(field).size
+            val size = if (field == "playEvents") eventCount else root.array(field).size
             require(manifest.num(field) == size.toLong()) { "Record count mismatch for $label." }
             label to size
         }.toMap()
-        require(counts.values.sum() <= MAX_ROWS) { "Too many records in this backup." }
+        require(counts.values.sum() - eventCount <= MAX_ROWS) { "Too many non-listening records in this backup." }
         val identities = if (version >= 6) root.array("songFileIdentities").map { raw ->
             val row = obj(raw)
             val key = row.str("songKey", 24, false)
@@ -176,14 +284,16 @@ object RexyBackupRestorer {
         val lyrics = root.array("lyrics").map { raw ->
             val row = obj(raw)
             val source = row.str("source", 32, false)
-            require(source in setOf("fetched", "embedded", "user")) { "Unknown lyrics source." }
+            require(source in setOf("fetched", "embedded", "user") ||
+                (version >= 9 && source == IMPORTED_LYRIC_SOURCE) ||
+                (version >= 10 && source == EDITED_LYRIC_SOURCE)) { "Unknown lyrics source." }
             val legacy = row["legacyUri"] != null
             if (legacy) {
                 row.str("legacyUri", 16_384)
                 require(source == "fetched") { "Invalid legacy lyrics source." }
             }
             val s = row.song(editedKeys, legacy)
-            val payload = row.str("payload", 512_000, false)
+            val payload = row.str("payload", MAX_LYRICS_PAYLOAD_CHARS, false)
             val synced = row.bool("isSynced")
             require(LyricsRepository.isValidBackupPayload(payload, synced)) { "Invalid saved lyrics payload." }
             // A foreign MediaStore URI is never evidence of a local match. The
@@ -191,6 +301,16 @@ object RexyBackupRestorer {
             LyricsEntry(s.key, source, s.title, s.artist, s.album, s.durationMs, payload, synced,
                 if (legacy) "" else null)
         }.unique("lyrics") { it.songKey to it.source }
+        val drafts = if (version >= 9) root.array("lyricsDrafts").map { raw ->
+            val row = obj(raw)
+            // Earlier builds stored drafts by key without a copy of the tags.
+            val noTags = row["title"] == "" && row["artist"] == "" && row["album"] == "" &&
+                row["durationMs"] == 0L
+            val s = row.song(editedKeys, historicalSession = noTags)
+            val payload = row.str("payload", MAX_LYRICS_PAYLOAD_CHARS, false)
+            require(LyricsRepository.isValidDraftPayload(payload)) { "Invalid synchronization draft." }
+            LyricsEntry(s.key, LYRIC_DRAFT_SOURCE, s.title, s.artist, s.album, s.durationMs, payload, false, null)
+        }.unique("synchronization draft") { it.songKey } else emptyList()
         val corrections = if (version >= 5) root.array("metadataCorrections").map { raw ->
             val row = obj(raw)
             MetadataCorrection(row.str("songKey", 24, false), row.str("title", 200, false),
@@ -212,12 +332,6 @@ object RexyBackupRestorer {
             } else null
             LyricsTimingEntry(k, row.num("offsetMs", -5000, 5000).toInt(), calibration)
         }.unique("timing") { it.songKey }
-        val events = root.array("playEvents").map { raw ->
-            val row = obj(raw); val s = row.song(editedKeys)
-            PlayEvent(songKey = s.key, title = s.title, artist = s.artist, album = s.album,
-                durationMs = s.durationMs, startedAtMs = row.num("startedAtMs", max = MAX_TIME),
-                listenedMs = row.num("listenedMs"), completed = row.bool("completed"))
-        }
         val recent = root.array("recentSongs").map { obj(it).song(editedKeys) }.unique("recent song") { it.key }
         require(recent.size <= 20) { "Too many recent songs." }
         val memories = if (version >= 2L) root.array("songMemories").map { raw ->
@@ -247,18 +361,158 @@ object RexyBackupRestorer {
             (it as? String ?: error("Invalid backup warning.")).also { text -> require(text.length <= 4096) }
         }
         require(warnings.size <= 20) { "Too many backup warnings." }
-        val library = readLibrary(context, identities).songs
-        val keys = buildSet {
-            favorites.forEach { add(it.songKey) }; tracks.forEach { add(it.songKey) }
-            lyrics.forEach { add(it.songKey) }; timing.forEach { add(it.songKey) }
-            events.forEach { add(it.songKey) }; recent.forEach { add(it.key) }
-            memories.forEach { add(it.songKey) }
-            corrections.forEach { add(it.originalKey) }
-        }
-        val matched = keys.count { it in library }
-        Preview(Data(favorites, playlists, tracks, lyrics, timing, events, recent,
+        return Validated(Data(favorites, playlists, tracks, lyrics + drafts, timing, recent,
             settings.bool("autoFetchLyrics"), settings.bool("keepLyricsScreenAwake"), searches, memories, corrections, identities),
-            counts, matched, keys.size - matched, warnings)
+            counts, warnings, version, eventCount)
+    }
+
+    private fun readEvent(row: Map<String, Any?>, version: Long, editedKeys: Set<String>): PlayEvent {
+        val sessionId = if (version >= 7 && "sessionId" in row) row.str("sessionId", 36, false).also {
+            require(UUID.fromString(it).toString() == it) { "Invalid listening session identity." }
+        } else null
+        // The captured identity can outlive the file and its current tags.
+        val s = row.song(editedKeys, historicalSession = sessionId != null)
+        val started = row.num("startedAtMs", max = MAX_TIME)
+        val listened = row.num("listenedMs")
+        val behavior = if (version >= 8 && "behavior" in row) {
+            require(sessionId != null) { "Listening behavior requires a session identity." }
+            val signals = obj(row["behavior"])
+            val depth = signals.enum<ListeningDepth>("depth")
+            require((depth == ListeningDepth.SAMPLE) == (listened < ListeningRules.SAMPLE_LIMIT_MS)) {
+                "Invalid listening depth."
+            }
+            ListeningBehavior(
+                depth = depth,
+                uniqueHeardMs = signals["uniqueHeardMs"]?.let { signals.num("uniqueHeardMs") },
+                lastPositionMs = signals["lastPositionMs"]?.let { signals.num("lastPositionMs") },
+                startReason = signals.enum<ListeningStart>("startReason"),
+                endReason = signals.enum<ListeningEnd>("endReason"),
+                interruptionCount = signals["interruptionCount"]?.let {
+                    signals.num("interruptionCount", max = Int.MAX_VALUE.toLong()).toInt()
+                },
+                lastMeaningfulAtMs = signals["lastMeaningfulAtMs"]?.let {
+                    signals.num("lastMeaningfulAtMs", min = started, max = MAX_TIME)
+                }
+            )
+        } else null
+        return PlayEvent(songKey = s.key, title = s.title, artist = s.artist, album = s.album,
+            durationMs = s.durationMs, startedAtMs = started, listenedMs = listened,
+            completed = row.bool("completed"), sessionId = sessionId, behavior = behavior)
+    }
+
+    private fun readEvents(file: File, version: Long, editedKeys: Set<String>, consume: (PlayEvent) -> Unit) {
+        openReader(file).use { reader ->
+            reader.beginObject()
+            while (reader.hasNext()) {
+                if (reader.nextName() == "playEvents") {
+                    reader.beginArray()
+                    while (reader.hasNext()) consume(readEvent(obj(Parser(reader, 256).value()), version, editedKeys))
+                    reader.endArray()
+                    return
+                }
+                reader.skipValue()
+            }
+            error("Missing listening events.")
+        }
+    }
+
+    private data class EventValidation(val legacy: Int, val matched: Int, val missing: Int)
+
+    private suspend fun validateEvents(
+        file: File, validated: Validated, libraryKeys: Set<String>, preview: Boolean
+    ): EventValidation {
+        val work = coroutineContext
+        val indexFile = File.createTempFile("rexy-validation-", ".db", file.parentFile)
+        try {
+            SQLiteDatabase.openOrCreateDatabase(indexFile, null).use { index ->
+                index.execSQL("CREATE TABLE sessions (id TEXT PRIMARY KEY) WITHOUT ROWID")
+                index.execSQL("CREATE TABLE songs (id TEXT PRIMARY KEY) WITHOUT ROWID")
+                index.beginTransaction()
+                try {
+                    index.compileStatement("INSERT OR IGNORE INTO sessions VALUES (?)").use { session ->
+                        index.compileStatement("INSERT OR IGNORE INTO songs VALUES (?)").use { song ->
+                            var matched = 0
+                            var missing = 0
+                            fun countKey(key: String) {
+                                song.bindString(1, key)
+                                if (song.executeUpdateDelete() == 0) return
+                                if (key in libraryKeys) matched++ else missing++
+                            }
+                            if (preview) with(validated.data) {
+                                favorites.forEach { countKey(it.songKey) }
+                                tracks.forEach { countKey(it.songKey) }
+                                lyrics.forEach { countKey(it.songKey) }
+                                timing.forEach { countKey(it.songKey) }
+                                recent.forEach { countKey(it.key) }
+                                memories.forEach { countKey(it.songKey) }
+                                corrections.forEach { countKey(it.originalKey) }
+                            }
+                            var count = 0
+                            var legacy = 0
+                            readEvents(file, validated.version, validated.data.identities.mapTo(HashSet()) { it.songKey }) { event ->
+                                work.ensureActive()
+                                require(++count <= validated.eventCount) { "Listening event count does not match." }
+                                if (preview) countKey(event.songKey)
+                                val id = event.sessionId
+                                if (id == null) legacy++ else {
+                                    session.bindString(1, id)
+                                    require(session.executeUpdateDelete() == 1) { "Duplicate listening session records in backup." }
+                                }
+                            }
+                            require(count == validated.eventCount) { "Listening event count does not match." }
+                            return EventValidation(legacy, matched, missing)
+                        }
+                    }
+                } finally {
+                    index.endTransaction()
+                }
+            }
+        } finally {
+            SQLiteDatabase.deleteDatabase(indexFile)
+        }
+    }
+
+    suspend fun inspect(context: Context, uri: Uri): Preview {
+        var unclaimedArchive: File? = null
+        try {
+            val preview = withContext(Dispatchers.IO) {
+                // A killed process cannot dispose its preview. Keep the current process's leases intact.
+                synchronized(this@RexyBackupRestorer) {
+                    if (!cleanedPreviews) {
+                        context.cacheDir.listFiles()?.filter {
+                            it.name.startsWith("rexy-preview-") && it.extension == "json"
+                        }?.forEach { it.delete() }
+                        cleanedPreviews = true
+                    }
+                }
+                val archive = File.createTempFile("rexy-preview-", ".json", context.cacheDir)
+                unclaimedArchive = archive
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    BoundedInput(input, checkTokens = true).use { bounded ->
+                        archive.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val length = bounded.read(buffer)
+                                if (length < 0) break
+                                output.write(buffer, 0, length)
+                            }
+                        }
+                    }
+                } ?: error("Could not read selected file.")
+                val validated = readValidated(archive)
+                val library = readLibrary(context, validated.data.identities).songs
+                val events = validateEvents(archive, validated, library.keys, true)
+                Preview(validated.data, validated.counts, events.matched, events.missing, validated.warnings,
+                    archive, validated.version, events.legacy)
+            }
+            coroutineContext.ensureActive()
+            return preview
+        } catch (error: Throwable) {
+            // The IO block can finish before cancellation prevents delivery to the caller.
+            unclaimedArchive?.delete()
+            throw error
+        }
     }
 
     private data class RestoreLibrary(val songs: Map<String, LocalSong>, val conflicts: Set<String>)
@@ -285,45 +539,48 @@ object RexyBackupRestorer {
     }
 
     suspend fun restore(context: Context, preview: Preview): Result = withContext(Dispatchers.IO) {
-        restoreLock.withLock {
-            val app = context.applicationContext
-            val data = preview.data
-            // The preview is the validated in-memory snapshot, not a second read
-            // from a document that could have changed since the user confirmed.
-            val dir = File(app.filesDir, "restore-safety")
-            check(dir.isDirectory || dir.mkdirs()) { "Could not create safety backup folder." }
-            val safety = File.createTempFile("before-restore-", ".rexybackup", dir)
-            try {
-                val backup = RexyBackupExporter.export(app, Uri.fromFile(safety))
-                require(backup.bytes <= MAX_BYTES) { "Safety backup exceeds the restore limit; no data merged." }
-                // Also validate the safety file with the same importer before use.
-                inspect(app, Uri.fromFile(safety))
-            } catch (e: Exception) {
-                safety.delete(); throw e
+        preview.acquire()
+        try {
+            restoreLock.withLock {
+                val app = context.applicationContext
+                val data = preview.data
+                // The preview leases a private snapshot across cancellation and the atomic merge.
+                val dir = File(app.filesDir, "restore-safety")
+                check(dir.isDirectory || dir.mkdirs()) { "Could not create safety backup folder." }
+                val safety = File.createTempFile("before-restore-", ".rexybackup", dir)
+                try {
+                    // Export now validates with the importer before writing, then checks read-back bytes.
+                    RexyBackupExporter.export(app, Uri.fromFile(safety))
+                } catch (e: Exception) {
+                    safety.delete(); throw e
+                }
+                coroutineContext.ensureActive()
+                val library = readLibrary(app, data.identities)
+                val db = RexyDatabase.create(app)
+                val warnings = mutableListOf<String>()
+                // The DB merge is atomic. Complete post-commit preference/publish work
+                // even if the Settings screen leaves composition during the transaction.
+                withContext(NonCancellable + Dispatchers.IO) {
+                    val result = db.runInTransaction(Callable { merge(db, preview, library) })
+                    warnings += result.warnings
+                    if (data.identities.isNotEmpty()) SongFileIdentities.notifyRestored()
+                    try { mergePreferences(app, data, warnings) }
+                    catch (e: Exception) { warnings += "Data merged, but some preferences could not be saved. Retry restore if needed." }
+                    try { MusicCollections.refreshAfterRestore(app) }
+                    catch (e: Exception) { warnings += "Data saved. Restart Rexy to refresh favorites and recent songs." }
+                    // Keep the most recent verified pre-restore snapshot only.
+                    dir.listFiles()?.filter { it != safety && it.name.startsWith("before-restore-") && it.extension == "rexybackup" }
+                        ?.forEach { it.delete() }
+                    Result(result.added, result.existing, warnings.toList())
+                }
             }
-            coroutineContext.ensureActive()
-            val library = readLibrary(app, data.identities)
-            val db = RexyDatabase.create(app)
-            val warnings = mutableListOf<String>()
-            // The DB merge is atomic. Complete post-commit preference/publish work
-            // even if the Settings screen leaves composition during the transaction.
-            withContext(NonCancellable + Dispatchers.IO) {
-                val result = db.runInTransaction(Callable { merge(db, data, library) })
-                warnings += result.warnings
-                if (data.identities.isNotEmpty()) SongFileIdentities.notifyRestored()
-                try { mergePreferences(app, data, warnings) }
-                catch (e: Exception) { warnings += "Data merged, but some preferences could not be saved. Retry restore if needed." }
-                try { MusicCollections.refreshAfterRestore(app) }
-                catch (e: Exception) { warnings += "Data saved. Restart Rexy to refresh favorites and recent songs." }
-                // Keep the most recent verified pre-restore snapshot only.
-                dir.listFiles()?.filter { it != safety && it.name.startsWith("before-restore-") && it.extension == "rexybackup" }
-                    ?.forEach { it.delete() }
-                Result(result.added, result.existing, warnings.toList())
-            }
+        } finally {
+            preview.release()
         }
     }
 
-    private fun merge(db: RexyDatabase, data: Data, resolved: RestoreLibrary): Result {
+    private fun merge(db: RexyDatabase, preview: Preview, resolved: RestoreLibrary): Result {
+        val data = preview.data
         val library = resolved.songs
         val conflicts = resolved.conflicts
         var added = 0; var existing = 0
@@ -372,14 +629,11 @@ object RexyBackupRestorer {
         }
         data.timing.filter { it.songKey !in conflicts }.forEach { if (db.lyricsTiming().insert(it) != -1L) added++ else existing++ }
         data.memories.filter { it.songKey !in conflicts }.forEach { if (db.memories().insert(it) != -1L) added++ else existing++ }
-        // V1 has no portable event ID. Use the full event tuple with multiplicity:
-        // importing an identical backup twice does not double listening history.
-        val available = db.playEvents().readAllForBackup().groupingBy { it.copy(id = 0L) }.eachCount().toMutableMap()
-        data.events.filter { it.songKey !in conflicts }.forEach { event ->
-            val count = available[event] ?: 0
-            if (count > 0) { available[event] = count - 1; existing++ }
-            else { db.playEvents().insert(event); added++ }
+        val (eventsAdded, eventsExisting) = mergeListeningEvents(db, preview.legacyEvents > 0) { consume ->
+            preview.forEachEvent { if (it.songKey !in conflicts) consume(it) }
         }
+        added += eventsAdded
+        existing += eventsExisting
         val collections = db.collections()
         val current = collections.readCollection("history")
         val byUri = library.values.associateBy { it.uri.toString() }

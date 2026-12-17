@@ -1,7 +1,8 @@
 package com.rex.rexy.feature.library
 
+import com.rex.rexy.ui.app.MusicAccessPrompt
+import com.rex.rexy.ui.theme.rexySongRowClick
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,8 +44,14 @@ fun LocalMusicScreen(
     permissionGranted: Boolean,
     isLoading: Boolean,
     hasError: Boolean,
-    onRequestMusicPermission: () -> Unit
+    onRequestMusicPermission: () -> Unit,
+    locateUri: String? = null,
+    onLocated: () -> Unit = {}
 ) {
+    if (!permissionGranted) {
+        LibraryMusicAccess("Songs", "Surprisingly, no songs.", onBack, onRequestMusicPermission)
+        return
+    }
     val sort = rememberLibrarySort("local", LibrarySort.Title)
     val ordered = remember(songs, sort.value) { songs.sortedForLibrary(sort.value) }
     val sections = remember(ordered, sort.value) {
@@ -59,25 +65,35 @@ fun LocalMusicScreen(
         }.toList()
     }
 
-    LibraryDetailList(onBack) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    androidx.compose.runtime.LaunchedEffect(locateUri, sections, isLoading) {
+        if (locateUri == null || isLoading) return@LaunchedEffect
+        var index = 1 // Page header
+        for ((letter, tracks) in sections) {
+            if (letter != null) index++
+            val offset = tracks.indexOfFirst { it.uri.toString() == locateUri }
+            if (offset >= 0) {
+                list.scrollToItem(index + offset)
+                break
+            }
+            index += tracks.size
+        }
+        onLocated()
+    }
+    LibraryDetailList(onBack, state = list) {
         item {
-            LibraryPageTitle("Local Files", songs.takeIf { it.isNotEmpty() }?.let { "${it.size} songs on this device" })
-            Spacer(Modifier.height(12.dp))
+            LibraryPageTitle("Songs", songs.takeIf { it.isNotEmpty() }?.let { "${it.size} songs on this device" },
+                sorting = if (!isLoading && !hasError && songs.size > 1) ({
+                    LibrarySortMenu(sort, listOf(LibrarySort.Title, LibrarySort.Artist, LibrarySort.Album, LibrarySort.Duration))
+                }) else null
+            )
+            if (songs.size <= 1 || isLoading || hasError) Spacer(Modifier.height(12.dp))
             when {
-                !permissionGranted -> {
-                    Text("Allow Rexy to find music stored on your phone.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = onRequestMusicPermission) { Text("Allow music access") }
-                }
                 isLoading -> CircularProgressIndicator()
                 hasError -> Text("Unable to read your music library.")
                 songs.isEmpty() -> Text("No local music found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> {
-                    LibraryPlaybackControls(active, isPlaying, { onPlay(ordered) }, { onShuffle(ordered) })
-                    if (songs.size > 1) LibrarySortMenu(
-                        sort, listOf(LibrarySort.Title, LibrarySort.Artist, LibrarySort.Album, LibrarySort.Duration)
-                    )
+                    LibraryPlaybackControls(active, isPlaying, { onPlay(ordered) }, { onShuffle(ordered) }, compact = true)
                 }
             }
         }
@@ -112,6 +128,7 @@ internal fun LocalSongRow(
     isCurrent: Boolean = false,
     modifier: Modifier = Modifier,
     showDuration: Boolean = true,
+    enabled: Boolean = true,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
@@ -125,7 +142,7 @@ internal fun LocalSongRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .rexySongRowClick(enabled = enabled, onClick = onClick)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -205,4 +222,17 @@ private fun formatDuration(durationMs: Long): String {
     val remaining = (seconds % 60).toString().padStart(2, '0')
 
     return "$minutes:$remaining"
+}
+
+@Composable
+internal fun LibraryMusicAccess(
+    title: String,
+    headline: String,
+    onBack: () -> Unit,
+    onRequest: () -> Unit
+) {
+    LibraryDetailList(onBack) {
+        item { LibraryPageTitle(title) }
+        item { MusicAccessPrompt(headline, onRequest, Modifier.fillParentMaxHeight(0.8f)) }
+    }
 }

@@ -6,12 +6,9 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -94,20 +91,15 @@ private fun SettingsHome(
     val artistDownloads by remember(context) { RexySettings.observeDownloadArtistProfiles(context) }
         .collectAsState(initial = RexySettings.downloadArtistProfiles(context))
 
-    Column(
-        modifier = Modifier.fillMaxWidth()
-            .then(versionEntry.resetOutsideVersion())
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(scroll)
-            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+    SettingsScrollingPage(
+        scroll = scroll,
+        onBack = onBack,
+        modifier = versionEntry.resetOutsideVersion(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 56.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        Column {
-            SettingsBackButton(onClick = onBack)
-            Text("Settings", Modifier.semantics { heading() },
-                style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-        }
+        Text("Settings", Modifier.semantics { heading() },
+            style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
 
         SettingsSection(title = "Appearance") {
             Column(Modifier.padding(vertical = 8.dp)) {

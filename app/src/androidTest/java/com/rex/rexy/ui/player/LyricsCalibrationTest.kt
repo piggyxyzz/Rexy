@@ -9,12 +9,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rex.rexy.data.backup.RexyBackupExporter
 import com.rex.rexy.data.backup.RexyBackupRestorer
 import com.rex.rexy.data.local.LyricsTimingEntry
 import com.rex.rexy.data.local.RexyDatabase
+import com.rex.rexy.data.local.createPreviousDatabase
+import com.rex.rexy.data.local.openMigratedDatabase
 import com.rex.rexy.data.lyrics.LyricLine
 import com.rex.rexy.data.lyrics.LyricsCalibration
 import com.rex.rexy.data.lyrics.LyricsResult
@@ -43,18 +44,12 @@ class LyricsCalibrationTest {
     @Test fun upgradeAndReopen() {
         val name = "calibration-${UUID.randomUUID()}.db"
         fun withDatabase(block: (RexyDatabase) -> Unit) {
-            val db = Room.databaseBuilder(app, RexyDatabase::class.java, name)
-                .addMigrations(RexyDatabase.MIGRATION_10_11, RexyDatabase.MIGRATION_11_12).build()
+            val db = openMigratedDatabase(app, name)
             try { block(db) } finally { db.close() }
         }
         try {
-            // Recreate just the table that differs from v10 in a disposable database.
-            withDatabase { db ->
-                val sqlite = db.openHelper.writableDatabase
-                sqlite.execSQL("DROP TABLE lyrics_timing")
-                sqlite.execSQL("CREATE TABLE lyrics_timing (songKey TEXT NOT NULL PRIMARY KEY, offsetMs INTEGER NOT NULL)")
-                sqlite.execSQL("INSERT INTO lyrics_timing VALUES (?, 300)", arrayOf(entry.songKey))
-                sqlite.version = 10
+            createPreviousDatabase(app, name, 10) { db ->
+                db.execSQL("INSERT INTO lyrics_timing VALUES (?, 300)", arrayOf(entry.songKey))
             }
             withDatabase { db ->
                 assertEquals(entry.copy(calibration = null), db.lyricsTiming().find(entry.songKey))

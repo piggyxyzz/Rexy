@@ -8,17 +8,45 @@ internal enum class PlayerGestureMode {
 
 internal enum class PlayerTrackDirection { Next, Previous }
 
+internal enum class PlayerBackAction { CloseQueue, CloseLyrics, Collapse, Wait }
+
 /** Pure gesture decisions, independent of Compose, playback and animation. */
 internal object PlayerGesturePolicy {
+    fun expandedControlsEnabled(
+        expanded: Boolean, progress: Float, dragging: Boolean, overlayActive: Boolean
+    ): Boolean = expanded && progress >= 0.98f && !dragging && !overlayActive
+
+    fun backAction(
+        expanded: Boolean,
+        dragging: Boolean,
+        expansion: Float,
+        queueOpen: Boolean,
+        queueProgress: Float,
+        lyricsOpen: Boolean,
+        lyricsDragging: Boolean,
+        lyricsProgress: Float
+    ): PlayerBackAction? = when {
+        !expanded && !dragging && expansion == 0f -> null
+        dragging -> PlayerBackAction.Collapse
+        !expanded -> PlayerBackAction.Wait
+        queueOpen -> PlayerBackAction.CloseQueue
+        queueProgress > 0f -> PlayerBackAction.Wait
+        lyricsOpen || lyricsDragging -> PlayerBackAction.CloseLyrics
+        lyricsProgress > 0f -> PlayerBackAction.Wait
+        else -> PlayerBackAction.Collapse
+    }
+
     fun classify(
         lyricsOpen: Boolean,
         onArtwork: Boolean,
         onGrabber: Boolean,
         dx: Float,
-        dy: Float
+        dy: Float,
+        lyricsSettling: Boolean = false
     ): PlayerGestureMode? {
         val horizontal = abs(dx) > abs(dy)
         return when {
+            lyricsSettling && onArtwork && !horizontal -> PlayerGestureMode.LyricsTransition
             lyricsOpen -> if (onGrabber && !horizontal && dy > 0f) {
                 PlayerGestureMode.PlayerExpansion
             } else null
@@ -72,8 +100,21 @@ internal object PlayerGesturePolicy {
     fun lyricsProgress(initial: Float, totalY: Float, travel: Float): Float =
         (initial - totalY / travel).coerceIn(0f, 1f)
 
-    fun lyricsTarget(totalY: Float, threshold: Float, completed: Boolean): Boolean =
-        completed && totalY <= -threshold
+    fun lyricsTarget(
+        start: Float,
+        progress: Float,
+        totalY: Float,
+        threshold: Float,
+        completed: Boolean,
+        wasOpen: Boolean
+    ): Boolean = when {
+        !completed -> wasOpen
+        totalY <= -threshold -> true
+        totalY >= threshold -> false
+        start > 0f && totalY < 0f && progress >= 0.5f -> true
+        start < 1f && totalY > 0f && progress <= 0.5f -> false
+        else -> wasOpen
+    }
 
     fun lyricsVelocity(velocity: Float, opening: Boolean): Float =
         if (opening) {

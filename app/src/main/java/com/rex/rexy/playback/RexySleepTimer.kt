@@ -179,8 +179,8 @@ internal object RexySleepTimer {
 
         player?.let { activePlayer ->
 
-            // Never leave playback at a reduced volume.
-            activePlayer.volume = 1f
+            // Clear only the timer’s gain; a manual fade may still be active.
+            RexyPlaybackGain.setSleep(activePlayer, 1f)
 
             if (wasEndOfSong) {
                 activePlayer.setPauseAtEndOfMediaItems(false)
@@ -195,10 +195,10 @@ internal object RexySleepTimer {
         if (activePlayer == null) return
 
         try {
-            // Pause before restoring the original volume.
+            // Pause before clearing the timer’s gain.
             activePlayer.pause()
         } finally {
-            activePlayer.volume = 1f
+            RexyPlaybackGain.setSleep(activePlayer, 1f)
 
             if (wasEndOfSong) {
                 activePlayer.setPauseAtEndOfMediaItems(false)
@@ -214,9 +214,7 @@ internal object RexySleepTimer {
                 remainingMs.toFloat() / FADE_DURATION_MS
                 ).coerceIn(0f, 1f)
 
-        if (activePlayer.volume != targetVolume) {
-            activePlayer.volume = targetVolume
-        }
+        RexyPlaybackGain.setSleep(activePlayer, targetVolume)
     }
 
     private fun checkTimer() {
@@ -262,7 +260,7 @@ internal object RexySleepTimer {
             val duration = activePlayer.duration
 
             if (duration <= 0L) {
-                activePlayer.volume = 1f
+                RexyPlaybackGain.setSleep(activePlayer, 1f)
 
                 if (activePlayer.isPlaying) {
                     handler.postDelayed(

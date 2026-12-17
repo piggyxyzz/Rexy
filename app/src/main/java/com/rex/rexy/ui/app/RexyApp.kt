@@ -7,16 +7,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.pm.PackageManager
 import android.database.ContentObserver
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -29,8 +26,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.LocalSongReader
+import com.rex.rexy.data.local.hasMusicReadPermission
+import com.rex.rexy.data.local.musicReadPermission
 import com.rex.rexy.data.local.SongFileIdentities
 import com.rex.rexy.data.local.LocalArtworkReader
 import kotlinx.coroutines.CancellationException
@@ -39,10 +39,10 @@ import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -56,6 +56,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
@@ -63,6 +65,7 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.rex.rexy.data.settings.Appearance
@@ -72,27 +75,26 @@ import com.rex.rexy.data.metadata.MusicMetadataRepository
 import kotlinx.coroutines.flow.conflate
 import androidx.compose.runtime.produceState
 import com.rex.rexy.ui.awaitUiIdle
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
-import com.rex.rexy.feature.discover.DiscoverPicks
 import com.rex.rexy.feature.home.currentGreeting
 import com.rex.rexy.data.local.libraryGeneration
-import kotlinx.coroutines.flow.combine
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.rex.rexy.feature.discover.DiscoverScreen
-import com.rex.rexy.feature.discover.observeDiscoverPicks
 import com.rex.rexy.feature.home.HomeScreen
 import com.rex.rexy.feature.home.rememberHomeMixes
+import com.rex.rexy.data.local.ListeningQuery
 import com.rex.rexy.feature.discover.DaySlot
 import com.rex.rexy.feature.discover.slotFor
 import androidx.compose.foundation.pager.rememberPagerState
@@ -100,12 +102,17 @@ import java.util.Calendar
 import com.rex.rexy.feature.home.MostPlayedScreen
 import com.rex.rexy.data.local.FavoritesStore
 import com.rex.rexy.data.local.RexyDatabase
-import com.rex.rexy.data.local.observeMostPlayed
+import com.rex.rexy.feature.discover.rememberDiscoverRankings
+import com.rex.rexy.feature.library.LibraryRoute
+import com.rex.rexy.feature.library.LibrarySession
 import com.rex.rexy.feature.library.LibraryScreen
+import com.rex.rexy.feature.search.SearchSession
 import com.rex.rexy.feature.search.SearchScreen
 import com.rex.rexy.playback.RexyPlaybackController
+import com.rex.rexy.playback.PlaybackUiState
 import com.rex.rexy.ui.navigation.RexyBottomBar
 import com.rex.rexy.ui.navigation.RexyTab
+import com.rex.rexy.ui.navigation.RexyTabContent
 import com.rex.rexy.ui.player.RexyPlayerHost
 import androidx.compose.runtime.mutableIntStateOf
 import com.rex.rexy.feature.settings.SettingsScreen
@@ -135,11 +142,10 @@ fun RexyApp(
     val onboardingVisibility = remember { MutableTransitionState(onboardingActive) }
     onboardingVisibility.targetState = onboardingActive
     val view = LocalView.current
-    val onboardingOnScreen = onboardingVisibility.currentState || onboardingVisibility.targetState
-    LaunchedEffect(context, view, darkTheme, onboardingOnScreen) {
+    LaunchedEffect(context, view, darkTheme) {
         findActivity(context)?.window?.let { window ->
             val insets = WindowCompat.getInsetsController(window, view)
-            val useDarkIcons = !darkTheme && !onboardingOnScreen
+            val useDarkIcons = !darkTheme
             insets.isAppearanceLightStatusBars = useDarkIcons
             insets.isAppearanceLightNavigationBars = useDarkIcons
         }
@@ -153,24 +159,34 @@ fun RexyApp(
     }
 
     // Keep one library snapshot alive across tab changes.
-    val musicPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
-    }
-    var musicPermissionGranted by remember(context, musicPermission) {
-        mutableStateOf(context.checkSelfPermission(musicPermission) == PackageManager.PERMISSION_GRANTED)
+    val musicPermission = musicReadPermission
+    var musicPermissionGranted by remember(context) {
+        mutableStateOf(context.hasMusicReadPermission())
     }
     var musicSongs by remember(context) { mutableStateOf<List<LocalSong>?>(null) }
-    var musicReadFailed by remember(context) { mutableStateOf(false) }
     var musicRevision by remember(context) { mutableIntStateOf(0) }
+    var sourceRevision by remember(context) { mutableIntStateOf(0) }
+    val libraryRead = remember(context) { MusicLibraryReadStatus() }
+    val libraryRefreshFailed = libraryRead.hasFailed(musicRevision to sourceRevision)
+    val musicReadFailed = libraryRefreshFailed && musicSongs == null
+
+    fun needsMusicSettings(): Boolean {
+        val activity = findActivity(context) ?: return false
+        return OnboardingState.hasRequestedMusic(context) &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, musicPermission)
+    }
+
+    var openSettingsForMusic by remember(context, musicPermission) {
+        mutableStateOf(!musicPermissionGranted && needsMusicSettings())
+    }
 
     fun refreshMusicPermission(refresh: Boolean = false) {
-        val granted = context.checkSelfPermission(musicPermission) == PackageManager.PERMISSION_GRANTED
+        val granted = context.hasMusicReadPermission()
+        openSettingsForMusic = !granted && needsMusicSettings()
         if (granted != musicPermissionGranted) {
             musicPermissionGranted = granted
             musicSongs = null
-            musicReadFailed = false
+            libraryRead.reset()
         }
         if (granted && refresh) musicRevision++
     }
@@ -197,9 +213,7 @@ fun RexyApp(
             return
         }
 
-        val activity = findActivity(context)
-        val requiresSettings = activity != null && OnboardingState.hasRequestedMusic(context) &&
-            !ActivityCompat.shouldShowRequestPermissionRationale(activity, musicPermission)
+        val requiresSettings = needsMusicSettings()
         if (requiresSettings) {
             if (onboardingActive) advanceOnboarding(OnboardingStage.Complete)
             context.startActivity(
@@ -225,7 +239,6 @@ fun RexyApp(
         onDispose { lifecycle?.removeObserver(observer) }
     }
 
-    var sourceRevision by remember(context) { mutableIntStateOf(0) }
     LaunchedEffect(context) {
         SongFileIdentities.libraryChanges.collect { sourceRevision++ }
     }
@@ -262,11 +275,18 @@ fun RexyApp(
         }
         var previousGeneration: Map<String, Pair<String, Long>>? = null
         var processedSource = 0
-        snapshotFlow { musicRevision to sourceRevision }.conflate().collect { (_, source) ->
-            try {
-                val force = processedSource != source || musicReadFailed
+        snapshotFlow { musicRevision to sourceRevision }.conflate().collect { revision ->
+            val (_, source) = revision
+            val result = readMusicLibraryWithRetry(
+                isCurrent = { musicPermissionGranted && revision == (musicRevision to sourceRevision) },
+                onFailure = {
+                    previousGeneration = null
+                    refreshMusicPermission()
+                }
+            ) {
                 val previous = musicSongs
-                val (generation, loaded) = withContext(Dispatchers.IO) {
+                val force = processedSource != source
+                withContext(Dispatchers.IO) {
                     val generation = libraryGeneration(app)
                     if (!force && previous != null && generation != null && generation == previousGeneration) {
                         generation to previous
@@ -275,21 +295,19 @@ fun RexyApp(
                         generation to if (fresh == previous) previous else fresh
                     }
                 }
-                if (source != processedSource) LocalArtworkReader.invalidateSources()
-                processedSource = source
-                previousGeneration = generation
-                if (loaded !== previous) {
-                    musicSongs = loaded
-                    FavoritesStore.updateLibrary(app, loaded)
-                }
-                musicReadFailed = false
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                previousGeneration = null
-                refreshMusicPermission()
-                musicReadFailed = musicPermissionGranted && musicSongs == null
+            } ?: return@collect
+            val (generation, loaded) = result.getOrElse {
+                libraryRead.complete(revision, succeeded = false)
+                return@collect
             }
+            if (source != processedSource) LocalArtworkReader.invalidateSources()
+            processedSource = source
+            previousGeneration = generation
+            if (loaded !== musicSongs) {
+                musicSongs = loaded
+                FavoritesStore.updateLibrary(app, loaded)
+            }
+            libraryRead.complete(revision, succeeded = true)
         }
     }
 
@@ -301,13 +319,13 @@ fun RexyApp(
         }
     }
     val rawSongs = musicSongs
-    var metadataSongs by remember(rawSongs) { mutableStateOf<List<LocalSong>?>(null) }
-    LaunchedEffect(rawSongs, metadata) {
-        if (!rawSongs.isNullOrEmpty()) {
-            metadata?.observeLibrary(flowOf(rawSongs))?.collect { metadataSongs = it }
+    var metadataSongs by remember(musicPermissionGranted) { mutableStateOf<List<LocalSong>?>(null) }
+    LaunchedEffect(metadata, musicPermissionGranted) {
+        if (musicPermissionGranted) {
+            metadata?.observeLibrary(snapshotFlow { musicSongs })?.collect { metadataSongs = it }
         }
     }
-    val librarySongs = metadataSongs ?: rawSongs
+    val librarySongs = if (rawSongs.isNullOrEmpty()) rawSongs else metadataSongs ?: rawSongs
     val libraryLifecycle = findLifecycleOwner(context)?.lifecycle
     // A match updates the display. Library tag changes restart identification.
     LaunchedEffect(metadata, rawSongs, libraryLifecycle) {
@@ -393,10 +411,16 @@ fun RexyApp(
         mutableStateOf(false)
     }
 
-    var libraryGroup by rememberSaveable { mutableStateOf("") }
-    var libraryPage by rememberSaveable {
-        mutableStateOf("overview")
-    }
+    var libraryRoute by rememberSaveable(stateSaver = LibraryRoute.Saver) { mutableStateOf(LibraryRoute()) }
+    val nestedDestinations = rememberSaveableStateHolder()
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val searchSession = remember(musicPermissionGranted) { SearchSession() }
+    val librarySession = remember(musicPermissionGranted) { LibrarySession() }
+    val rankings by rememberDiscoverRankings(
+        songs = librarySongs,
+        active = !onboardingActive && selectedTab == RexyTab.Discover
+    )
 
     val initialMix = remember { slotFor(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
     val homeMixPager = rememberPagerState(initialPage = initialMix.ordinal) { DaySlot.entries.size }
@@ -404,18 +428,25 @@ fun RexyApp(
         rawSongs.orEmpty(),
         active = !onboardingActive && selectedTab == RexyTab.Home && !showSettings
     )
+    var returnFromSong by remember { mutableStateOf<Pair<RexyTab, LibraryRoute>?>(null) }
+    var playerRequest by remember { mutableStateOf(0) }
     fun selectTab(tab: RexyTab) {
+        returnFromSong = null
+        librarySession.locateUri = null
         if (selectedTab != tab) {
+            if (selectedTab == RexyTab.Search) {
+                focusManager.clearFocus(force = true)
+                keyboard?.hide()
+            }
+            if (tab == RexyTab.Discover) showMostPlayed = false
             selectedTab = tab
-            refreshMusicPermission(refresh = musicReadFailed)
-            showMostPlayed = false
-            libraryPage = "overview"
+            refreshMusicPermission(refresh = musicReadFailed || (tab == RexyTab.Search && libraryRefreshFailed))
         }
     }
 
-    val favoritesOpen = selectedTab == RexyTab.Library && libraryPage == "favorites"
+    val favoritesOpen = selectedTab == RexyTab.Library && libraryRoute.page == "favorites"
 
-    val homeDetailOpen = showSettings || showStorage
+    val homeDetailOpen = selectedTab == RexyTab.Home && (showSettings || showStorage)
     BackHandler(enabled = !onboardingActive && selectedTab == RexyTab.Home && homeDetailOpen) {
         if (showSettings && showBackup) {
             showBackup = false
@@ -435,46 +466,44 @@ fun RexyApp(
     }
 
     val showChrome = !onboardingVisibility.currentState && !onboardingVisibility.targetState
-    val homeBottomBarVisible = !favoritesOpen && !homeDetailOpen
-    val homeMiniPlayerVisible = playbackState.song != null && !homeDetailOpen
-    val bottomBarVisible = showChrome && homeBottomBarVisible
-    val miniPlayerVisible = showChrome && homeMiniPlayerVisible
-    val bottomInset = WindowInsets.navigationBars
-        .asPaddingValues().calculateBottomPadding()
-    val bottomClearance = RexyBottomChrome.contentClearance(
-        bottomInset = bottomInset,
-        bottomBarVisible = homeBottomBarVisible,
-        miniPlayerVisible = homeMiniPlayerVisible
+    val bottomBarVisible = showChrome && !favoritesOpen && !homeDetailOpen
+    val miniPlayerVisible = showChrome && playbackState.song != null && !homeDetailOpen
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val navigationProgress = animateFloatAsState(
+        targetValue = if (bottomBarVisible) 1f else 0f,
+        animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow),
+        label = "Bottom navigation presence"
     )
-
-    val tabSlidePx = with(LocalDensity.current) { 20.dp.roundToPx() }
-    val tabDirection = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+    val miniPlayerProgress = animateFloatAsState(
+        targetValue = if (miniPlayerVisible) 1f else 0f,
+        animationSpec = tween(if (miniPlayerVisible) 280 else 180),
+        label = "Mini player presence"
+    )
+    val navigationPresent by remember(navigationProgress) { derivedStateOf { navigationProgress.value > 0f } }
+    val miniPlayerPresent by remember(miniPlayerProgress) { derivedStateOf { miniPlayerProgress.value > 0f } }
+    var lastPlayerState by remember { mutableStateOf<PlaybackUiState?>(null) }
+    SideEffect {
+        if (playbackState.song != null) lastPlayerState = playbackState
+        else if (!miniPlayerPresent) lastPlayerState = null
+    }
+    val bottomClearance = remember(bottomInset, navigationProgress, miniPlayerProgress) {
+        derivedStateOf {
+            RexyBottomChrome.contentClearance(
+                bottomInset, navigationProgress.value.coerceIn(0f, 1f), miniPlayerProgress.value
+            )
+        }
+    }
+    val miniPlayerOffset = remember(navigationProgress) {
+        { RexyBottomChrome.miniPlayerOffset(navigationProgress.value.coerceIn(0f, 1f)) }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        if (!onboardingActive) CompositionLocalProvider(LocalRexyBottomClearance provides bottomClearance) {
-            AnimatedContent(
-                targetState = selectedTab,
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-                transitionSpec = {
-                    val direction = if (targetState.ordinal > initialState.ordinal) {
-                        tabDirection
-                    } else {
-                        -tabDirection
-                    }
-                    val enter = slideInHorizontally(tween(220)) { direction * tabSlidePx } +
-                        fadeIn(tween(220))
-                    val exit = slideOutHorizontally(tween(200)) { -direction * tabSlidePx } +
-                        fadeOut(tween(200))
-
-                    (enter togetherWith exit).using(null)
-                },
-                label = "Rexy tab transition"
-            ) { screenTab ->
+        if (!onboardingActive) ProvideTabDefaults(bottomClearance, openSettingsForMusic) {
+            RexyTabContent(selectedTab) { screenTab ->
                 when (screenTab) {
                     RexyTab.Home -> {
                         AnimatedContent(
@@ -497,72 +526,64 @@ fun RexyApp(
                             },
                             label = "Home navigation"
                         ) { destination ->
-                            if (destination == "backup") {
-                                BackupRestoreScreen(
-                                    onBack = { showBackup = false }
-                                )
-                            } else if (destination == "storage") {
-                                CacheStorageScreen(
-                                    onBack = { showStorage = false }
-                                )
-                            } else if (destination == "settings") {
-                                SettingsScreen(
-                                    appearance = appearance,
-                                    onAppearanceChange = onAppearanceChange,
-                                    onBack = { showSettings = false },
-                                    onOpenStorage = { showStorage = true },
-                                    onOpenBackup = { showBackup = true }
-                                )
-                            } else {
-                                HomeScreen(
-                                    song = playbackState.song,
-                                    library = librarySongs.orEmpty(),
-                                    mixes = homeMixes,
-                                    mixPagerState = homeMixPager,
-                                    loading = musicLoading,
-                                    timeGreeting = currentGreeting(),
-                                    activeCollectionId = playbackState.collectionId,
-                                    isPlaying = playbackState.isPlaying,
-                                    onToggleCollection = playbackController::toggleCollection,
-                                    onOpenSettings = {
-                                        showStorage = false
-                                        showBackup = false
-                                        showSettings = true
-                                    },
-                                    onSongSelected = playbackController::playOrPause,
-                                    onRecentlyAddedSelected = { song, queue ->
-                                        if (song.uri != playbackState.song?.uri || !playbackState.isPlaying) {
-                                            playbackController.playOrPause(song, queue)
-                                        }
-                                    },
-                                    onRecoverMusicAccess = if (musicPermissionGranted) null else ::requestMusicAccess
-                                )
+                            nestedDestinations.SaveableStateProvider("home:$destination") {
+                                if (destination == "backup") {
+                                    BackupRestoreScreen(
+                                        onBack = { showBackup = false }
+                                    )
+                                } else if (destination == "storage") {
+                                    CacheStorageScreen(
+                                        onBack = { showStorage = false }
+                                    )
+                                } else if (destination == "settings") {
+                                    SettingsScreen(
+                                        appearance = appearance,
+                                        onAppearanceChange = onAppearanceChange,
+                                        onBack = { showSettings = false },
+                                        onOpenStorage = { showStorage = true },
+                                        onOpenBackup = { showBackup = true }
+                                    )
+                                } else {
+                                    HomeScreen(
+                                        song = playbackState.song,
+                                        library = librarySongs.orEmpty(),
+                                        mixes = homeMixes.data?.mixes.orEmpty(),
+                                        mixesUnavailable = homeMixes is ListeningQuery.Unavailable,
+                                        mixPagerState = homeMixPager,
+                                        loading = musicLoading,
+                                        timeGreeting = currentGreeting(),
+                                        activeCollectionId = playbackState.collectionId,
+                                        isPlaying = playbackState.isPlaying,
+                                        onToggleCollection = playbackController::toggleCollection,
+                                        onOpenSettings = {
+                                            showStorage = false
+                                            showBackup = false
+                                            showSettings = true
+                                        },
+                                        onSongSelected = playbackController::playOrPause,
+                                        onRecentlyAddedSelected = { song, queue ->
+                                            if (song.uri != playbackState.song?.uri || !playbackState.isPlaying) {
+                                                playbackController.playOrPause(song, queue)
+                                            }
+                                        },
+                                        onRecoverMusicAccess = if (musicPermissionGranted) null else ::requestMusicAccess
+                                    )
+                                }
                             }
                         }
                     }
                     RexyTab.Discover -> {
-                        val songs = librarySongs.orEmpty()
-                        val rankings by produceState<Pair<DiscoverPicks, List<LocalSong>>?>(
-                            null, songs
-                        ) {
-                            if (songs.isEmpty()) {
-                                value = null
-                                return@produceState
-                            }
-                            val library = flowOf(songs)
-                            val events = { RexyDatabase.create(context.applicationContext).playEvents() }
-                            combine(observeDiscoverPicks(library, events), observeMostPlayed(library, events)) {
-                                picks, ranked -> picks to ranked
-                            }.collect { value = it }
-                        }
-                        val discoverPicks = rankings?.first
-                        val mostPlayed = rankings?.second.orEmpty()
+                        val discoverPicks = rankings?.picks
+                        val mostPlayed = if (musicPermissionGranted) rankings?.mostPlayed.orEmpty() else emptyList()
                         val playRankedSong: (LocalSong) -> Unit = { song ->
-                            if (song.id != playbackState.song?.id || !playbackState.isPlaying) {
+                            if (song.uri != playbackState.song?.uri || !playbackState.isPlaying) {
                                 playbackController.playOrPause(song, mostPlayed)
                             }
                         }
-                        val scrollState = rememberScrollState()
+                        val savedScroll = rememberScrollState()
+                        val scrollState = if (musicPermissionGranted && rankings != null) {
+                            savedScroll
+                        } else rememberScrollState()
                         AnimatedContent(
                             targetState = showMostPlayed,
                             modifier = Modifier.fillMaxSize(),
@@ -570,12 +591,16 @@ fun RexyApp(
                             label = "Discover ranked list"
                         ) { rankedListOpen ->
                             if (rankedListOpen) {
-                                MostPlayedScreen(
-                                    songs = mostPlayed,
-                                    currentSong = playbackState.song,
-                                    onBack = { showMostPlayed = false },
-                                    onSongSelected = playRankedSong
-                                )
+                                nestedDestinations.SaveableStateProvider("discover:mostPlayed") {
+                                    MostPlayedScreen(
+                                        songs = mostPlayed,
+                                        currentSong = playbackState.song,
+                                        onBack = { showMostPlayed = false },
+                                        onSongSelected = playRankedSong,
+                                        rankingsReady = rankings?.playRanks?.data != null,
+                                        statisticsUnavailable = rankings?.playRanks is ListeningQuery.Unavailable
+                                    )
+                                }
                             } else {
                                 DiscoverScreen(
                                     hasSongs = !musicSongs.isNullOrEmpty(),
@@ -589,7 +614,9 @@ fun RexyApp(
                                     onOpenMostPlayed = { showMostPlayed = true },
                                     onExploreLibrary = { selectTab(RexyTab.Library) },
                                     onMostPlayedSongSelected = playRankedSong,
-                                    scrollState = scrollState
+                                    scrollState = scrollState,
+                                    statisticsLoading = rankings?.loading ?: true,
+                                    statisticsUnavailable = rankings?.unavailable == true
                                 )
                             }
                         }
@@ -598,65 +625,93 @@ fun RexyApp(
                         songs = librarySongs.orEmpty(),
                         permissionGranted = musicPermissionGranted,
                         isLoading = musicLoading,
-                        hasError = musicReadFailed,
+                        hasError = libraryRefreshFailed,
                         onRequestMusicPermission = ::requestMusicAccess,
                         query = searchQuery,
                         onQueryChange = { searchQuery = it },
                         onSongSelected = playbackController::playOrPause,
-                        active = selectedTab == RexyTab.Search && !onboardingActive
+                        active = selectedTab == RexyTab.Search,
+                        session = searchSession,
+                        onRetryLibrary = { refreshMusicPermission(refresh = true) },
+                        readPlaybackLibrary = {
+                            musicSongs.takeIf {
+                                musicPermissionGranted && libraryRead.isVerified(musicRevision to sourceRevision)
+                            }.orEmpty()
+                        }
                     )
                     RexyTab.Library -> LibraryScreen(
-                        page = libraryPage,
-                        selectedGroup = libraryGroup,
-                        onSelectGroup = { libraryGroup = it },
+                        route = libraryRoute,
+                        active = selectedTab == RexyTab.Library,
                         localSongs = librarySongs,
                         permissionGranted = musicPermissionGranted,
                         isLoading = musicLoading,
                         hasError = musicReadFailed,
                         onRequestMusicPermission = ::requestMusicAccess,
-                        onPageChange = { libraryPage = it },
+                        onRouteChange = { next ->
+                            val previous = returnFromSong
+                            returnFromSong = null
+                            librarySession.locateUri = null
+                            if (previous != null && libraryRoute.page == "local" && next.page == "overview") {
+                                selectedTab = previous.first
+                                libraryRoute = previous.second
+                                playerRequest++
+                            } else libraryRoute = next
+                        },
                         currentSong = playbackState.song,
                         isPlaying = playbackState.isPlaying,
                         activeCollectionId = playbackState.collectionId,
                         onToggleCollection = playbackController::toggleCollection,
                         onShuffleCollection = playbackController::shuffleCollection,
                         onCollectionTrackSelected = playbackController::playCollectionTrack,
-                        onSongSelected = playbackController::playOrPause
+                        onSongSelected = playbackController::playOrPause,
+                        session = librarySession,
+                        groupMetadataReady = rawSongs.isNullOrEmpty() || metadataSongs != null
                     )
                 }
             }
         }
 
-        if (bottomBarVisible) {
+        if (bottomBarVisible || navigationPresent) {
             RexyBottomBar(
                 selectedTab = selectedTab,
                 onTabSelected = ::selectTab,
                 modifier = Modifier.align(Alignment.BottomCenter)
+                    .graphicsLayer { alpha = navigationProgress.value.coerceIn(0f, 1f) }
+                    .chromeInteraction(bottomBarVisible && navigationPresent)
             )
         }
 
-        AnimatedVisibility(
-            visible = miniPlayerVisible,
-            modifier = Modifier.fillMaxSize(),
-            enter = fadeIn(tween(280)),
-            exit = fadeOut(tween(180))
-        ) {
-            val currentUri = playbackState.song?.uri
-            val librarySong = remember(librarySongs, currentUri) {
-                librarySongs?.firstOrNull { it.uri == currentUri }
+        val displayedPlayerState = playbackState.takeIf { it.song != null } ?: lastPlayerState
+        if (displayedPlayerState != null && (miniPlayerVisible || miniPlayerPresent)) {
+            val current = displayedPlayerState.song
+            val librarySong = remember(librarySongs, current) {
+                librarySongs?.firstOrNull {
+                    it.uri == current?.uri && (current.persistentKey == null ||
+                        it.stableKey == current.stableKey)
+                }
+            }
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                onDispose { playerRequest = 0 }
             }
             RexyPlayerHost(
                 librarySong = librarySong,
                 library = librarySongs.orEmpty(),
                 onOpenGroup = { page, key ->
+                    val origin = selectedTab to libraryRoute
                     selectTab(RexyTab.Library)
-                    libraryGroup = key
-                    libraryPage = page
+                    if (page == "local") {
+                        returnFromSong = origin
+                        librarySession.locateUri = key
+                        libraryRoute = LibraryRoute("local")
+                    } else libraryRoute = LibraryRoute(page, key)
                 },
-                state = playbackState,
+                state = displayedPlayerState,
                 playbackPosition = playbackPosition,
-                openRequest = 0,
+                openRequest = playerRequest,
                 onTogglePlayback = playbackController::togglePlayback,
+                onFadePlayback = playbackController::togglePlaybackWithFade,
+                onFadeHoldStart = playbackController::startPlaybackFadeHold,
+                onFadeHoldEnd = playbackController::releasePlaybackFadeHold,
                 onSeek = playbackController::seekTo,
                 onReliveMoment = playbackController::reliveMoment,
                 readLyricPosition = playbackController::lyricPosition,
@@ -666,6 +721,8 @@ fun RexyApp(
                 onQueueTrackMoved = playbackController::moveQueueTrack,
                 onDetailedProgressChanged = onDetailedProgressChanged,
                 bottomBarVisible = bottomBarVisible,
+                miniPlayerOffset = miniPlayerOffset,
+                interactive = miniPlayerVisible && miniPlayerPresent,
                 onTagsSaved = { updated ->
                     musicSongs = musicSongs?.map {
                         if (it.mediaPath == updated.mediaPath && it.mediaPath != null) updated else it
@@ -673,6 +730,7 @@ fun RexyApp(
                     sourceRevision++
                 },
                 modifier = Modifier.fillMaxSize()
+                    .graphicsLayer { alpha = miniPlayerProgress.value }
             )
         }
         AnimatedVisibility(
@@ -695,15 +753,33 @@ fun RexyApp(
                 requestingPermission = requestingMusicPermission,
                 onAllowMusic = ::requestMusicAccess,
                 onSkip = { advanceOnboarding(OnboardingStage.Complete) },
-                onRetry = {
-                    musicReadFailed = false
-                    refreshMusicPermission(refresh = true)
-                }
+                onRetry = { refreshMusicPermission(refresh = true) }
             )
         }
 
     }
 }
+
+@Composable
+private fun ProvideTabDefaults(
+    clearance: State<Dp>,
+    openSettingsForMusic: Boolean,
+    content: @Composable () -> Unit
+) {
+    CompositionLocalProvider(
+        LocalRexyBottomClearance provides clearance.value,
+        LocalMusicSettingsRequired provides openSettingsForMusic,
+        content = content
+    )
+}
+
+private fun Modifier.chromeInteraction(enabled: Boolean): Modifier =
+    if (enabled) this else clearAndSetSemantics { hideFromAccessibility() }
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).consume()
+            }
+        }
 
 private tailrec fun findLifecycleOwner(context: Context): LifecycleOwner? = when {
     context is LifecycleOwner -> context

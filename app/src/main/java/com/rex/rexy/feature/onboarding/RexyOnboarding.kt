@@ -1,12 +1,9 @@
 package com.rex.rexy.feature.onboarding
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -29,10 +27,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -42,19 +44,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.rex.rexy.R
 import com.rex.rexy.ui.theme.RexyTheme
 
-private val onboardingBackground = Color(0xFF101015)
-private val onboardingForeground = Color(0xFFF5F2FA)
-private val onboardingMuted = Color(0xFFB6B0C3)
-
 private enum class OnboardingPage(val headline: String, val detail: String) {
-    Welcome(
-        "Meet Rexy.",
-        "Your offline music player, with synced lyrics and space for your listening memories."
-    ),
-    Preparing("Making it yours.", "Finding your music…"),
-    ScanFailed("Making it yours.", "Rexy couldn’t read your music library. You can try again or continue to Home.")
+    Welcome("Welcome to Rexy.", "Allow access to music on your device."),
+    Preparing("Welcome to Rexy.", "Finding your music…"),
+    ScanFailed("Music unavailable", "Rexy couldn’t read your music library. You can try again or continue to Home.")
 }
 
 @Composable
@@ -76,93 +72,83 @@ internal fun RexyOnboarding(
         onSkip()
     }
 
+    val colors = MaterialTheme.colorScheme
+    val entrance = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { entrance.animateTo(1f, tween(240)) }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(onboardingBackground)
+            .background(colors.background)
             .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.Center
     ) {
-        val compact = maxHeight < 650.dp || maxWidth < 360.dp
-        val artworkHeight = minOf(
-            maxHeight * if (compact) 0.38f else 0.45f,
-            maxWidth * 0.88f,
-            320.dp
-        ).coerceAtLeast(112.dp)
-        val horizontalPadding = if (compact) 20.dp else 28.dp
-        val headingStyle = if (compact) MaterialTheme.typography.displaySmall
-        else MaterialTheme.typography.displayMedium
+        val compact = maxHeight < 560.dp || maxWidth < 360.dp
+        val markSize = if (compact) 76.dp else 100.dp
+        val mark = if (colors.background.luminance() < 0.5f) {
+            R.drawable.rexy_mark_white
+        } else {
+            R.drawable.rexy_mark_black
+        }
         Column(
             modifier = Modifier
                 .widthIn(max = 480.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .heightIn(min = maxHeight)
-                .padding(horizontal = horizontalPadding, vertical = 20.dp),
+                .padding(horizontal = if (compact) 20.dp else 28.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            FloatingMusicObjects(
-                preparing = stage == OnboardingStage.Preparing,
-                modifier = Modifier.fillMaxWidth().height(artworkHeight)
-            )
-            Spacer(Modifier.height(14.dp))
-            AnimatedContent(
-                targetState = page,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 230.dp),
-                contentAlignment = Alignment.TopCenter,
-                transitionSpec = {
-                    (fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 28 })
-                        .togetherWith(fadeOut(tween(150)))
-                        .using(null)
+            Column(
+                modifier = Modifier.graphicsLayer {
+                    alpha = 0.65f + 0.35f * entrance.value
+                    translationY = 8.dp.toPx() * (1f - entrance.value)
                 },
-                label = "Onboarding copy"
-            ) { displayedPage ->
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = displayedPage.headline,
-                        style = headingStyle,
-                        fontWeight = FontWeight.Bold,
-                        color = onboardingForeground,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.semantics { heading() }
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // The adaptive icon has a 45-unit mark centered in a 108-unit viewport.
+                Box(Modifier.height(markSize), contentAlignment = Alignment.Center) {
+                    Image(
+                        painter = painterResource(mark),
+                        contentDescription = null,
+                        modifier = Modifier.requiredSize(markSize * (108f / 45f))
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = displayedPage.detail,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = onboardingMuted,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.widthIn(max = 320.dp).semantics {
-                            if (displayedPage == OnboardingPage.Preparing || displayedPage == OnboardingPage.ScanFailed) {
-                                liveRegion = LiveRegionMode.Polite
-                            }
-                        }
-                    )
-                    Spacer(Modifier.height(22.dp))
-                    val current = active && displayedPage == page
-                    when (displayedPage) {
-                        OnboardingPage.Welcome -> {
-                            OnboardingAction("Allow music access", current && !requestingPermission, onAllowMusic)
-                            SecondaryAction("Not now", current && !requestingPermission, onSkip)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = "No ads. No accounts. Just music.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = onboardingMuted,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-
-                        OnboardingPage.Preparing -> Unit
-
-                        OnboardingPage.ScanFailed -> {
-                            OnboardingAction("Try again", current, onRetry)
-                            SecondaryAction("Continue to Home", current, onSkip)
-                        }
+                }
+                Spacer(Modifier.height(if (compact) 20.dp else 28.dp))
+                Text(
+                    text = page.headline,
+                    modifier = Modifier.semantics { heading() },
+                    style = if (compact) MaterialTheme.typography.headlineMedium
+                        else MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.onBackground,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = page.detail,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+            // Reserve the action area while scanning to keep the mark in place.
+            Column(
+                modifier = Modifier.padding(top = if (compact) 24.dp else 36.dp).heightIn(min = 108.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                when (page) {
+                    OnboardingPage.Welcome -> {
+                        val enabled = active && !requestingPermission
+                        OnboardingAction("Allow music access", enabled, onAllowMusic)
+                        SecondaryAction("Not now", enabled, onSkip)
+                    }
+                    OnboardingPage.Preparing -> Unit
+                    OnboardingPage.ScanFailed -> {
+                        OnboardingAction("Try again", active, onRetry)
+                        SecondaryAction("Continue to Home", active, onSkip)
                     }
                 }
             }
@@ -176,7 +162,7 @@ private fun OnboardingAction(text: String, enabled: Boolean, onClick: () -> Unit
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(28.dp))
-            .background(onboardingForeground)
+            .background(MaterialTheme.colorScheme.primary)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .heightIn(min = 56.dp)
             .padding(horizontal = 18.dp, vertical = 12.dp),
@@ -186,7 +172,7 @@ private fun OnboardingAction(text: String, enabled: Boolean, onClick: () -> Unit
             text = text,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
-            color = onboardingBackground,
+            color = MaterialTheme.colorScheme.onPrimary,
             textAlign = TextAlign.Center
         )
     }
@@ -206,7 +192,7 @@ private fun SecondaryAction(text: String, enabled: Boolean, onClick: () -> Unit)
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            color = onboardingMuted,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
     }
@@ -218,7 +204,7 @@ private fun WelcomePreview() = OnboardingPreview(OnboardingStage.Welcome, dark =
 
 @Preview(name = "Welcome · Compact", widthDp = 320, heightDp = 640)
 @Composable
-private fun CompactWelcomePreview() = OnboardingPreview(OnboardingStage.Welcome, dark = true)
+private fun CompactWelcomePreview() = OnboardingPreview(OnboardingStage.Welcome, dark = false)
 
 @Preview(name = "Preparing · Dark", widthDp = 360, heightDp = 780)
 @Composable

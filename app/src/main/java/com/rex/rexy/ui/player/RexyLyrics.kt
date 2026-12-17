@@ -1,12 +1,19 @@
 package com.rex.rexy.ui.player
 
 import com.rex.rexy.R
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.rex.rexy.data.lyrics.LyricsSyncDraft
+import com.rex.rexy.data.local.stableKey
+import com.rex.rexy.data.lyrics.IMPORTED_LYRIC_SOURCE
+import com.rex.rexy.data.lyrics.EDITED_LYRIC_SOURCE
+import com.rex.rexy.data.lyrics.MAX_LYRICS_PAYLOAD_CHARS
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.rex.rexy.data.lyrics.LyricsFileExporter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
+import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
@@ -53,6 +60,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -84,11 +92,16 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -109,7 +122,9 @@ import com.rex.rexy.data.lyrics.LyricsCalibration
 import com.rex.rexy.data.lyrics.timedLines
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
@@ -121,6 +136,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.runtime.DisposableEffect
 import com.rex.rexy.data.settings.RexySettings
+import com.rex.rexy.feature.library.PlaylistConfirmSheet
 
 @Composable
 internal fun RexyLyrics(
@@ -156,7 +172,7 @@ internal fun RexyLyrics(
         }
     }
 
-    val timingKey = song.uri.toString()
+    val timingKey = "${song.uri}:${song.stableKey}"
     val timingScope = rememberCoroutineScope()
     var savedOffsetMs by remember(timingKey) { mutableIntStateOf(0) }
     var calibration by remember(timingKey) { mutableStateOf<LyricsCalibration?>(null) }
@@ -184,31 +200,98 @@ internal fun RexyLyrics(
     val effectiveOffsetMs =
         draftOffsetMs ?: savedOffsetMs
 
-    var retry by remember(song.uri, durationMs) {
+    var retry by remember(timingKey, durationMs) {
         mutableIntStateOf(0)
     }
 
-    var result by remember(song.uri, durationMs) {
+    var result by remember(timingKey) {
         mutableStateOf<LyricsResult>(LyricsResult.Loading)
     }
 
-    var isRefreshing by remember(song.uri, durationMs) {
+    var isRefreshing by remember(timingKey, durationMs) {
         mutableStateOf(false)
     }
 
-    var manualRequest by remember(song.uri, durationMs) { mutableStateOf(false) }
-    var lastFailure by remember(song.uri, durationMs) { mutableStateOf<LyricsFailure?>(null) }
+    var manualRequest by remember(timingKey, durationMs) { mutableStateOf(false) }
+    var lastFailure by remember(timingKey, durationMs) { mutableStateOf<LyricsFailure?>(null) }
     var retriedAfterReconnect by remember(song.uri) { mutableStateOf(false) }
 
+    var importing by remember(timingKey) { mutableStateOf(false) }
+    var lyricsRevision by remember(timingKey) { mutableIntStateOf(0) }
+    var pendingImportKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val latestTimingKey by rememberUpdatedState(timingKey)
+    var sourceChoices by remember(timingKey, isOpen) { mutableStateOf<Map<String, LyricsResult>?>(null) }
+    var pastedLyrics by remember(timingKey, isOpen) { mutableStateOf<String?>(null) }
+    var pasteError by remember(timingKey, isOpen) { mutableStateOf<String?>(null) }
+
+    fun importLyrics(
+        target: String,
+        read: suspend () -> LyricsResult,
+        onImported: () -> Unit = {},
+        onFailure: (Exception) -> Unit = {
+            Toast.makeText(context, it.message ?: "Couldn’t import lyrics.", Toast.LENGTH_LONG).show()
+        }
+    ) {
+        if (importing || target != timingKey) return
+        importing = true
+        timingScope.launch {
+            try {
+                val imported = read()
+                if (latestTimingKey == target) {
+                    lyricsRevision++
+                    result = imported
+                    lastFailure = null
+                    onImported()
+                    Toast.makeText(context, "Lyrics imported", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (latestTimingKey == target) onFailure(e)
+            } finally {
+                importing = false
+            }
+        }
+    }
+
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = pendingImportKey
+        pendingImportKey = null
+        if (uri != null && target != null && target == timingKey) {
+            importLyrics(target, read = { LyricsRepository.importFile(context.applicationContext, song, uri) })
+        }
+    }
+
+    fun chooseLyricsFile() {
+        if (pendingImportKey != null || importing) return
+        pendingImportKey = timingKey
+        try {
+            importPicker.launch(arrayOf("*/*"))
+        } catch (_: Exception) {
+            pendingImportKey = null
+            Toast.makeText(context, "Couldn’t open the file picker.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openPasteLyrics() {
+        // Only read the clipboard in response to the explicit Paste lyrics action.
+        val text = runCatching {
+            val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+            if (clip != null && clip.itemCount > 0) clip.getItemAt(0).text?.toString() else null
+        }.getOrNull().orEmpty()
+        pasteError = if (text.length > MAX_LYRICS_PAYLOAD_CHARS) "Clipboard text is too large." else null
+        pastedLyrics = text.takeIf { it.length <= MAX_LYRICS_PAYLOAD_CHARS }.orEmpty()
+    }
+
     fun requestRefresh(manual: Boolean) {
-        if (isRefreshing || durationMs <= 0L) return
+        if (isRefreshing || importing || durationMs <= 0L) return
         isRefreshing = true
         lastFailure = null
         manualRequest = manual
         retry++
     }
 
-    LaunchedEffect(song.uri, durationMs, isOpen, lastFailure) {
+    LaunchedEffect(timingKey, durationMs, isOpen, lastFailure) {
         val canRetryOnReconnect = when (lastFailure) {
             LyricsFailure.Offline, LyricsFailure.Timeout, LyricsFailure.ServiceUnavailable -> true
             else -> false
@@ -229,7 +312,11 @@ internal fun RexyLyrics(
 
     var editorDraft by remember(timingKey) { mutableStateOf<LyricsSyncDraft?>(null) }
     var editorBusy by remember(timingKey) { mutableStateOf(false) }
+    var textEditorSource by remember(timingKey) { mutableStateOf<LyricsResult?>(null) }
+    var textEditorError by remember(timingKey) { mutableStateOf<String?>(null) }
     var hasSyncDraft by remember(timingKey) { mutableStateOf(false) }
+    var confirmDiscardDraft by remember(timingKey) { mutableStateOf(false) }
+    var discardDraftError by remember(timingKey) { mutableStateOf<String?>(null) }
     LaunchedEffect(timingKey) {
         try { hasSyncDraft = LyricsRepository.readSyncDraft(context.applicationContext, song) != null }
         catch (e: CancellationException) { throw e }
@@ -251,7 +338,7 @@ internal fun RexyLyrics(
         }
     }
 
-    LaunchedEffect(song.uri, durationMs, retry) {
+    LaunchedEffect(timingKey, durationMs, retry) {
         if (durationMs <= 0L) {
             return@LaunchedEffect
         }
@@ -260,6 +347,7 @@ internal fun RexyLyrics(
             return@LaunchedEffect
         }
 
+        val loadLyricsRevision = lyricsRevision
         val hasExistingLyrics =
             result is LyricsResult.Synced ||
                     result is LyricsResult.Plain
@@ -279,6 +367,10 @@ internal fun RexyLyrics(
         } catch (e: Exception) {
             android.util.Log.w("RexyLyrics", "Could not load saved lyrics: ${e.javaClass.simpleName}")
             LyricsResult.Unavailable(LyricsFailure.LoadFailed)
+        }
+        if (importing || loadLyricsRevision != lyricsRevision) {
+            isRefreshing = false
+            return@LaunchedEffect
         }
         lastFailure = (updatedLyrics as? LyricsResult.Unavailable)?.reason
 
@@ -316,260 +408,544 @@ internal fun RexyLyrics(
 
     val source = result as? LyricsResult.Synced
     val timedResult = remember(result, calibration, effectiveOffsetMs, durationMs) {
-        if (source == null) result else LyricsResult.Synced(
-            source.timedLines(calibration, effectiveOffsetMs, durationMs)
+        if (source == null) result else source.copy(
+            lines = source.timedLines(calibration, effectiveOffsetMs, durationMs)
         )
     }
     var calibrating by remember(timingKey, source) { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    val shareText = remember(result) {
+        when (val lyrics = result) {
+            is LyricsResult.Synced -> lyrics.lines.map { it.text }
+            is LyricsResult.Plain -> lyrics.text.lines()
+            else -> emptyList()
+        }
+    }
+    val vocalIndices = remember(shareText) { shareText.indices.filter { shareText[it].isNotBlank() } }
+    val canShareLyrics = result.fromLocalFile && vocalIndices.isNotEmpty() && !editorBusy && !importing
+    var selection by remember(timingKey, result, isOpen) { mutableStateOf<IntRange?>(null) }
+    var customizationOpen by remember(timingKey, result, isOpen) { mutableStateOf(false) }
+
+    fun startSharing(index: Int?) {
+        if (!isOpen || !canShareLyrics) return
+        val start = index?.takeIf { it in vocalIndices.indices } ?: 0
+        selection = start..start
+    }
+
+    fun selectLine(index: Int) {
+        val current = selection ?: return
+        val next = adjustLyricShareSelection(current, index)
+        if (next != current) {
+            selection = next
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    BackHandler(enabled = isOpen && selection != null && !customizationOpen) {
+        selection = null
+    }
+
 
     Box(modifier = modifier) {
 
-        AnimatedContent(
-            targetState = timedResult,
-            contentKey = { it::class },
-            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
-            modifier = Modifier.fillMaxSize().padding(top = 76.dp),
-            contentAlignment = Alignment.Center,
-            label = "Lyrics content"
-        ) { lyrics ->
-            when (lyrics) {
+        Column(Modifier.fillMaxSize().padding(top = 76.dp)) {
+            selection?.let { selected ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp).semantics {
+                        stateDescription = "${selected.last - selected.first + 1} of $MAX_SHARED_LYRIC_LINES lines selected"
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    LyricsTimingAction("Cancel", onClick = { selection = null })
+                    LyricsTimingAction("Continue", onClick = { customizationOpen = true }, prominent = true)
+                }
+            }
 
-                LyricsResult.ManualFetchRequired -> {
-                    Column(
-                        horizontalAlignment =
-                            Alignment.CenterHorizontally,
-                        verticalArrangement =
-                            Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(24.dp)
-                    ) {
-                        Text(
-                            text = "No saved lyrics",
-                            color = colors.onSurface.copy(alpha = 0.9f),
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+            AnimatedContent(
+                targetState = timedResult,
+                contentKey = { it::class },
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+                label = "Lyrics content"
+            ) { lyrics ->
+                when (lyrics) {
 
-                        Text(
-                            text = "Fetch lyrics for this song.",
-                            color = colors.onSurface.copy(alpha = 0.55f),
-                            fontSize = 14.sp,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(Modifier.height(6.dp))
-
-                        Surface(
-                            onClick = { requestRefresh(manual = true) },
-                            enabled = !isRefreshing,
-                            shape = RoundedCornerShape(50),
-                            color = colors.onSurface.copy(alpha = 0.12f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                colors.onSurface.copy(alpha = 0.08f)
-                            )
+                    LyricsResult.ManualFetchRequired -> {
+                        Column(
+                            horizontalAlignment =
+                                Alignment.CenterHorizontally,
+                            verticalArrangement =
+                                Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(24.dp)
                         ) {
                             Text(
-                                text = "Fetch lyrics",
-                                modifier = Modifier.padding(
-                                    horizontal = 24.dp,
-                                    vertical = 12.dp
-                                ),
-                                color = colors.onSurface,
+                                text = "No saved lyrics",
+                                color = colors.onSurface.copy(alpha = 0.9f),
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+
+                            Text(
+                                text = "Fetch lyrics for this song.",
+                                color = colors.onSurface.copy(alpha = 0.55f),
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium
+                                textAlign = TextAlign.Center
                             )
-                        }
-                    }
-                }
 
-                LyricsResult.Loading -> {
-                    Column(
-                        horizontalAlignment =
-                            Alignment.CenterHorizontally,
-                        verticalArrangement =
-                            Arrangement.spacedBy(14.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            color = colors.onSurface,
-                            strokeWidth = 2.dp
-                        )
+                            Spacer(Modifier.height(6.dp))
 
-                        Text(
-                            text = "Finding lyrics…",
-                            color = colors.onSurface.copy(alpha = 0.65f),
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-
-                is LyricsResult.Synced -> {
-                    key(song.uri) {
-                        SyncedLyrics(
-                            lines = lyrics.lines,
-                            positionMs = playbackPosition.value,
-                            onSeek = { timestamp ->
-                                onSeek(lyricPlaybackPosition(timestamp, 0, durationMs))
-                            },
-                            panelTint = panelTint,
-                            captureMoment = { line ->
-                                MomentSelection(
-                                    lyricPlaybackPosition(line.timeMs, 0, durationMs),
-                                    line.text
+                            Surface(
+                                onClick = { requestRefresh(manual = true) },
+                                enabled = !isRefreshing,
+                                shape = RoundedCornerShape(50),
+                                color = colors.onSurface.copy(alpha = 0.12f),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    colors.onSurface.copy(alpha = 0.08f)
                                 )
-                            },
-                            onSaveMoment = onSaveMoment,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-
-                is LyricsResult.Plain -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            vertical = 20.dp
-                        ),
-                        verticalArrangement =
-                            Arrangement.spacedBy(22.dp)
-                    ) {
-                        item {
-                            Text(
-                                text = "Unsynchronized lyrics",
-                                fontSize = 12.sp,
-                                color = colors.onSurface.copy(
-                                    alpha = 0.55f
+                            ) {
+                                Text(
+                                    text = "Fetch lyrics",
+                                    modifier = Modifier.padding(
+                                        horizontal = 24.dp,
+                                        vertical = 12.dp
+                                    ),
+                                    color = colors.onSurface,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
-                            )
-                        }
-
-                        itemsIndexed(
-                            lyrics.text.lines().filter {
-                                it.isNotBlank()
                             }
-                        ) { _, line ->
+                        }
+                    }
+
+                    LyricsResult.Loading -> {
+                        Column(
+                            horizontalAlignment =
+                                Alignment.CenterHorizontally,
+                            verticalArrangement =
+                                Arrangement.spacedBy(14.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                color = colors.onSurface,
+                                strokeWidth = 2.dp
+                            )
+
                             Text(
-                                text = line,
-                                fontSize = 27.sp,
-                                lineHeight = 35.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = RexyFontFamily,
-                                color = colors.onSurface.copy(
-                                    alpha = 0.85f
-                                )
+                                text = "Finding lyrics…",
+                                color = colors.onSurface.copy(alpha = 0.65f),
+                                fontSize = 13.sp
                             )
                         }
                     }
-                }
 
-                is LyricsResult.Unavailable -> LyricsUnavailableState(
-                    failure = lyrics.reason,
-                    panelTint = panelTint.value,
-                    retrying = isRefreshing,
-                    onRetry = { requestRefresh(manual = true) }
-                )
+                    is LyricsResult.Synced -> {
+                        key(song.uri) {
+                            SyncedLyrics(
+                                lines = lyrics.lines,
+                                positionMs = if (selection == null) playbackPosition.value else 0L,
+                                onSeek = { timestamp ->
+                                    onSeek(lyricPlaybackPosition(timestamp, 0, durationMs))
+                                },
+                                panelTint = panelTint,
+                                captureMoment = { line ->
+                                    MomentSelection(
+                                        lyricPlaybackPosition(line.timeMs, 0, durationMs),
+                                        line.text
+                                    )
+                                },
+                                onSaveMoment = onSaveMoment,
+                                shareSelection = selection,
+                                onShare = ::startSharing,
+                                shareEnabled = canShareLyrics && lyrics.fromLocalFile,
+                                onSelectLine = ::selectLine,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+
+                    is LyricsResult.Plain -> PlainLyrics(
+                        text = lyrics.text,
+                        panelTint = panelTint,
+                        shareSelection = selection,
+                        onShare = ::startSharing,
+                        shareEnabled = canShareLyrics && lyrics.fromLocalFile,
+                        onSelectLine = ::selectLine
+                    )
+
+                    is LyricsResult.Unavailable -> LyricsUnavailableState(
+                        failure = lyrics.reason,
+                        panelTint = panelTint.value,
+                        retrying = isRefreshing,
+                        onRetry = { requestRefresh(manual = true) }
+                    )
+                }
             }
         }
 
-        RexyOverflowMenu(
+        if (selection == null) RexyOverflowMenu(
             description = "Lyrics options",
             panelTint = panelTint,
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp)
         ) {
-            val canAdjust = result is LyricsResult.Synced && timingReady && !timingSaving
-            RexyPopupItem(
-                divider = true,
-                text = {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+            var importMenu by remember { mutableStateOf(false) }
+            val canImport = !editorBusy && !importing && pendingImportKey == null
+            if (importMenu) {
+                RexyPopupItem("Back", divider = true, dismissOnClick = false) { importMenu = false }
+                RexyPopupItem("Choose file", divider = true, enabled = canImport, onClick = ::chooseLyricsFile)
+                RexyPopupItem("Paste lyrics", enabled = canImport, onClick = ::openPasteLyrics)
+            } else {
+                RexyPopupItem("Share lyrics", divider = true, enabled = canShareLyrics) {
+                    val index = (timedResult as? LyricsResult.Synced)?.let {
+                        activeVocalIndex(lyricDisplayLines(it.lines), playbackPosition.value)
+                    }
+                    startSharing(index)
+                }
+                RexyPopupItem(
+                    "Import lyrics",
+                    divider = true,
+                    enabled = canImport,
+                    dismissOnClick = false
+                ) { importMenu = true }
+                if (vocalIndices.isNotEmpty()) {
+                    RexyPopupItem("Edit lyrics", divider = true,
+                        enabled = !editorBusy && !isRefreshing && !importing && pendingImportKey == null &&
+                            (result !is LyricsResult.Synced || (timingReady && !timingSaving))
                     ) {
+                        textEditorError = null
+                        textEditorSource = result
+                    }
+                    RexyPopupItem("Choose lyrics source", divider = true,
+                        enabled = !editorBusy && !isRefreshing && !importing
+                    ) {
+                        if (!editorBusy) {
+                            editorBusy = true
+                            timingScope.launch {
+                                try {
+                                    val choices = LyricsRepository.availableSources(context.applicationContext, song)
+                                    if (latestTimingKey == timingKey && choices.isNotEmpty()) sourceChoices = choices
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, "Couldn’t open saved lyrics.", Toast.LENGTH_SHORT).show()
+                                } finally {
+                                    editorBusy = false
+                                }
+                            }
+                        }
+                    }
+                }
+                val canAdjust = result is LyricsResult.Synced && timingReady && !timingSaving
+                RexyPopupItem(
+                    divider = true,
+                    text = {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "Adjust synchronization",
+                                fontFamily = RexyFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 15.sp
+                            )
+
+                            Text(
+                                text = formatLyricsOffset(savedOffsetMs),
+                                fontFamily = RexyFontFamily,
+                                fontSize = 12.sp,
+                                color = if (canAdjust) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    LocalContentColor.current
+                                }
+                            )
+                        }
+                    },
+                    enabled = canAdjust,
+                    onClick = {
+                        draftOffsetMs = savedOffsetMs
+                    }
+                )
+
+                if (result is LyricsResult.Plain || result is LyricsResult.Synced || hasSyncDraft) {
+                    RexyPopupItem(
+                        divider = true,
+                        text = { Text(if (hasSyncDraft) "Resume synchronization" else if (result is LyricsResult.Plain) "Tap to synchronize" else "Edit synchronization", fontFamily = RexyFontFamily) },
+                        enabled = !editorBusy && !isRefreshing && timingReady && !timingSaving && durationMs > 0L,
+                        onClick = {
+                            val current = timedResult
+                            editorBusy = true
+                            timingScope.launch {
+                                try {
+                                    val saved = LyricsRepository.readSyncDraft(context.applicationContext, song)
+                                    if (latestTimingKey == timingKey) {
+                                        hasSyncDraft = saved != null
+                                        editorDraft = saved ?: LyricsSyncDraft.from(current)
+                                    }
+                                } catch (e: CancellationException) { throw e }
+                                catch (e: Exception) { Toast.makeText(context, e.message ?: "Couldn't open synchronization editor.", Toast.LENGTH_LONG).show() }
+                                finally { editorBusy = false }
+                            }
+                        }
+                    )
+                }
+                if (hasSyncDraft) {
+                    RexyPopupItem(
+                        "Discard draft",
+                        divider = true,
+                        enabled = !editorBusy && !importing && pendingImportKey == null,
+                        onClick = {
+                            discardDraftError = null
+                            confirmDiscardDraft = true
+                        }
+                    )
+                }
+                if (result is LyricsResult.Synced) {
+                    RexyPopupItem(
+                        divider = true,
+                        text = { Text("Export LRC", fontFamily = RexyFontFamily) },
+                        enabled = !exportBusy && !editorBusy && timingReady && !timingSaving && !isRefreshing,
+                        onClick = {
+                            val current = timedResult as? LyricsResult.Synced ?: return@RexyPopupItem
+                            exportBusy = true
+                            timingScope.launch {
+                                try {
+                                    val document = LyricsFileExporter.prepare(context.applicationContext, song, current.lines)
+                                    exportDocument = document
+                                    exportPicker.launch(document.name)
+                                } catch (e: CancellationException) { throw e }
+                                catch (e: Exception) {
+                                    exportDocument = null
+                                    exportBusy = false
+                                    Toast.makeText(context, e.message ?: "Couldn't export lyrics.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    )
+                }
+
+                RexyPopupItem(
+                    text = {
                         Text(
-                            text = "Adjust synchronization",
+                            text = if (
+                                result is LyricsResult.ManualFetchRequired
+                            ) {
+                                "Fetch lyrics"
+                            } else {
+                                "Refresh lyrics"
+                            },
                             fontFamily = RexyFontFamily,
                             fontWeight = FontWeight.Medium,
                             fontSize = 15.sp
                         )
+                    },
+                    enabled = !isRefreshing && !importing &&
+                            result !is LyricsResult.Loading,
+                    onClick = { requestRefresh(manual = true) }
+                )
+            }
+        }
+    }
 
-                        Text(
-                            text = formatLyricsOffset(savedOffsetMs),
-                            fontFamily = RexyFontFamily,
-                            fontSize = 12.sp,
-                            color = if (canAdjust) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                LocalContentColor.current
-                            }
+    pastedLyrics?.let { text ->
+        RexyPlayerSheet(
+            title = "Paste lyrics",
+            panelTint = panelTint,
+            onDismiss = { pastedLyrics = null; pasteError = null },
+            showCloseButton = true,
+            dismissEnabled = !importing,
+            actions = { close ->
+                TextButton(onClick = close, enabled = !importing) { Text("Cancel") }
+                LyricsTimingAction(
+                    text = "Import",
+                    enabled = !importing && text.isNotBlank(),
+                    prominent = true,
+                    onClick = {
+                        pasteError = null
+                        importLyrics(
+                            timingKey,
+                            read = { LyricsRepository.importText(context.applicationContext, song, text) },
+                            onImported = close,
+                            onFailure = { pasteError = it.message ?: "Couldn’t import lyrics." }
                         )
                     }
-                },
-                enabled = canAdjust,
-                onClick = {
-                    draftOffsetMs = savedOffsetMs
-                }
-            )
-
-            if (result is LyricsResult.Plain || result is LyricsResult.Synced || hasSyncDraft) {
-                RexyPopupItem(
-                    divider = true,
-                    text = { Text(if (hasSyncDraft) "Resume synchronization" else if (result is LyricsResult.Plain) "Tap to synchronize" else "Edit synchronization", fontFamily = RexyFontFamily) },
-                    enabled = !editorBusy && !isRefreshing && timingReady && !timingSaving && durationMs > 0L,
-                    onClick = {
-                        val current = timedResult
-                        editorBusy = true
-                        timingScope.launch {
-                            try {
-                                editorDraft = LyricsRepository.readSyncDraft(context.applicationContext, song)
-                                    ?: LyricsSyncDraft.from(current)
-                            } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) { Toast.makeText(context, e.message ?: "Couldn't open synchronization editor.", Toast.LENGTH_LONG).show() }
-                            finally { editorBusy = false }
-                        }
-                    }
                 )
             }
-            if (result is LyricsResult.Synced) {
-                RexyPopupItem(
-                    divider = true,
-                    text = { Text("Export LRC", fontFamily = RexyFontFamily) },
-                    enabled = !exportBusy && !editorBusy && timingReady && !timingSaving && !isRefreshing,
-                    onClick = {
-                        val current = timedResult as? LyricsResult.Synced ?: return@RexyPopupItem
-                        exportBusy = true
-                        timingScope.launch {
+        ) { _ ->
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { input ->
+                        if (input.length <= MAX_LYRICS_PAYLOAD_CHARS) {
+                            pastedLyrics = input
+                            pasteError = null
+                        } else {
+                            pasteError = "Lyrics are too large to import."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !importing,
+                    label = { Text("Lyrics") },
+                    shape = RoundedCornerShape(16.dp),
+                    minLines = 3,
+                    maxLines = 8
+                )
+                Text(
+                    "LRC timestamps are detected automatically.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
+                )
+                pasteError?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+    }
+
+    textEditorSource?.let { base ->
+        LyricsTextEditor(
+            base = base,
+            panelTint = panelTint,
+            saving = editorBusy,
+            error = textEditorError,
+            onDismiss = { textEditorSource = null; textEditorError = null },
+            onSave = { edited, close ->
+                if (!editorBusy) {
+                    editorBusy = true
+                    textEditorError = null
+                    timingScope.launch {
+                        try {
+                            val saved = withContext(NonCancellable) {
+                                LyricsRepository.saveEditedLyrics(
+                                    context.applicationContext, song, base, edited, calibration
+                                )
+                            }
+                            if (latestTimingKey == timingKey) {
+                                lyricsRevision++
+                                result = saved
+                                lastFailure = null
+                                close()
+                                Toast.makeText(context, "Lyrics saved", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (latestTimingKey == timingKey) {
+                                textEditorError = e.message ?: "Couldn’t save lyrics."
+                            }
+                        } finally {
+                            editorBusy = false
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    sourceChoices?.let { choices ->
+        RexyPlayerSheet(
+            title = "Lyrics source",
+            panelTint = panelTint,
+            onDismiss = { sourceChoices = null },
+            showCloseButton = true,
+            dragToDismiss = true
+        ) { close ->
+            choices.forEach { (sourceKey, lyrics) ->
+                TextButton(
+                    onClick = chooseSource@{
+                        if (editorBusy || importing) return@chooseSource
+                        editorBusy = true
+                        timingScope.launch(start = CoroutineStart.UNDISPATCHED) {
                             try {
-                                val document = LyricsFileExporter.prepare(context.applicationContext, song, current.lines)
-                                exportDocument = document
-                                exportPicker.launch(document.name)
-                            } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) {
-                                exportDocument = null
-                                exportBusy = false
-                                Toast.makeText(context, e.message ?: "Couldn't export lyrics.", Toast.LENGTH_LONG).show()
+                                withContext(NonCancellable) {
+                                    LyricsRepository.selectSource(context.applicationContext, song, sourceKey)
+                                }
+                                ensureActive()
+                                if (latestTimingKey == timingKey) {
+                                    lyricsRevision++
+                                    result = lyrics
+                                    lastFailure = null
+                                    close()
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Couldn’t save lyrics source.", Toast.LENGTH_SHORT).show()
+                            } finally {
+                                editorBusy = false
                             }
                         }
-                    }
-                )
+                    },
+                    enabled = !editorBusy && !importing,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(when (sourceKey) {
+                        "user" -> "My synchronization"
+                        EDITED_LYRIC_SOURCE -> "Edited lyrics"
+                        IMPORTED_LYRIC_SOURCE -> "Imported lyrics"
+                        "embedded" -> "Embedded in audio"
+                        else -> "Downloaded"
+                    })
+                }
             }
+        }
+    }
 
-            RexyPopupItem(
-                text = {
-                    Text(
-                        text = if (
-                            result is LyricsResult.ManualFetchRequired
-                        ) {
-                            "Fetch lyrics"
-                        } else {
-                            "Refresh lyrics"
-                        },
-                        fontFamily = RexyFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp
-                    )
-                },
-                enabled = !isRefreshing &&
-                        result !is LyricsResult.Loading,
-                onClick = { requestRefresh(manual = true) }
-            )
+    val shareSelection = selection
+    if (isOpen && customizationOpen && shareSelection != null && result.fromLocalFile) {
+        val excerpt = remember(shareSelection, shareText) {
+            shareSelection.joinToString("\n") { shareText[vocalIndices[it]] }
+        }
+        LyricShareSheet(
+            song = song,
+            excerpt = excerpt,
+            panelTint = panelTint,
+            onDismiss = { customizationOpen = false }
+        )
+    }
+
+    if (confirmDiscardDraft) {
+        key(timingKey) {
+            PlaylistConfirmSheet(
+                title = "Discard synchronization draft?",
+                message = "Your saved draft progress will be deleted. Existing lyrics and timing will stay unchanged.",
+                action = "Discard draft",
+                busy = editorBusy,
+                error = discardDraftError,
+                panelTint = panelTint,
+                onDismiss = {
+                    confirmDiscardDraft = false
+                    discardDraftError = null
+                }
+            ) { close ->
+                if (!editorBusy) {
+                    editorBusy = true
+                    discardDraftError = null
+                    timingScope.launch {
+                        try {
+                            withContext(NonCancellable) {
+                                LyricsRepository.discardSyncDraft(context.applicationContext, song)
+                            }
+                            if (latestTimingKey == timingKey) {
+                                hasSyncDraft = false
+                                close()
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (latestTimingKey == timingKey) {
+                                discardDraftError = e.message ?: "Couldn't discard draft."
+                            }
+                        } finally {
+                            editorBusy = false
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -582,6 +958,7 @@ internal fun RexyLyrics(
             LyricsSyncEditor(
                 onCalibrate = if (canCalibrate) ({ calibrating = true }) else null,
                 initial = draft,
+                hasSavedDraft = hasSyncDraft,
                 panelTint = panelTint,
                 positionMs = playbackPosition.value,
                 durationMs = durationMs,
@@ -760,6 +1137,59 @@ internal fun LyricsUnavailableState(
 internal fun lyricPlaybackPosition(timestampMs: Long, offsetMs: Int, durationMs: Long): Long =
     (timestampMs + offsetMs).coerceIn(0L, durationMs.coerceAtLeast(0L))
 
+private fun lyricDisplayLines(lines: List<LyricLine>): List<LyricLine> =
+    buildList<LyricLine> {
+        val firstVocal = lines.firstOrNull {
+            it.text.isNotBlank()
+        }
+
+        // Instrumental introduction.
+        if (
+            firstVocal != null &&
+            firstVocal.timeMs >= 4_000L
+        ) {
+            add(LyricLine(0L, ""))
+        }
+
+        for (line in lines) {
+            val previous = lastOrNull()
+
+            if (
+                line.text.isBlank() &&
+                previous?.text?.isBlank() == true
+            ) {
+                continue
+            }
+
+            // Estimate unmarked instrumental sections.
+            if (
+                line.text.isNotBlank() &&
+                previous != null &&
+                previous.text.isNotBlank() &&
+                line.timeMs - previous.timeMs >= 12_000L
+            ) {
+                add(
+                    LyricLine(
+                        timeMs = previous.timeMs +
+                                (previous.text.trim()
+                                    .split(Regex("\\s+"))
+                                    .size * 350L)
+                                    .coerceIn(1_500L, 5_000L),
+                        text = ""
+                    )
+                )
+            }
+
+            add(line)
+        }
+    }
+
+private fun activeVocalIndex(lines: List<LyricLine>, positionMs: Long): Int? {
+    val active = lines.indexOfLast { it.timeMs <= positionMs }
+    if (active < 0 || lines[active].text.isBlank()) return null
+    return lines.take(active).count { it.text.isNotBlank() }
+}
+
 @Composable
 internal fun SyncedLyrics(
     lines: List<LyricLine>,
@@ -768,62 +1198,21 @@ internal fun SyncedLyrics(
     panelTint: State<Color> = rememberUpdatedState(MaterialTheme.colorScheme.surface),
     captureMoment: (LyricLine) -> MomentSelection,
     onSaveMoment: (MomentSelection) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    shareSelection: IntRange? = null,
+    onShare: ((Int) -> Unit)? = null,
+    onSelectLine: (Int) -> Unit = {},
+    shareEnabled: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     val minimumAlpha = if (colors.background.luminance() > 0.5f) 0.54f else 0f
-    val displayLines = remember(lines) {
-        buildList<LyricLine> {
-            val firstVocal = lines.firstOrNull {
-                it.text.isNotBlank()
-            }
-
-            // Instrumental introduction.
-            if (
-                firstVocal != null &&
-                firstVocal.timeMs >= 4_000L
-            ) {
-                add(LyricLine(0L, ""))
-            }
-
-            for (line in lines) {
-                val previous = lastOrNull()
-
-                if (
-                    line.text.isBlank() &&
-                    previous?.text?.isBlank() == true
-                ) {
-                    continue
-                }
-
-                // Estimate unmarked instrumental sections.
-                if (
-                    line.text.isNotBlank() &&
-                    previous != null &&
-                    previous.text.isNotBlank() &&
-                    line.timeMs - previous.timeMs >= 12_000L
-                ) {
-                    add(
-                        LyricLine(
-                            timeMs = previous.timeMs +
-                                    (previous.text.trim()
-                                        .split(Regex("\\s+"))
-                                        .size * 350L)
-                                        .coerceIn(1_500L, 5_000L),
-                            text = ""
-                        )
-                    )
-                }
-
-                add(line)
-            }
-        }
+    val displayLines = remember(lines) { lyricDisplayLines(lines) }
+    val vocalIndices = remember(displayLines) {
+        var vocal = 0
+        displayLines.map { if (it.text.isNotBlank()) vocal++ else -1 }
     }
-
-    val activeIndex = displayLines.indexOfLast {
-        it.timeMs <= positionMs ||
-                (it.timeMs == 0L && it.text.isBlank())
-    }
+    val activeIndex = displayLines.indexOfLast { it.timeMs <= positionMs }
+    val selecting = shareSelection != null
 
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex =
@@ -838,14 +1227,25 @@ internal fun SyncedLyrics(
         .collectIsDraggedAsState()
 
     // Manual browsing pauses synchronization.
-    LaunchedEffect(dragging) {
-        if (dragging) {
+    LaunchedEffect(dragging, selecting) {
+        if (dragging && !selecting) {
             following = false
         }
     }
 
-    LaunchedEffect(activeIndex, following, dragging) {
-        if (following && !dragging && displayLines.isNotEmpty()) {
+    val initialSelection = remember(selecting) { shareSelection?.first }
+    LaunchedEffect(initialSelection) {
+        if (initialSelection != null) {
+            following = true
+            val index = vocalIndices.indexOf(initialSelection)
+            if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                listState.scrollToItem(index)
+            }
+        }
+    }
+
+    LaunchedEffect(activeIndex, following, dragging, selecting) {
+        if (!selecting && following && !dragging && displayLines.isNotEmpty()) {
             listState.animateScrollToItem(
                 activeIndex.coerceAtLeast(0)
             )
@@ -868,7 +1268,7 @@ internal fun SyncedLyrics(
 
                     // Fade the edges without covering
                     // the artwork-derived background.
-                    drawRect(
+                    if (!selecting) drawRect(
                         brush = Brush.verticalGradient(
                             0f to Color.Transparent,
                             0.13f to Color.Black,
@@ -879,17 +1279,28 @@ internal fun SyncedLyrics(
                     )
                 },
             contentPadding = PaddingValues(
-                top = viewportHeight * 0.24f,
-                bottom = viewportHeight * 0.76f
+                top = if (selecting) 12.dp else viewportHeight * 0.24f,
+                bottom = if (selecting) 20.dp else viewportHeight * 0.76f
             ),
             verticalArrangement =
-                Arrangement.spacedBy(26.dp)
+                Arrangement.spacedBy(if (selecting) 8.dp else 26.dp)
         ) {
             itemsIndexed(
                 items = displayLines,
                 key = { index, _ -> index }
             ) { index, line ->
 
+                if (selecting) {
+                    if (line.text.isNotBlank()) {
+                        val vocalIndex = vocalIndices[index]
+                        SelectableShareLyric(
+                            line = line.text,
+                            selected = vocalIndex in requireNotNull(shareSelection),
+                            onClick = { onSelectLine(vocalIndex) }
+                        )
+                    }
+                    return@itemsIndexed
+                }
                 val active = index == activeIndex
                 val distance = abs(index - activeIndex)
 
@@ -1026,7 +1437,8 @@ internal fun SyncedLyrics(
                         )
                         Box(Modifier.align(Alignment.TopEnd).size(34.dp)) {
                             RexyAnimatedPopup(menu, panelTint) {
-                                RexyPopupItem("Save moment", onClick = { moment?.let(onSaveMoment) })
+                                RexyPopupItem("Save moment", divider = onShare != null, onClick = { moment?.let(onSaveMoment) })
+                                if (onShare != null) RexyPopupItem("Share lyrics", enabled = shareEnabled) { onShare(vocalIndices[index]) }
                             }
                         }
                     }
@@ -1035,7 +1447,7 @@ internal fun SyncedLyrics(
         }
 
         AnimatedVisibility(
-            visible = !following,
+            visible = !following && !selecting,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(bottom = 8.dp, end = 4.dp),

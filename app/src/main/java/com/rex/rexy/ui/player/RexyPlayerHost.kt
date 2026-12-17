@@ -1,5 +1,7 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.RexyColors
+
 import com.rex.rexy.ui.navigation.RexyBottomChrome
 import com.rex.rexy.R
 import com.rex.rexy.ui.theme.RexyIndication
@@ -7,25 +9,18 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.rotate
 import androidx.compose.material3.Icon
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.layout.Arrangement
@@ -54,11 +49,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,10 +71,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,10 +89,13 @@ import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.playback.PlaybackUiState
 import com.rex.rexy.playback.RexySleepTimer
+import com.rex.rexy.playback.RexyManualFade
+import com.rex.rexy.playback.nextHoldFadesIn
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.rex.rexy.ui.components.LocalSongArtwork
 import com.rex.rexy.ui.theme.RexyFontFamily
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -106,6 +106,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import kotlin.math.roundToInt
 
 @Composable
@@ -120,13 +121,18 @@ fun RexyPlayerHost(
     onSeek: (Long) -> Unit,
     onReliveMoment: (LocalSong, Long) -> Unit,
     readLyricPosition: (LocalSong) -> Long?,
-    onSkipPrevious: () -> Unit,
-    onSkipNext: () -> Unit,
-    onQueueTrackSelected: (Int) -> Unit,
+    onSkipPrevious: () -> Int?,
+    onSkipNext: () -> Int?,
+    onQueueTrackSelected: (Int) -> Boolean,
     onQueueTrackMoved: (Int, Int) -> Boolean,
     onDetailedProgressChanged: (Boolean) -> Unit,
     bottomBarVisible: Boolean = true,
+    miniPlayerOffset: () -> Dp = { RexyBottomChrome.miniPlayerOffset(bottomBarVisible) },
+    interactive: Boolean = true,
     onTagsSaved: (LocalSong) -> Unit = {},
+    onFadePlayback: (() -> Unit)? = null,
+    onFadeHoldStart: (() -> Long?)? = null,
+    onFadeHoldEnd: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val song = librarySong ?: state.song ?: return
@@ -157,6 +163,9 @@ fun RexyPlayerHost(
     var expansionJob by remember { mutableStateOf<Job?>(null) }
     var isExpansionDragging by remember { mutableStateOf(false) }
 
+    val fadePhase by remember {
+        RexyManualFade.state.map { it.phase }.distinctUntilChanged()
+    }.collectAsState(initial = RexyManualFade.state.value.phase)
     val sleepTimer by RexySleepTimer.state.collectAsState()
     var showSleepTimer by remember { mutableStateOf(false) }
     var sleepTimerButtonBounds by remember { mutableStateOf<Rect?>(null) }
@@ -174,105 +183,55 @@ fun RexyPlayerHost(
         mutableStateOf(false)
     }
 
-    var lyricsDragProgress by remember {
-        mutableStateOf<Float?>(null)
-    }
-
-    var lyricsReleaseVelocity by remember {
-        mutableFloatStateOf(0f)
-    }
-
-    var lyricsSettleRequest by remember {
-        mutableIntStateOf(0)
-    }
-
-    val lyricsAnimation = remember {
-        Animatable(if (showLyrics) 1f else 0f).apply {
-            updateBounds(0f, 1f)
-        }
-    }
-
-    val animatedLyricsProgress by remember {
-        derivedStateOf {
-            lyricsDragProgress ?: lyricsAnimation.value
-        }
-    }
-
-    LaunchedEffect(showLyrics, lyricsSettleRequest) {
-        val releasedAt = lyricsDragProgress
-        val target = if (showLyrics) 1f else 0f
-
-        if (!showLyrics && expansion == 0f) {
-            lyricsDragProgress = null
-            lyricsAnimation.snapTo(0f)
-        } else if (releasedAt != null) {
-            lyricsAnimation.snapTo(releasedAt)
-            lyricsDragProgress = null
-
-            lyricsAnimation.animateTo(
-                targetValue = target,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 200f
-                ),
-                initialVelocity = lyricsReleaseVelocity
-            )
-        } else {
-            lyricsAnimation.animateTo(
-                targetValue = target,
-                animationSpec = tween(durationMillis = 300)
-            )
-        }
-    }
-
     val scope = rememberCoroutineScope()
+    var renderedLyrics by remember { mutableFloatStateOf(if (showLyrics) 1f else 0f) }
+    var lyricsVelocity by remember { mutableFloatStateOf(0f) }
+    var lyricsJob by remember { mutableStateOf<Job?>(null) }
+    var isLyricsDragging by remember { mutableStateOf(false) }
+
+    fun animateLyrics(open: Boolean, releaseVelocity: Float? = null) {
+        val wasInMotion = lyricsJob?.isActive == true
+        lyricsJob?.cancel()
+        isLyricsDragging = false
+        showLyrics = open
+        val endpoint = if (open) 1f else 0f
+        val springSettle = releaseVelocity != null || wasInMotion
+        lyricsJob = scope.launch {
+            if (renderedLyrics != endpoint) {
+                animate(
+                    initialValue = renderedLyrics,
+                    targetValue = endpoint,
+                    initialVelocity = releaseVelocity ?: lyricsVelocity,
+                    animationSpec = if (springSettle) {
+                        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 200f)
+                    } else tween(300)
+                ) { value, speed ->
+                    renderedLyrics = value.coerceIn(0f, 1f)
+                    lyricsVelocity = if (value == renderedLyrics) speed else 0f
+                }
+            }
+            renderedLyrics = endpoint
+            lyricsVelocity = 0f
+        }
+    }
 
     val haptic = LocalHapticFeedback.current
 
-    var artworkDrag by remember {
-        mutableFloatStateOf(0f)
-    }
+    val trackMotion = remember(scope) { PlayerTrackMotion(song, scope) }
+    var fingerX by remember { mutableFloatStateOf(0f) }
 
-    var artworkSettle by remember { mutableStateOf<Job?>(null) }
-
-    // +1: next track enters from right. -1: previous enters from left.
-    var trackDirection by remember { mutableIntStateOf(1) }
-
-    LaunchedEffect(song.uri) {
-        delay(320L)
-        trackDirection = 1 // Automatic track changes normally move forward.
-    }
-
-    var horizontalDrag by remember {
-        mutableFloatStateOf(0f)
-    }
-
-    var fingerX by remember {
-        mutableFloatStateOf(0f)
-    }
-
-    var horizontalSettle by remember { mutableStateOf<Job?>(null) }
-
-    fun settleTrackSwipe(full: Boolean, velocity: Float, limit: Float) {
-        val offset = if (full) artworkDrag else horizontalDrag
-        val speedLimit = limit * 8f
-        val job = scope.launch {
-            if (offset != 0f) {
-                animate(
-                    initialValue = offset,
-                    targetValue = 0f,
-                    initialVelocity = velocity.coerceIn(-speedLimit, speedLimit),
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    )
-                ) { value, _ ->
-                    val rendered = value.coerceIn(-limit, limit)
-                    if (full) artworkDrag = rendered else horizontalDrag = rendered
-                }
-            }
+    fun skipTrack(direction: Int, fromArtwork: Boolean = false) {
+        if (direction > 0 && !state.hasNext || direction < 0 && !state.hasPrevious) {
+            trackMotion.returnToCenter()
+            return
         }
-        if (full) artworkSettle = job else horizontalSettle = job
+        val destination = if (direction > 0) onSkipNext() else onSkipPrevious()
+        if (destination == null) {
+            trackMotion.returnToCenter()
+        } else {
+            trackMotion.expectTrack(destination, direction)
+            if (fromArtwork) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
     }
 
     // Keep fast progress during expansion, collapse, and the lyrics view.
@@ -286,7 +245,7 @@ fun RexyPlayerHost(
         onDispose { onDetailedProgressChanged(false) }
     }
 
-    val lyricsProgress = animatedLyricsProgress * expansion
+    val lyricsProgress = renderedLyrics * expansion
 
     // One shared transition for the player and queue.
     var queueProgress by remember { mutableFloatStateOf(if (showQueue) 1f else 0f) }
@@ -295,11 +254,16 @@ fun RexyPlayerHost(
     var queueButtonBounds by remember { mutableStateOf<Rect?>(null) }
 
     val queueActive = showQueue || queueProgress > 0f
+    fun canUseExpandedControls() = PlayerGesturePolicy.expandedControlsEnabled(
+        expanded, expansion, isExpansionDragging, !interactive || showQueue || queueProgress > 0f || showSleepTimer
+    )
+    val expandedControlsEnabled = canUseExpandedControls()
+    val lyricsInteractive = expandedControlsEnabled && showLyrics && !isLyricsDragging && renderedLyrics >= 0.98f
     val queueProgressProvider = remember { { queueProgress } }
     val visiblePlayerDetail = 1f - queueProgress
 
     fun animateQueue(open: Boolean, velocity: Float = queueVelocity) {
-        if (open) showLyrics = false
+        if (open && (showLyrics || isLyricsDragging || renderedLyrics > 0f)) animateLyrics(false)
         queueMotionJob?.cancel()
         showQueue = open
         val endpoint = if (open) 1f else 0f
@@ -350,7 +314,10 @@ fun RexyPlayerHost(
         isExpansionDragging = false
         if (!target) {
             showSleepTimer = false
+            queueMotionJob?.cancel()
             showQueue = false
+            queueProgress = 0f
+            queueVelocity = 0f
         }
         expanded = target
         val endpoint = if (target) 1f else 0f
@@ -370,7 +337,13 @@ fun RexyPlayerHost(
             expansion = endpoint
             expansionVelocity = 0f
             // Keep lyrics attached to the artwork if a collapse is interrupted.
-            if (!target) showLyrics = false
+            if (!target) {
+                lyricsJob?.cancel()
+                isLyricsDragging = false
+                showLyrics = false
+                renderedLyrics = 0f
+                lyricsVelocity = 0f
+            }
         }
     }
 
@@ -380,11 +353,16 @@ fun RexyPlayerHost(
         }
     }
 
-    BackHandler(enabled = expanded && !showSleepTimer) {
-        when {
-            queueActive -> animateQueue(false)
-            showLyrics -> showLyrics = false
-            else -> animateExpansion(false)
+    fun currentBackAction() = PlayerGesturePolicy.backAction(
+        expanded, isExpansionDragging, expansion, showQueue, queueProgress,
+        showLyrics, isLyricsDragging, renderedLyrics
+    )
+    BackHandler(enabled = interactive && currentBackAction() != null && !showSleepTimer) {
+        when (currentBackAction()) {
+            PlayerBackAction.CloseQueue -> animateQueue(false)
+            PlayerBackAction.CloseLyrics -> animateLyrics(false)
+            PlayerBackAction.Collapse -> animateExpansion(false)
+            PlayerBackAction.Wait, null -> Unit
         }
     }
 
@@ -425,7 +403,11 @@ fun RexyPlayerHost(
         }
 
         val trackTravelPx = with(density) {
-            lerpDp(18.dp, 56.dp, expansion).roundToPx()
+            lerpDp(12.dp, 56.dp, expansion * (1f - lyricsProgress) * visiblePlayerDetail).roundToPx()
+        }
+
+        LaunchedEffect(song, state.currentIndex) {
+            trackMotion.show(song, state.currentIndex, trackTravelPx.toFloat())
         }
 
         // Mini-player and full player share one surface.
@@ -443,14 +425,7 @@ fun RexyPlayerHost(
             expansion
         )
 
-        val miniBottom by animateDpAsState(
-            targetValue = bottomInset + RexyBottomChrome.miniPlayerOffset(bottomBarVisible),
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            ),
-            label = "Mini player bottom placement"
-        )
+        val miniBottom = bottomInset + miniPlayerOffset()
         val playerBottom = lerpDp(miniBottom, 0.dp, expansion)
 
         val cornerRadius = lerpDp(
@@ -469,6 +444,9 @@ fun RexyPlayerHost(
             .coerceAtLeast(96.dp)
 
         val fullArtworkTop = topInset + 62.dp
+        val lyricsArtworkX = 28.dp
+        val lyricsArtworkTop = topInset + 50.dp
+        val lyricsArtworkSize = 56.dp
         val fullTitleTop =
             fullArtworkTop + fullArtworkSize + 24.dp
 
@@ -487,12 +465,16 @@ fun RexyPlayerHost(
             val artworkLeft = (width - artworkSize) / 2f
             val artworkTop = fullArtworkTop.toPx()
             PlayerGestureConfig(
-                queueActive = queueActive || showSleepTimer,
+                queueActive = !interactive || queueActive || showSleepTimer,
                 expanded = expanded,
                 lyricsOpen = showLyrics,
                 songIdentity = song.uri.toString(),
                 artworkBounds = Rect(artworkLeft, artworkTop,
                     artworkLeft + artworkSize, artworkTop + artworkSize),
+                lyricsArtworkBounds = Rect(
+                    lyricsArtworkX.toPx(), lyricsArtworkTop.toPx(),
+                    (lyricsArtworkX + lyricsArtworkSize).toPx(), (lyricsArtworkTop + lyricsArtworkSize).toPx()
+                ),
                 grabberBounds = Rect(width / 2f - 52.dp.toPx(), inset,
                     width / 2f + 52.dp.toPx(), inset + 43.dp.toPx()),
                 expansionTravel = dragDistancePx,
@@ -510,15 +492,14 @@ fun RexyPlayerHost(
                 .padding(bottom = playerBottom)
                 .width(playerWidth)
                 .height(playerHeight)
+                .hideFromAccessibilityUnless(interactive)
                 .playerGestures(
                     config = gestureConfig,
                     callbacks = PlayerGestureCallbacks(
                         expansionInMotion = { expansion < 1f && expansionJob?.isActive == true },
-                        readyForExpandedGesture = {
-                            expansion >= 0.98f &&
-                                    (if (showLyrics) animatedLyricsProgress >= 0.98f
-                                    else animatedLyricsProgress <= 0.02f)
-                        },
+                        readyForExpandedGesture = { expansion >= 0.98f },
+                        lyricsInMotion = { lyricsJob?.isActive == true },
+                        renderedLyricsProgress = { renderedLyrics },
                         onExpansionStart = {
                             expansionJob?.cancel()
                             expansionVelocity = 0f
@@ -531,48 +512,36 @@ fun RexyPlayerHost(
                                 animateExpansion(if (completed) target else expanded, velocity)
                             }
                         },
+                        trackArtworkOffset = { trackMotion.artworkOffset },
                         onTrackStart = { full, x ->
-                            if (full) {
-                                artworkSettle?.cancel()
-                                artworkDrag
-                            } else {
-                                horizontalSettle?.cancel()
-                                fingerX = x
-                                horizontalDrag
-                            }
+                            if (!full) fingerX = x
+                            trackMotion.grab(full)
                         },
                         onTrackChange = { full, distance, x ->
-                            if (full) {
-                                artworkDrag = distance
-                            } else {
-                                horizontalDrag = distance
-                                fingerX = x
-                            }
+                            if (!full) fingerX = x
+                            trackMotion.drag(full, distance)
                         },
                         onTrackEnd = { full, direction, velocity ->
-                            settleTrackSwipe(full, velocity, maxHorizontalDragPx)
-                            when (direction) {
-                                PlayerTrackDirection.Next -> if (state.hasNext) {
-                                    trackDirection = 1
-                                    if (full) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSkipNext()
+                            if (trackMotion.release(full, velocity, maxHorizontalDragPx)) {
+                                when (direction) {
+                                    PlayerTrackDirection.Next -> skipTrack(1, fromArtwork = full)
+                                    PlayerTrackDirection.Previous -> skipTrack(-1, fromArtwork = full)
+                                    null -> trackMotion.returnToCenter()
                                 }
-                                PlayerTrackDirection.Previous -> if (state.hasPrevious) {
-                                    trackDirection = -1
-                                    if (full) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSkipPrevious()
-                                }
-                                null -> Unit
                             }
-                            Unit
                         },
-                        onLyricsStart = { lyricsDragProgress = it },
-                        onLyricsChange = { lyricsDragProgress = it },
+                        onLyricsStart = {
+                            lyricsJob?.cancel()
+                            lyricsVelocity = 0f
+                            isLyricsDragging = true
+                            renderedLyrics
+                        },
+                        onLyricsChange = { if (isLyricsDragging) renderedLyrics = it },
                         onLyricsEnd = { open, velocity ->
-                            lyricsReleaseVelocity = velocity
-                            if (open) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showLyrics = open
-                            lyricsSettleRequest++
+                            if (isLyricsDragging) {
+                                if (open && !showLyrics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                animateLyrics(open, velocity)
+                            }
                         }
                     )
                 ),
@@ -599,7 +568,7 @@ fun RexyPlayerHost(
                     .fillMaxSize()
                     .indication(miniPlayerInteraction, RexyIndication)
                     .clickable(
-                        enabled = !expanded,
+                        enabled = interactive && !expanded,
                         interactionSource = miniPlayerInteraction,
                         indication = null
                     ) {
@@ -617,7 +586,7 @@ fun RexyPlayerHost(
                     modifier = Modifier
                         .fillMaxSize()
                         .drawBehind {
-                            val swipeGlowStrength = (abs(horizontalDrag) / maxHorizontalDragPx).coerceIn(0f, 1f)
+                            val swipeGlowStrength = (abs(trackMotion.compactPull) / maxHorizontalDragPx).coerceIn(0f, 1f)
                             if (swipeGlowStrength > 0f) {
                                 drawRect(
                                     brush = Brush.radialGradient(
@@ -639,7 +608,7 @@ fun RexyPlayerHost(
                 val artworkSize = lerpDp(
                     lerpDp(
                         lerpDp(44.dp, fullArtworkSize, expansion),
-                        56.dp,
+                        lyricsArtworkSize,
                         lyricsProgress
                     ),
                     48.dp,
@@ -653,7 +622,7 @@ fun RexyPlayerHost(
                             (screenWidth - fullArtworkSize) / 2,
                             expansion
                         ),
-                        28.dp,
+                        lyricsArtworkX,
                         lyricsProgress
                     ),
                     24.dp,
@@ -663,7 +632,7 @@ fun RexyPlayerHost(
                 val artworkY = lerpDp(
                     lerpDp(
                         lerpDp(12.dp, fullArtworkTop, expansion),
-                        topInset + 50.dp,
+                        lyricsArtworkTop,
                         lyricsProgress
                     ),
                     topInset + 36.dp,
@@ -703,24 +672,19 @@ fun RexyPlayerHost(
                         .offset(x = artworkX, y = artworkY)
                         .size(artworkSize)
                         .then(
-                            if (
-                                expanded &&
-                                showLyrics &&
-                                !queueActive
-                            ) {
+                            if (expandedControlsEnabled && showLyrics) {
                                 Modifier
                                     .semantics {
                                         contentDescription = "Close lyrics"
                                     }
                                     .clickable(
                                         interactionSource = null,
-                                        indication = null
+                                        indication = RexyIndication
                                     ) {
-                                        haptic.performHapticFeedback(
-                                            HapticFeedbackType.TextHandleMove
-                                        )
-
-                                        showLyrics = false
+                                        if (canUseExpandedControls() && showLyrics) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            animateLyrics(false)
+                                        }
                                     }
                             } else {
                                 Modifier
@@ -761,50 +725,36 @@ fun RexyPlayerHost(
                                 artworkSize.toPx() *
                                         (1f - artworkScale) / 2f
 
-                            translationX =
-                                horizontalDrag * 0.10f +
-                                        artworkDrag * 0.55f +
-                                        centerCorrection
-
+                            translationX = centerCorrection
                             translationY = centerCorrection
-
                             scaleX = visualScale
                             scaleY = visualScale
-
-                            shape = artworkShape
-                            clip = true
-
-                            shadowElevation = 18.dp.toPx()
-                            ambientShadowColor =
-                                Color.Black.copy(alpha = 0.42f)
-                            spotShadowColor =
-                                Color.Black.copy(alpha = 0.56f)
                         }
                 ) {
-                    AnimatedContent(
-                        targetState = song,
-                        contentKey = { it.uri },
-                        transitionSpec = {
-                            trackSlide(
-                                trackDirection,
-                                (trackTravelPx / artworkGeometryScale).roundToInt()
-                            )
-                        },
+                    TrackLayers(
+                        layers = trackMotion.layers,
+                        song = song,
                         modifier = Modifier.fillMaxSize(),
-                        label = "Track artwork transition"
+                        layerModifier = { layer ->
+                            Modifier.fillMaxSize().graphicsLayer {
+                                translationX = layer.position / (artworkGeometryScale * artworkScale)
+                                alpha = layer.opacity
+                                shape = artworkShape
+                                clip = true
+                                // The floating player owns the compact shadow. A full cover can lift above its surface.
+                                shadowElevation = 18.dp.toPx() * expansion * (1f - lyricsProgress) * visiblePlayerDetail
+                                ambientShadowColor = Color.Black.copy(alpha = 0.42f)
+                                spotShadowColor = Color.Black.copy(alpha = 0.56f)
+                            }
+                        }
                     ) { displayedSong ->
                         LocalSongArtwork(
                             song = displayedSong,
-                            iconSize = lerpDp(23.dp, 72.dp, expansion) /
-                                    artworkGeometryScale,
+                            iconSize = lerpDp(23.dp, 72.dp, expansion) / artworkGeometryScale,
                             modifier = Modifier.fillMaxSize(),
                             animateArtwork = false,
                             requestPixels = with(density) {
-                                val target = if (expanded || isExpansionDragging || expansion > 0f) {
-                                    fullArtworkSize
-                                } else {
-                                    44.dp
-                                }
+                                val target = if (expanded || isExpansionDragging || expansion > 0f) fullArtworkSize else 44.dp
                                 target.roundToPx()
                             }
                         )
@@ -841,12 +791,9 @@ fun RexyPlayerHost(
                             visiblePlayerDetail *
                             (1f - lyricsProgress * 0.55f)
 
-                AnimatedContent(
-                    targetState = song,
-                    contentKey = { it.uri },
-                    transitionSpec = {
-                        trackSlide(trackDirection, trackTravelPx)
-                    },
+                TrackLayers(
+                    layers = trackMotion.layers,
+                    song = song,
                     modifier = Modifier
                         .offset(x = titleX, y = titleY)
                         .width(
@@ -856,10 +803,6 @@ fun RexyPlayerHost(
                                 lyricsProgress
                             )
                         )
-                        .graphicsLayer {
-                            translationX = horizontalDrag * 0.10f
-                        },
-                    label = "Track title transition"
                 ) { displayedSong ->
                     Column(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -907,13 +850,13 @@ fun RexyPlayerHost(
                 RexyFavoriteButton(
                     isFavorite = isFavorite,
                     onToggle = { FavoritesStore.toggle(context, song) },
-                    enabled = expansion >= 0.98f &&
-                            !queueActive &&
+                    enabled = expandedControlsEnabled &&
                             !showLyrics &&
                             lyricsProgress < 0.01f,
                     modifier = Modifier
                         .offset(x = screenWidth - 76.dp, y = fullTitleTop + 2.dp)
                         .size(48.dp)
+                        .hideFromAccessibilityUnless(expandedControlsEnabled && favoriteAlpha > 0f)
                         .graphicsLayer { alpha = favoriteAlpha }
                 )
 
@@ -945,6 +888,14 @@ fun RexyPlayerHost(
                             )
                             .width(screenWidth - 56.dp)
                             .height(lyricsHeight)
+                            .hideFromAccessibilityUnless(lyricsInteractive)
+                            .then(
+                                if (lyricsInteractive) Modifier else Modifier.pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).consume()
+                                    }
+                                }
+                            )
                             .graphicsLayer {
                                 alpha = lyricsProgress
                                 clip = true
@@ -981,12 +932,18 @@ fun RexyPlayerHost(
 
                 RexyTransportButton(
                     onClick = onTogglePlayback,
+                    onLongClick = onFadePlayback,
+                    onLongClickLabel = if (fadePhase.nextHoldFadesIn(state.isPlaying)) "Fade in" else "Fade out",
+                    onHoldStart = onFadeHoldStart,
+                    onHoldEnd = onFadeHoldEnd,
+                    enabled = interactive,
                     modifier = Modifier
                         .offset(x = buttonX, y = buttonY)
                         .size(buttonSize)
+                        .semantics { contentDescription = if (state.isPlaying) "Pause" else "Play" }
                         .background(
                             colors.onSurface.copy(
-                                alpha = expansion * 0.12f * visiblePlayerDetail
+                                alpha = expansion * (if (colors.background == RexyColors.LightBackground) 0.16f else 0.12f) * visiblePlayerDetail
                             ),
                             CircleShape
                         )
@@ -1011,17 +968,15 @@ fun RexyPlayerHost(
                 if (expansion > 0f) {
                     RexySkipButton(
                         isNext = false,
-                        enabled = expansion >= 0.98f && !queueActive && state.hasPrevious,
-                        onClick = {
-                            trackDirection = -1
-                            onSkipPrevious()
-                        },
+                        enabled = expandedControlsEnabled && state.hasPrevious,
+                        onClick = { skipTrack(-1) },
                         modifier = Modifier
                             .offset(
                                 x = (screenWidth - 48.dp) / 2 - 83.dp,
                                 y = fullButtonTop + 8.dp
                             )
                             .size(48.dp)
+                            .hideFromAccessibilityUnless(expandedControlsEnabled)
                             .graphicsLayer {
                                 alpha = skipAlpha
                             }
@@ -1029,17 +984,15 @@ fun RexyPlayerHost(
 
                     RexySkipButton(
                         isNext = true,
-                        enabled = expansion >= 0.98f && !queueActive && state.hasNext,
-                        onClick = {
-                            trackDirection = 1
-                            onSkipNext()
-                        },
+                        enabled = expandedControlsEnabled && state.hasNext,
+                        onClick = { skipTrack(1) },
                         modifier = Modifier
                             .offset(
                                 x = (screenWidth - 48.dp) / 2 + 83.dp,
                                 y = fullButtonTop + 8.dp
                             )
                             .size(48.dp)
+                            .hideFromAccessibilityUnless(expandedControlsEnabled)
                             .graphicsLayer {
                                 alpha = skipAlpha
                             }
@@ -1066,22 +1019,23 @@ fun RexyPlayerHost(
 
                 key(song.uri) {
                     RexySeekBar(
-                    playbackPosition = playbackPosition,
-                    durationMs = state.durationMs,
-                    expansion = expansion * visiblePlayerDetail,
-                    onSeek = onSeek,
-                    onScrubPreview = { previewPositionMs = it },
-                    modifier = Modifier
-                        .offset(
-                            x = progressX,
-                            y = progressY - lerpDp(
-                                0.dp,
-                                18.dp,
-                                expansion
+                        playbackPosition = playbackPosition,
+                        durationMs = state.durationMs,
+                        expansion = expansion * visiblePlayerDetail,
+                        enabled = expandedControlsEnabled,
+                        onSeek = onSeek,
+                        onScrubPreview = { previewPositionMs = it },
+                        modifier = Modifier
+                            .offset(
+                                x = progressX,
+                                y = progressY - lerpDp(
+                                    0.dp,
+                                    18.dp,
+                                    expansion
+                                )
                             )
-                        )
-                        .width(progressWidth)
-                        .graphicsLayer { alpha = seekBarAlpha }
+                            .width(progressWidth)
+                            .graphicsLayer { alpha = seekBarAlpha }
                     )
                 }
 
@@ -1097,6 +1051,7 @@ fun RexyPlayerHost(
                                 y = fullProgressTop + 12.dp
                             )
                             .width(screenWidth - 56.dp)
+                            .hideFromAccessibilityUnless(detailsAlpha > 0f && !queueActive && !showSleepTimer)
                             .graphicsLayer {
                                 alpha = detailsAlpha
                             },
@@ -1125,7 +1080,7 @@ fun RexyPlayerHost(
                             }
                             .clip(RoundedCornerShape(50))
                             .background(
-                                colors.onSurfaceVariant.copy(alpha = 0.65f)
+                                colors.onSurfaceVariant.copy(alpha = if (colors.background == RexyColors.LightBackground) 0.88f else 0.65f)
                             )
                     )
 
@@ -1135,19 +1090,17 @@ fun RexyPlayerHost(
                     ((expansion - 0.86f) / 0.14f)
                         .coerceIn(0f, 1f) * visiblePlayerDetail
 
-                val utilitiesInteractive =
-                    expanded && expansion >= 0.98f && !queueActive
-
                 // Prepare controls before they become visible.
                 if (expanded || expansion > 0f) {
                     RexyVolumeControl(
-                        enabled = utilitiesInteractive,
+                        enabled = expandedControlsEnabled,
                         modifier = Modifier
                             .offset(
                                 x = 28.dp,
                                 y = fullButtonTop + 68.dp
                             )
                             .width(screenWidth - 56.dp)
+                            .hideFromAccessibilityUnless(expandedControlsEnabled)
                             .graphicsLayer {
                                 alpha = utilityAlpha
                             }
@@ -1160,15 +1113,16 @@ fun RexyPlayerHost(
                             .align(Alignment.BottomCenter)
                             .padding(bottom = bottomInset + 28.dp)
                             .width(screenWidth - 96.dp)
+                            .hideFromAccessibilityUnless(expandedControlsEnabled)
                             .graphicsLayer { alpha = utilityAlpha },
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
                             onClick = {
-                                showLyrics = !showLyrics
+                                if (canUseExpandedControls()) animateLyrics(!showLyrics)
                             },
-                            enabled = utilitiesInteractive,
+                            enabled = expandedControlsEnabled,
                             modifier = Modifier
                                 .size(44.dp)
                                 .background(
@@ -1195,9 +1149,9 @@ fun RexyPlayerHost(
 
                         IconButton(
                             onClick = {
-                                if (sleepTimerButtonBounds != null) showSleepTimer = true
+                                if (canUseExpandedControls() && sleepTimerButtonBounds != null) showSleepTimer = true
                             },
-                            enabled = !showSleepTimer && !queueActive && sleepTimer.available,
+                            enabled = expandedControlsEnabled && sleepTimer.available,
                             modifier = Modifier
                                 .size(44.dp)
                                 .onGloballyPositioned { sleepTimerButtonBounds = it.boundsInRoot() }
@@ -1222,9 +1176,9 @@ fun RexyPlayerHost(
 
                         IconButton(
                             onClick = {
-                                if (queueButtonBounds != null) animateQueue(true)
+                                if (canUseExpandedControls() && queueButtonBounds != null) animateQueue(true)
                             },
-                            enabled = !queueActive,
+                            enabled = expandedControlsEnabled,
                             modifier = Modifier
                                 .size(44.dp)
                                 .onGloballyPositioned { queueButtonBounds = it.boundsInRoot() }
@@ -1251,7 +1205,7 @@ fun RexyPlayerHost(
                     }
                 }
 
-                if (expanded && expansion >= 0.98f && !showLyrics && lyricsProgress < 0.01f && !queueActive) {
+                if (expandedControlsEnabled && !showLyrics && lyricsProgress < 0.01f) {
                     val headerButtonInset = 16.dp
                     RexyCircularPlayerButton(
                         description = "Collapse player",
@@ -1316,10 +1270,8 @@ fun RexyPlayerHost(
                             if (showQueue) animateQueue(open, velocity)
                         },
                         onTrackSelected = { index ->
-                            if (index != state.currentIndex) {
-                                trackDirection =
-                                    if (index < state.currentIndex) -1 else 1
-                                onQueueTrackSelected(index)
+                            if (index != state.currentIndex && onQueueTrackSelected(index)) {
+                                trackMotion.expectTrack(index, if (index < state.currentIndex) -1 else 1)
                             }
                         }
                     )
@@ -1365,16 +1317,29 @@ fun RexyPlayerHost(
 
 }
 
-// Same direction and timing for album art and song metadata.
-private fun trackSlide(direction: Int, distancePx: Int): ContentTransform {
-    return (slideInHorizontally(
-        animationSpec = tween(260),
-        initialOffsetX = { direction * distancePx }
-    ) + fadeIn(animationSpec = tween(240))) togetherWith
-            (slideOutHorizontally(
-                animationSpec = tween(230),
-                targetOffsetX = { -direction * distancePx }
-            ) + fadeOut(animationSpec = tween(190)))
+private fun Modifier.hideFromAccessibilityUnless(visible: Boolean): Modifier =
+    if (visible) this else clearAndSetSemantics { hideFromAccessibility() }
+
+@Composable
+private fun TrackLayers(
+    layers: List<TrackLayer>,
+    song: LocalSong,
+    modifier: Modifier = Modifier,
+    layerModifier: (TrackLayer) -> Modifier = { layer -> Modifier.graphicsLayer { alpha = layer.opacity } },
+    content: @Composable (LocalSong) -> Unit
+) {
+    Box(modifier) {
+        layers.forEach { layer ->
+            key(layer.song.uri) {
+                val current = layer.song.uri == song.uri
+                Box(
+                    layerModifier(layer).hideFromAccessibilityUnless(current)
+                ) {
+                    content(if (current) song else layer.song)
+                }
+            }
+        }
+    }
 }
 
 internal fun formatPlaybackTime(durationMs: Long): String {

@@ -33,6 +33,7 @@ android {
     }
 
     testBuildType = "instrumented"
+    sourceSets.getByName("androidTest").assets.directories.add("schemas")
 
     buildTypes {
         create("instrumented") {
