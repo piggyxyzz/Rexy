@@ -4,7 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 
-/** Called only by artwork workers. All mutations are serialized for this process. */
+/** Called only by artwork workers. Cache bookkeeping and publication are serialized. */
 internal class ArtworkDiskCache(
     private val directory: File,
     private val limitBytes: Long,
@@ -14,6 +14,7 @@ internal class ArtworkDiskCache(
     private val entries = LinkedHashMap<String, Long>(16, 0.75f, true)
     private var initialized = false
     private var bytes = 0L
+    private var generation = 0L
 
     @Synchronized
     fun <T : Any> read(key: String, decode: (File) -> T?): T? {
@@ -25,17 +26,24 @@ internal class ArtworkDiskCache(
         return result
     }
 
-    @Synchronized
-    fun write(key: String, writer: (OutputStream) -> Boolean) {
-        initialize()
-        if (!directory.isDirectory && !directory.mkdirs()) return
+    fun write(key: String, isCurrent: () -> Boolean = { true }, writer: (OutputStream) -> Boolean) {
+        val writeGeneration = synchronized(this) {
+            initialize()
+            if (!isCurrent()) return
+            if (!directory.isDirectory && !directory.mkdirs()) return
+            generation
+        }
+        // Encoding may take several frames. Readers only need the lock for a completed entry.
         val temp = File.createTempFile("artwork-", ".tmp", directory)
         try {
             val written = temp.outputStream().buffered().use(writer)
             val length = temp.length()
-            if (!written || length > limitBytes || !temp.renameTo(File(directory, key))) return
-            bytes += length - (entries.put(key, length) ?: 0L)
-            trim()
+            if (!written || length > limitBytes) return
+            synchronized(this) {
+                if (writeGeneration != generation || !isCurrent() || !temp.renameTo(File(directory, key))) return
+                bytes += length - (entries.put(key, length) ?: 0L)
+                trim()
+            }
         } finally {
             temp.delete()
         }
@@ -52,6 +60,7 @@ internal class ArtworkDiskCache(
     @Synchronized
     fun clear() {
         initialize()
+        generation++
         for (key in entries.keys.toList()) remove(key)
     }
 

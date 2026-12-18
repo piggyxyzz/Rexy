@@ -13,6 +13,10 @@ import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertTrue
 
 class ArtworkCacheTest {
     @get:Rule val folder = TemporaryFolder()
@@ -41,6 +45,38 @@ class ArtworkCacheTest {
         assertEquals(4L, reopened.sizeBytes())
         reopened.write("partial") { it.write(1); false }
         assertNull(reopened.read("partial") { it.length() })
+    }
+
+    @Test fun readsCanPassAnEncoderAndClearingRejectsItsPendingFile() {
+        val directory = folder.newFolder()
+        val cache = ArtworkDiskCache(directory, limitBytes = 16)
+        cache.write("existing") { it.write(1); true }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            val pending = workers.submit {
+                cache.write("pending") {
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    it.write(2)
+                    true
+                }
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val cleared = workers.submit {
+                assertEquals(1L, cache.read("existing") { it.length() })
+                cache.clear()
+            }
+            cleared.get(2, TimeUnit.SECONDS)
+            release.countDown()
+            pending.get(5, TimeUnit.SECONDS)
+            assertEquals(0L, cache.sizeBytes())
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            release.countDown()
+            workers.shutdownNow()
+        }
     }
 
     @Test fun lastConsumerCancelsObsoleteWork() = runBlocking<Unit> {

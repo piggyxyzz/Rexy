@@ -313,15 +313,12 @@ object LocalArtworkReader {
     }
 
     private fun writeThumbnail(storage: ArtworkDiskCache, request: Request, stem: String, bitmap: Bitmap) {
-        synchronized(diskWriteLock) {
-            if (request.cacheEpoch != cacheEpoch) return
-            diskAccess(Unit) {
-                storage.write("$stem-${request.tier}.webp") { output ->
-                    @Suppress("DEPRECATION")
-                    val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSLESS
-                    else Bitmap.CompressFormat.WEBP
-                    bitmap.compress(format, if (Build.VERSION.SDK_INT >= 30) 0 else 90, output)
-                }
+        diskAccess(Unit) {
+            storage.write("$stem-${request.tier}.webp", isCurrent = { request.cacheEpoch == cacheEpoch }) { output ->
+                @Suppress("DEPRECATION")
+                val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSLESS
+                else Bitmap.CompressFormat.WEBP
+                bitmap.compress(format, if (Build.VERSION.SDK_INT >= 30) 0 else 90, output)
             }
         }
     }
