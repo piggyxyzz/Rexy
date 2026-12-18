@@ -92,17 +92,7 @@ internal fun LibraryScreen(
     LaunchedEffect(localSongs, active, session) {
         if (!active || localSongs == null || groups?.source == localSongs) return@LaunchedEffect
         session.groups = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            val albums = localSongs.asSequence()
-                .filter { it.displayAlbum != "Unknown album" }
-                .groupBy { it.displayAlbumKey }
-                .map { (key, songs) -> LibraryGroup(key = key, title = songs.first().displayAlbum, songs = songs) }
-                .sortedBy { it.title.lowercase() }
-            val artists = localSongs.asSequence()
-                .filter { it.displayArtist != "Unknown artist" }
-                .groupBy { it.displayArtist }
-                .map { (key, songs) -> LibraryGroup(key = key, title = key, songs = songs) }
-                .sortedBy { it.title.lowercase() }
-            LibraryGroups(localSongs, albums, artists)
+            buildLibraryGroups(localSongs)
         }
     }
     val albums = groups?.albums.orEmpty()
@@ -362,6 +352,20 @@ internal fun LibraryScreen(
     }
 }
 
+internal fun buildLibraryGroups(localSongs: List<LocalSong>): LibraryGroups {
+    val albums = localSongs.asSequence()
+        .filter { it.displayAlbum != "Unknown album" }
+        .groupBy { it.displayAlbumKey }
+        .map { (key, songs) -> LibraryGroup(key = key, title = songs.first().displayAlbum, songs = songs) }
+        .sortedBy { it.title.lowercase() }
+    val artists = localSongs.asSequence()
+        .filter { it.displayArtist != "Unknown artist" }
+        .groupBy { it.displayArtist }
+        .map { (key, songs) -> LibraryGroup(key = key, title = key, songs = songs) }
+        .sortedBy { it.title.lowercase() }
+    return LibraryGroups(localSongs, albums, artists)
+}
+
 internal data class LibraryGroups(
     val source: List<LocalSong>,
     val albums: List<LibraryGroup>,
@@ -396,13 +400,22 @@ private fun LibraryCollectionScreen(
     val colors = MaterialTheme.colorScheme
     val artworkShape = if (artistArt) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(12.dp)
     val sort = rememberLibrarySort(sortKey, defaultSort)
-    val orderedSongs = remember(songs, sort.value) { songs.sortedForLibrary(sort.value) }
-    val orderedGroups = remember(groups, sort.value) {
-        when (sort.value) {
-            LibrarySort.SongCount -> groups?.sortedByDescending { it.songs.size }
-            else -> groups?.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+    val songOrdering = rememberLibraryOrdering(songs, sort.value) { source, option, checkActive ->
+        source.sortedForLibrary(option, checkActive)
+    }
+    val orderedSongs = songOrdering?.value.orEmpty()
+    val songsReady = songOrdering?.isCurrent(songs, sort.value) == true
+    val groupOrdering = groups?.let { source ->
+        rememberLibraryOrdering(source, sort.value) { items, option, checkActive ->
+            items.sortedWith { first, second ->
+                checkActive()
+                if (option == LibrarySort.SongCount) second.songs.size.compareTo(first.songs.size)
+                else String.CASE_INSENSITIVE_ORDER.compare(first.title, second.title)
+            }
         }
     }
+    val orderedGroups = groupOrdering?.value.orEmpty()
+    val groupsReady = groups != null && groupOrdering?.isCurrent(groups, sort.value) == true
     val options = when {
         groups != null -> listOf(LibrarySort.Name, LibrarySort.SongCount)
         sortKey.startsWith("albumTracks:") -> listOf(LibrarySort.Title, LibrarySort.Artist, LibrarySort.Duration)
@@ -411,7 +424,9 @@ private fun LibraryCollectionScreen(
     }
     val count = groups?.size ?: songs.size
 
-    LibraryDetailList(onBack) {
+    val contentReady = if (groups != null) groups.isEmpty() || groupOrdering != null
+        else songs.isEmpty() || songOrdering != null
+    LibraryDetailList(onBack, contentReady = contentReady) {
         item {
             if (showCover && songs.isNotEmpty()) {
                 val artwork = Modifier.padding(bottom = 16.dp).size(136.dp).clip(artworkShape)
@@ -438,21 +453,21 @@ private fun LibraryCollectionScreen(
                 Text(emptyMessage, Modifier.padding(top = 12.dp), color = colors.onSurfaceVariant)
             }
             if (songs.isNotEmpty() && onPlay != null && onShuffle != null) {
-                LibraryPlaybackControls(active, isPlaying, { onPlay(orderedSongs) }, { onShuffle(orderedSongs) })
+                LibraryPlaybackControls(active, isPlaying, { onPlay(orderedSongs) }, { onShuffle(orderedSongs) }, enabled = songsReady)
             }
             Spacer(Modifier.height(12.dp))
         }
-        if (orderedGroups != null) {
+        if (groups != null) {
             items(orderedGroups, key = { it.key }) { group ->
                 Row(
                     modifier = Modifier.fillMaxWidth().animateItem().clip(RoundedCornerShape(12.dp))
-                        .clickable { onGroupSelected(group) }.padding(vertical = 9.dp),
+                        .clickable(enabled = groupsReady) { onGroupSelected(group) }.padding(vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     val artwork = Modifier.size(48.dp).clip(artworkShape)
                     if (artistArt) {
-                        ArtistPortrait(group.title, group.songs, 22.dp, artwork, onClick = { onGroupSelected(group) })
+                        ArtistPortrait(group.title, group.songs, 22.dp, artwork, onClick = if (groupsReady) ({ onGroupSelected(group) }) else null)
                     } else {
                         LocalSongArtwork(group.songs.first(), 22.dp, artwork)
                     }
@@ -466,7 +481,7 @@ private fun LibraryCollectionScreen(
             }
         } else {
             items(orderedSongs, key = { it.uri.toString() }) { song ->
-                LocalSongRow(song, { onSongSelected(song, orderedSongs) }, song.uri == currentSong?.uri, Modifier.animateItem())
+                LocalSongRow(song, { onSongSelected(song, orderedSongs) }, song.uri == currentSong?.uri, Modifier.animateItem(), enabled = songsReady)
             }
         }
     }

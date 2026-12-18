@@ -379,29 +379,7 @@ class RexyPlaybackController internal constructor(
             return
         }
 
-        val mediaItems = songs.mapIndexed { index, track ->
-            val extras = Bundle().apply {
-                id?.let { putString(COLLECTION_ID, it) }
-                putString(PLAYBACK_SONG_KEY, track.stableKey)
-                putString(PLAYBACK_SONG_URI, track.uri.toString())
-                track.mediaVolume?.let { putString(PLAYBACK_MEDIA_VOLUME, it) }
-                putListeningSong(ListeningSong(track))
-                if (index == startIndex) putListeningStart(start)
-            }
-            MediaItem.Builder()
-                .setMediaId(track.id.toString())
-                .setUri(track.uri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(track.title)
-                        .setArtist(track.artist)
-                        .setAlbumTitle(track.album)
-                        .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                        .setExtras(extras)
-                        .build()
-                )
-                .build()
-        }
+        val mediaItems = buildPlaybackItems(songs, id, startIndex, start)
 
         player.setMediaItems(mediaItems, startIndex, positionMs)
         refreshQueue(player)
@@ -562,3 +540,34 @@ private fun MediaItem.playbackUri(): Uri? = localConfiguration?.uri
 
 private fun MediaItem.matches(song: LocalSong): Boolean =
     playbackUri() == song.uri && mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY) == song.stableKey
+
+internal fun buildPlaybackItems(
+    songs: List<LocalSong>,
+    id: String?,
+    startIndex: Int,
+    start: ListeningStart
+): List<MediaItem> {
+    return songs.mapIndexed { index, track ->
+        val extras = Bundle().apply {
+            id?.let { putString(COLLECTION_ID, it) }
+            putString(PLAYBACK_SONG_KEY, track.stableKey)
+            putString(PLAYBACK_SONG_URI, track.uri.toString())
+            track.mediaVolume?.let { putString(PLAYBACK_MEDIA_VOLUME, it) }
+            putListeningSong(ListeningSong(track))
+            if (index == startIndex) putListeningStart(start)
+        }
+        MediaItem.Builder()
+            .setMediaId(track.id.toString())
+            .setUri(track.uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .setAlbumTitle(track.album)
+                    .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                    .setExtras(extras)
+                    .build()
+            )
+            .build()
+    }
+}

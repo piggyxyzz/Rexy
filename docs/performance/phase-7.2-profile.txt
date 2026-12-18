@@ -1,0 +1,2 @@
+profile name=search_broad samples=324 stacks={other/other/other=3, score/getDisplayTitle/other=13, score/getDisplayAlbum/other=12, score/getDisplayArtist/other=11, sort/getDisplayTitle/other=259, sort/other/other=12, other/getDisplayArtist/other=12, score/other/other=2}
+profile name=title_sort samples=251 stacks={sort/getDisplayTitle/other=249, sort/other/other=2}

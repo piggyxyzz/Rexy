@@ -30,13 +30,13 @@ data class LocalSong(
     }
 
     val displayTitle: String get() =
-        if (knownTag(title, "unknown title")) title else enrichedMetadata?.title ?: title
+        enrichedMetadata?.title?.takeUnless { knownTag(title, "unknown title") } ?: title
 
     val displayArtist: String get() =
-        if (knownTag(artist, "unknown artist")) artist else enrichedMetadata?.artist ?: artist
+        enrichedMetadata?.artist?.takeUnless { knownTag(artist, "unknown artist") } ?: artist
 
     val displayAlbum: String get() =
-        if (usefulAlbum(album)) album else enrichedMetadata?.album ?: album
+        enrichedMetadata?.album?.takeUnless { usefulAlbum(album) } ?: album
 
     internal val displayAlbumKey: String get() =
         if (!usefulAlbum(album) && enrichedMetadata?.album != null) {

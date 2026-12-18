@@ -8,6 +8,7 @@ plugins {
 
 val musicBrainzContact = providers.gradleProperty("rexyMusicBrainzContact").orElse("")
 val supportUrl = providers.gradleProperty("rexySupportUrl").orElse("")
+val performanceBaseline = providers.gradleProperty("rexyPerformanceBaseline").isPresent
 
 android {
     namespace = "com.rex.rexy"
@@ -40,6 +41,7 @@ android {
             initWith(getByName("debug"))
             applicationIdSuffix = ".instrumented"
             matchingFallbacks += "debug"
+            if (performanceBaseline) isDebuggable = false
         }
         release {
             optimization {

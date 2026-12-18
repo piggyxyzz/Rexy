@@ -135,6 +135,7 @@ internal data class SearchBrowse(
 internal class SearchSession {
     var matches by mutableStateOf<SearchMatches?>(null)
     var browse by mutableStateOf<SearchBrowse?>(null)
+    var index: SearchIndex? = null
 }
 
 private data class SearchContentState(
@@ -156,22 +157,6 @@ private fun saveRecent(context: Context, items: List<String>) {
         .edit()
         .putString(KEY_RECENT, items.joinToString("\n"))
         .apply()
-}
-
-// Lower is better. Null means no match.
-private fun scoreOf(song: LocalSong, term: String): Int? {
-    val title = song.displayTitle.lowercase()
-    val artist = song.displayArtist.lowercase()
-    val album = song.displayAlbum.lowercase()
-
-    return when {
-        title.startsWith(term) -> 0
-        artist.startsWith(term) -> 1
-        title.contains(term) -> 2
-        artist.contains(term) -> 3
-        album.contains(term) -> 4
-        else -> null
-    }
 }
 
 private fun artistEntries(songs: List<LocalSong>): List<ArtistEntry> =
@@ -284,28 +269,26 @@ internal fun SearchScreen(
 
     val searchMatches = session.matches?.takeIf { term.isNotEmpty() }
     LaunchedEffect(songs, term, active, permissionGranted) {
-        if (!active || !permissionGranted) return@LaunchedEffect
+        if (!permissionGranted) {
+            session.index = null
+            return@LaunchedEffect
+        }
+        if (songs.isEmpty()) session.index = null
+        if (!active) return@LaunchedEffect
+        val cachedIndex = session.index?.takeIf { it.library === songs }
+        session.index = cachedIndex
         if (term.isEmpty()) {
             session.matches = null
             return@LaunchedEffect
         }
-        if ((searchMatches?.term == term && searchMatches.library == songs) || songs.isEmpty()) return@LaunchedEffect
-        session.matches = withContext(Dispatchers.Default) {
-            val lower = term.lowercase()
-            val matches = songs.mapNotNull { song ->
-                ensureActive()
-                scoreOf(song, lower)?.let { song to it }
-            }.sortedWith(compareBy({ it.second }, { it.first.displayTitle.lowercase() }))
-                .map { it.first }
-
-            ensureActive()
-            val artists = artistEntries(songs.filter {
-                ensureActive()
-                it.displayArtist.contains(term, ignoreCase = true)
-            }).filterNot { it.name.equals(term, ignoreCase = true) }.take(10)
-
-            SearchMatches(songs, term, matches, artists)
+        if (songs.isEmpty()) return@LaunchedEffect
+        if (searchMatches?.term == term && searchMatches.library === songs) return@LaunchedEffect
+        val (index, matches) = withContext(Dispatchers.Default) {
+            val index = cachedIndex ?: buildSearchIndex(songs) { ensureActive() }
+            index to index.match(term) { ensureActive() }
         }
+        session.index = index
+        session.matches = matches
     }
 
     val browse = session.browse

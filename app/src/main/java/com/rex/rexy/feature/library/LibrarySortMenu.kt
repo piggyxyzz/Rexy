@@ -22,6 +22,9 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.ui.player.RexyAnimatedPopup
 import com.rex.rexy.ui.player.rememberRexyPopupState
@@ -105,10 +108,50 @@ internal fun LibrarySortMenu(
     }
 }
 
-internal fun List<LocalSong>.sortedForLibrary(sort: LibrarySort): List<LocalSong> = when (sort) {
-    LibrarySort.Title -> sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayTitle })
-    LibrarySort.Artist -> sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayArtist })
-    LibrarySort.Album -> sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayAlbum })
-    LibrarySort.Duration -> sortedBy { it.durationMs }
-    else -> this
+private data class SongSortKey(val song: LocalSong, val text: String)
+
+internal fun List<LocalSong>.sortedForLibrary(
+    sort: LibrarySort,
+    checkActive: () -> Unit = {}
+): List<LocalSong> {
+    if (size < 2) return this
+    if (sort == LibrarySort.Duration) {
+        return sortedWith { a, b ->
+            checkActive()
+            a.durationMs.compareTo(b.durationMs)
+        }
+    }
+    val key: (LocalSong) -> String = when (sort) {
+        LibrarySort.Title -> LocalSong::displayTitle
+        LibrarySort.Artist -> LocalSong::displayArtist
+        LibrarySort.Album -> LocalSong::displayAlbum
+        else -> return this
+    }
+    val keyed = mapTo(ArrayList(size)) {
+        checkActive()
+        SongSortKey(it, key(it))
+    }
+    keyed.sortWith { a, b ->
+        checkActive()
+        String.CASE_INSENSITIVE_ORDER.compare(a.text, b.text)
+    }
+    return keyed.map {
+        checkActive()
+        it.song
+    }
 }
+
+internal data class LibraryOrdering<T, R>(val source: List<T>, val sort: LibrarySort, val value: R) {
+    fun isCurrent(source: List<T>, sort: LibrarySort): Boolean = this.sort == sort && this.source == source
+}
+
+@Composable
+internal fun <T, R> rememberLibraryOrdering(
+    source: List<T>,
+    sort: LibrarySort,
+    calculate: (List<T>, LibrarySort, () -> Unit) -> R
+): LibraryOrdering<T, R>? = produceState<LibraryOrdering<T, R>?>(null, source, sort) {
+    value = withContext(Dispatchers.Default) {
+        LibraryOrdering(source, sort, calculate(source, sort) { ensureActive() })
+    }
+}.value

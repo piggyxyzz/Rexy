@@ -17,7 +17,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,21 +52,26 @@ fun LocalMusicScreen(
         return
     }
     val sort = rememberLibrarySort("local", LibrarySort.Title)
-    val ordered = remember(songs, sort.value) { songs.sortedForLibrary(sort.value) }
-    val sections = remember(ordered, sort.value) {
-        if (sort.value == LibrarySort.Duration) listOf(null to ordered)
+    val ordering = rememberLibraryOrdering(songs, sort.value) { source, option, checkActive ->
+        val ordered = source.sortedForLibrary(option, checkActive)
+        val sections = if (option == LibrarySort.Duration) listOf(null to ordered)
         else ordered.groupBy {
-            initialOf(when (sort.value) {
+            checkActive()
+            initialOf(when (option) {
                 LibrarySort.Artist -> it.displayArtist
                 LibrarySort.Album -> it.displayAlbum
                 else -> it.displayTitle
             })
         }.toList()
+        ordered to sections
     }
+    val ordered = ordering?.value?.first.orEmpty()
+    val sections = ordering?.value?.second.orEmpty()
+    val orderReady = ordering?.isCurrent(songs, sort.value) == true
 
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    androidx.compose.runtime.LaunchedEffect(locateUri, sections, isLoading) {
-        if (locateUri == null || isLoading) return@LaunchedEffect
+    androidx.compose.runtime.LaunchedEffect(locateUri, sections, isLoading, orderReady) {
+        if (locateUri == null || isLoading || !orderReady) return@LaunchedEffect
         var index = 1 // Page header
         for ((letter, tracks) in sections) {
             if (letter != null) index++
@@ -80,7 +84,7 @@ fun LocalMusicScreen(
         }
         onLocated()
     }
-    LibraryDetailList(onBack, state = list) {
+    LibraryDetailList(onBack, state = list, contentReady = songs.isEmpty() || ordering != null) {
         item {
             LibraryPageTitle("Songs", songs.takeIf { it.isNotEmpty() }?.let { "${it.size} songs on this device" },
                 sorting = if (!isLoading && !hasError && songs.size > 1) ({
@@ -93,7 +97,7 @@ fun LocalMusicScreen(
                 hasError -> Text("Unable to read your music library.")
                 songs.isEmpty() -> Text("No local music found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> {
-                    LibraryPlaybackControls(active, isPlaying, { onPlay(ordered) }, { onShuffle(ordered) }, compact = true)
+                    LibraryPlaybackControls(active, isPlaying, { onPlay(ordered) }, { onShuffle(ordered) }, compact = true, enabled = orderReady)
                 }
             }
         }
@@ -108,7 +112,7 @@ fun LocalMusicScreen(
                 )
             }
             items(group, key = { it.uri.toString() }) { song ->
-                LocalSongRow(song, { onSongSelected(song, ordered) }, song.uri == currentSong?.uri, Modifier.animateItem())
+                LocalSongRow(song, { onSongSelected(song, ordered) }, song.uri == currentSong?.uri, Modifier.animateItem(), enabled = orderReady)
             }
         }
     }

@@ -6,9 +6,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import com.rex.rexy.feature.library.LibrarySort
 import com.rex.rexy.feature.library.LibrarySortMenu
+import com.rex.rexy.feature.library.rememberLibraryOrdering
 import com.rex.rexy.feature.library.rememberLibrarySort
 import com.rex.rexy.feature.library.sortedForLibrary
 import androidx.compose.ui.Modifier
@@ -33,8 +33,12 @@ internal fun FavoritesScreen(
     onShuffle: (List<LocalSong>) -> Unit
 ) {
     val sort = rememberLibrarySort("favorites", LibrarySort.Recent)
-    val ordered = remember(songs, sort.value) { songs.sortedForLibrary(sort.value) }
-    LibraryDetailList(onBack) {
+    val ordering = rememberLibraryOrdering(songs, sort.value) { source, option, checkActive ->
+        source.sortedForLibrary(option, checkActive)
+    }
+    val ordered = ordering?.value.orEmpty()
+    val orderReady = ordering?.isCurrent(songs, sort.value) == true
+    LibraryDetailList(onBack, contentReady = songs.isEmpty() || ordering != null) {
         item {
             LibraryPageTitle("Favorites", if (songs.isEmpty()) null else libraryCount(songs.size, "song"),
                 sorting = if (songs.size > 1) ({
@@ -48,7 +52,7 @@ internal fun FavoritesScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                LibraryPlaybackControls(active, isPlaying, { onPlayAll(ordered) }, { onShuffle(ordered) })
+                LibraryPlaybackControls(active, isPlaying, { onPlayAll(ordered) }, { onShuffle(ordered) }, enabled = orderReady)
                 if (songs.size > 20) {
                     androidx.compose.material3.TextButton(onClick = { onRecentMix(songs.take(20)) }) {
                         Text("Shuffle latest 20")
@@ -57,7 +61,7 @@ internal fun FavoritesScreen(
             }
         }
         items(ordered, key = { it.uri.toString() }) { song ->
-            LocalSongRow(song, { onSongSelected(song, ordered) }, song.uri == currentSong?.uri, Modifier.animateItem())
+            LocalSongRow(song, { onSongSelected(song, ordered) }, song.uri == currentSong?.uri, Modifier.animateItem(), enabled = orderReady)
         }
     }
 }

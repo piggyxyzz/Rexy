@@ -31,20 +31,24 @@ internal fun LibraryDetailList(
     state: LazyListState = rememberLazyListState(),
     listModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
+    contentReady: Boolean = true,
     content: LazyListScope.() -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     Box(Modifier.fillMaxSize().background(colors.background).then(modifier)) {
-        LazyColumn(
-            state = state,
-            modifier = Modifier.fillMaxSize().then(listModifier),
-            contentPadding = PaddingValues(
-                start = 20.dp, end = 20.dp, top = insets.calculateTopPadding() + 60.dp,
-                bottom = LocalRexyBottomClearance.current + 12.dp
-            ),
-            content = content
-        )
+        // A header-only first layout would consume a restored position before the rows arrive.
+        if (contentReady) {
+            LazyColumn(
+                state = state,
+                modifier = Modifier.fillMaxSize().then(listModifier),
+                contentPadding = PaddingValues(
+                    start = 20.dp, end = 20.dp, top = insets.calculateTopPadding() + 60.dp,
+                    bottom = LocalRexyBottomClearance.current + 12.dp
+                ),
+                content = content
+            )
+        }
         RexyBackButton(
             onClick = onBack,
             modifier = Modifier.statusBarsPadding().displayCutoutPadding()
@@ -92,7 +96,8 @@ internal fun LibraryPlaybackControls(
     playing: Boolean,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
-    compact: Boolean = false
+    compact: Boolean = false,
+    enabled: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     val pausedAction = active && playing
@@ -116,7 +121,7 @@ internal fun LibraryPlaybackControls(
         else ButtonDefaults.ContentPadding
     val buttonSize = if (compact) Modifier.defaultMinSize(minHeight = 34.dp) else Modifier
     FlowRow(Modifier.padding(vertical = if (compact) 0.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onPlay, modifier = buttonSize, contentPadding = buttonPadding, colors = ButtonDefaults.buttonColors(containerColor = fill, contentColor = ink)) {
+        Button(onClick = onPlay, enabled = enabled, modifier = buttonSize, contentPadding = buttonPadding, colors = ButtonDefaults.buttonColors(containerColor = fill, contentColor = ink)) {
             RexyPlayPauseIcon(pausedAction, LocalContentColor.current, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Box(contentAlignment = Alignment.CenterStart) {
@@ -130,9 +135,10 @@ internal fun LibraryPlaybackControls(
         val shuffleFill = colors.secondaryContainer.copy(alpha = shuffleMotion.value)
         OutlinedButton(
             onClick = { shuffleRequest++; onShuffle() },
+            enabled = enabled,
             modifier = buttonSize,
             contentPadding = buttonPadding,
-            border = if (compact) null else ButtonDefaults.outlinedButtonBorder(enabled = true),
+            border = if (compact) null else ButtonDefaults.outlinedButtonBorder(enabled = enabled),
             colors = if (compact) ButtonDefaults.buttonColors(
                 containerColor = colors.surfaceContainerHigh, contentColor = colors.onSurface
             ) else ButtonDefaults.outlinedButtonColors(containerColor = shuffleFill)

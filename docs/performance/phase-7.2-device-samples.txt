@@ -1,0 +1,54 @@
+ui count=100 queryMs=46.07477,37.700616,32.955462
+ui count=1000 queryMs=60.947077,37.331692,33.733
+ui count=5000 queryMs=102.135308,34.217538,34.201616
+ui count=10000 queryMs=78.01023,57.262538,55.428231
+ui count=25000 queryMs=312.081154,72.897539,75.709307
+ui count=50000 queryMs=310.377539,117.539462,135.699077
+memory count=100 javaHeapDeltaKiB=64 processPssKiB=25492
+work count=100 name=search_narrow samplesMs=1.778231,1.594769,1.558462,1.500615,1.493846,1.416,1.425462
+work count=100 name=search_broad samplesMs=0.826462,0.800615,0.891077,0.778231,0.762385,0.832692,0.794692
+work count=100 name=title_sort samplesMs=0.678384,0.364538,0.363769,0.377308,0.398539,0.366385,0.379385
+work count=100 name=search_index samplesMs=0.354461,0.338769,0.335616,0.331692,0.321231,0.353231,0.331385
+index_memory count=100 javaHeapDeltaKiB=24
+work count=100 name=warm_search_narrow samplesMs=0.355077,0.358231,0.309769,0.289231,0.285615,0.281,0.286539
+work count=100 name=warm_search_broad samplesMs=0.254154,0.238539,0.230769,0.285462,0.231923,0.218462,0.253846
+memory count=1000 javaHeapDeltaKiB=604 processPssKiB=29138
+work count=1000 name=search_narrow samplesMs=2.994846,2.940384,2.944307,2.803307,2.736,2.726231,2.334769
+work count=1000 name=search_broad samplesMs=2.122461,2.403692,2.357154,2.189616,2.076307,2.122461,2.228077
+work count=1000 name=title_sort samplesMs=1.496308,1.432923,1.501231,1.396616,1.353846,1.475385,1.381923
+work count=1000 name=search_index samplesMs=1.446385,1.559692,1.405846,1.579308,1.509308,1.79377,1.536
+index_memory count=1000 javaHeapDeltaKiB=160
+work count=1000 name=warm_search_narrow samplesMs=0.439384,0.422077,0.491693,0.462231,0.427,0.346154,0.333846
+work count=1000 name=warm_search_broad samplesMs=0.402692,0.405154,0.476,0.410154,0.394154,0.306154,0.293538
+memory count=5000 javaHeapDeltaKiB=2876 processPssKiB=43442
+work count=5000 name=search_narrow samplesMs=11.939,11.817615,12.429846,11.588077,11.025539,10.709615,10.578231
+work count=5000 name=search_broad samplesMs=11.371308,22.774154,11.044693,10.584616,10.608615,10.49777,10.894846
+work count=5000 name=title_sort samplesMs=8.952308,8.867077,7.966769,7.731461,7.706462,7.893923,7.778385
+work count=5000 name=search_index samplesMs=15.598769,8.44023,8.548616,8.392,8.299615,8.670231,9.314461
+index_memory count=5000 javaHeapDeltaKiB=644
+work count=5000 name=warm_search_narrow samplesMs=1.350462,1.206538,1.149231,1.140615,1.359462,1.629769,1.590847
+work count=5000 name=warm_search_broad samplesMs=2.106461,2.26777,2.249154,2.246231,2.060308,2.251154,2.303923
+memory count=10000 javaHeapDeltaKiB=3704 processPssKiB=46003
+work count=10000 name=search_narrow samplesMs=23.751923,35.248307,24.704846,33.156231,24.19077,23.583462,31.378077
+work count=10000 name=search_broad samplesMs=34.497462,36.941,25.420384,24.459384,25.342538,35.892308,36.804308
+work count=10000 name=title_sort samplesMs=19.229153,19.266077,19.527077,19.040307,19.226462,19.085538,18.695308
+work count=10000 name=search_index samplesMs=21.461846,30.863077,28.986154,22.997154,19.511461,20.021154,27.460307
+index_memory count=10000 javaHeapDeltaKiB=1272
+work count=10000 name=warm_search_narrow samplesMs=3.900924,3.779769,3.990154,3.630769,3.959923,3.912308,3.625846
+work count=10000 name=warm_search_broad samplesMs=5.415385,5.047077,4.941154,5.031,5.060923,5.021538,4.921538
+memory count=25000 javaHeapDeltaKiB=10940 processPssKiB=56995
+work count=25000 name=search_narrow samplesMs=81.480308,82.401231,88.800846
+work count=25000 name=search_broad samplesMs=72.856385,82.721538,88.352923
+work count=25000 name=title_sort samplesMs=62.339692,63.073923,63.177769
+work count=25000 name=search_index samplesMs=71.218385,62.754154,69.908
+index_memory count=25000 javaHeapDeltaKiB=4204
+work count=25000 name=warm_search_narrow samplesMs=10.831077,10.607,10.634846
+work count=25000 name=warm_search_broad samplesMs=12.375616,12.943076,11.997231
+memory count=50000 javaHeapDeltaKiB=20700 processPssKiB=79099
+work count=50000 name=search_narrow samplesMs=192.603307,158.589769,163.786077
+work count=50000 name=search_broad samplesMs=168.537846,172.279385,168.924615
+work count=50000 name=title_sort samplesMs=151.52,154.433923,150.850385
+work count=50000 name=search_index samplesMs=149.642077,147.432923,150.716077
+index_memory count=50000 javaHeapDeltaKiB=6280
+work count=50000 name=warm_search_narrow samplesMs=20.354385,20.391923,20.285154
+work count=50000 name=warm_search_broad samplesMs=23.203923,23.179692,23.311693

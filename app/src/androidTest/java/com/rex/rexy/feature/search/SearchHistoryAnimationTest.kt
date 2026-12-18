@@ -236,8 +236,10 @@ class SearchHistoryAnimationTest {
     fun latestQueryOwnsTheResults() {
         val query = mutableStateOf("earlier")
         val songs = List(12_000) { index ->
-            LocalSong(index.toLong(), "Earlier song $index", "Artist", 1000, Uri.EMPTY)
-        } + LocalSong(12_000, "Latest match", "Artist", 1000, Uri.EMPTY)
+            LocalSong(index.toLong(), "Earlier song $index", "Artist", 1000,
+                Uri.parse("content://media/external/audio/media/$index"))
+        } + LocalSong(12_000, "Latest match", "Artist", 1000,
+            Uri.parse("content://media/external/audio/media/12000"))
         compose.setContent {
             RexyTheme(darkTheme = false) {
                 SearchScreen(
