@@ -38,7 +38,8 @@ internal fun NowPlayingMenu(
     modifier: Modifier,
     panelTint: State<Color>,
     onOpenMemories: () -> Unit,
-    onSaveMoment: () -> Unit
+    onSaveMoment: () -> Unit,
+    onRexyConnect: () -> Unit
 ) {
     val artist = remember(librarySong) {
         librarySong?.displayArtist?.takeIf { com.rex.rexy.data.metadata.knownTag(it, "unknown artist") }
@@ -59,7 +60,8 @@ internal fun NowPlayingMenu(
         if (album != null) RexyPopupItem("Go to album", divider = true) {
             onOpenGroup("albumTracks", album.displayAlbumKey)
         }
-        RexyPopupItem("Song information", onClick = onInformation)
+        RexyPopupItem("Song information", divider = true, onClick = onInformation)
+        RexyPopupItem("Rexy Connect", onClick = onRexyConnect)
     }
 }
 

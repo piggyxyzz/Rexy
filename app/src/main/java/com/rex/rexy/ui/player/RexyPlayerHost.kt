@@ -141,6 +141,7 @@ fun RexyPlayerHost(
     var playlistSong by remember { mutableStateOf<LocalSong?>(null) }
     var informationSong by remember { mutableStateOf<LocalSong?>(null) }
     var memoriesSong by remember { mutableStateOf<LocalSong?>(null) }
+    var showRexyConnect by remember { mutableStateOf(false) }
     var momentSelection by remember { mutableStateOf<MomentSelection?>(null) }
     val artworkAccent = rememberArtworkAccent(song)
     val panelTintTarget = remember(colors.surface, colors.onSurfaceVariant, artworkAccent) {
@@ -1233,6 +1234,7 @@ fun RexyPlayerHost(
                             momentSelection = null
                             memoriesSong = song
                         },
+                        onRexyConnect = { showRexyConnect = true },
                         onSaveMoment = {
                             val position = readLyricPosition(song)
                             if (position == null) {
@@ -1305,6 +1307,7 @@ fun RexyPlayerHost(
         }
         SongInformationSheet(current ?: it, panelTint, editable = current != null, onTagsSaved = onTagsSaved) { informationSong = null }
     }
+    if (showRexyConnect) RexyConnectSheet(panelTint) { showRexyConnect = false }
     memoriesSong?.let { selectedSong ->
         SongMemoriesSheet(
             song = selectedSong,

@@ -33,7 +33,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        lifecycleScope.launch(Dispatchers.IO) { LauncherIcons.reconcile(applicationContext) }
+        lifecycleScope.launch(Dispatchers.IO) {
+            LauncherIcons.reconcile(applicationContext)
+            val shortcuts = getSystemService(android.content.pm.ShortcutManager::class.java)
+            val oldShortcut = "rexy-connect-usb"
+            if (shortcuts.dynamicShortcuts.any { it.id == oldShortcut } ||
+                shortcuts.pinnedShortcuts.any { it.id == oldShortcut && it.isEnabled }
+            ) {
+                shortcuts.disableShortcuts(listOf(oldShortcut), "Open Rexy Connect from Now Playing.")
+            }
+        }
         volumeControlStream = AudioManager.STREAM_MUSIC
         // RexyApp owns icon contrast, including on configuration changes.
         WindowCompat.enableEdgeToEdge(window)

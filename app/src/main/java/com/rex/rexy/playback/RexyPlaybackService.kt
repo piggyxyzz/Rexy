@@ -21,18 +21,37 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.util.EventLogger
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.ListeningStart
 import com.rex.rexy.data.local.LocalSong
-import com.rex.rexy.data.local.PlaybackQueueEntry
 import com.rex.rexy.data.local.PlayEventStore
 import com.rex.rexy.data.local.hasMusicReadPermission
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class RexyPlaybackService : MediaSessionService() {
+    internal companion object {
+        // The app and service share the main application looper. Sources are built
+        // independently before handing them to the live player here.
+        private var localPlayer: ExoPlayer? = null
+        // Accessed only on the player application looper after a local MediaController binds.
+        var connectPlayer: Player? = null
+            private set
+
+        fun playPreparedQueue(sources: List<MediaSource>, index: Int, positionMs: Long): Boolean {
+            val player = localPlayer ?: return false
+            QueueStartupProfile.measure("service_apply_timeline", sources.size) {
+                player.setMediaSources(sources, index, positionMs)
+            }
+            player.prepare()
+            player.play()
+            return true
+        }
+    }
+
     private var mediaSession: MediaSession? = null
     private var playEventTracker: PlayEventTracker? = null
     private val saveHandler = Handler(Looper.getMainLooper())
@@ -58,9 +77,9 @@ class RexyPlaybackService : MediaSessionService() {
         }
     }
 
-    // The player is main-thread confined. Only immutable data crosses to Room.
-    // null means there is not yet a queue we can safely persist.
-    private var queueSnapshot: List<PlaybackQueueEntry>? = null
+    // An immutable timeline can cross to the persistence worker without the player.
+    private var queueSnapshot: PlaybackQueueSnapshot? = null
+    private val checkpointWindow = Timeline.Window()
 
     private val positionSaver = object : Runnable {
         override fun run() {
@@ -102,7 +121,7 @@ class RexyPlaybackService : MediaSessionService() {
         override fun onEvents(player: Player, events: Player.Events) {
             val changed = playlistChanged ||
                 (events.contains(Player.EVENT_TIMELINE_CHANGED) &&
-                    player.mediaItemCount != queueSnapshot?.size)
+                    player.mediaItemCount != queueSnapshot?.timeline?.windowCount)
             playlistChanged = false
             if (applyingRestore || destroyed) return
 
@@ -131,48 +150,28 @@ class RexyPlaybackService : MediaSessionService() {
     }
 
     private fun captureQueue(player: Player) {
-        val entries = ArrayList<PlaybackQueueEntry>(player.mediaItemCount)
-        for (i in 0 until player.mediaItemCount) {
-            val item = player.getMediaItemAt(i)
-            val uri = item.localConfiguration?.uri
-            if (uri == null || item.mediaId.toLongOrNull() == null) {
-                queueSnapshot = null
-                Log.w("RexyPlayback", "Queue contains an unsupported item")
-                return
-            }
-            entries.add(
-                PlaybackQueueEntry(
-                    queueIndex = i,
-                    mediaId = item.mediaId,
-                    uri = uri.toString(),
-                    title = item.mediaMetadata.title?.toString().orEmpty(),
-                    artist = item.mediaMetadata.artist?.toString().orEmpty(),
-                    songKey = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY),
-                    mediaVolume = item.mediaMetadata.extras?.getString(PLAYBACK_MEDIA_VOLUME)
-                )
-            )
-        }
-        queueSnapshot = entries.toList()
+        val timeline = player.currentTimeline
+        if (queueSnapshot?.timeline !== timeline) queueSnapshot = PlaybackQueueSnapshot(timeline)
     }
 
     private fun savePosition(player: Player) {
         if (restoration.pending || applyingRestore) return
         val queue = queueSnapshot ?: return
+        val timeline = queue.timeline
         // Never pair the old queue with a new player's position.
-        if (player.mediaItemCount != queue.size) return
-        val snapshot = if (queue.isEmpty()) {
-            SavedPlayback.Empty
-        } else {
-            val index = player.currentMediaItemIndex
-            if (index !in queue.indices) return
-            val current = player.currentMediaItem ?: return
-            val saved = queue[index]
-            if (current.mediaId != saved.mediaId ||
-                current.localConfiguration?.uri?.toString() != saved.uri
-            ) return
-            SavedPlayback(queue, index, player.currentPosition.coerceAtLeast(0L))
+        if (player.mediaItemCount != timeline.windowCount) return
+        if (timeline.isEmpty) {
+            PlaybackPersistence.save(applicationContext, SavedPlayback.Empty)
+            return
         }
-        PlaybackPersistence.save(applicationContext, snapshot)
+        val index = player.currentMediaItemIndex
+        if (index !in 0 until timeline.windowCount) return
+        val current = player.currentMediaItem ?: return
+        val saved = timeline.getWindow(index, checkpointWindow).mediaItem
+        if (current.mediaId != saved.mediaId ||
+            current.localConfiguration?.uri != saved.localConfiguration?.uri
+        ) return
+        PlaybackPersistence.save(applicationContext, queue, index, player.currentPosition.coerceAtLeast(0L))
     }
 
     private fun scheduleRestore() {
@@ -232,7 +231,7 @@ class RexyPlaybackService : MediaSessionService() {
         // A read failure is not an empty queue: don't erase existing storage.
         if (saved == null) return
         if (saved.queue.isEmpty()) {
-            queueSnapshot = emptyList()
+            queueSnapshot = PlaybackQueueSnapshot(Timeline.EMPTY)
             return
         }
 
@@ -333,6 +332,8 @@ class RexyPlaybackService : MediaSessionService() {
         player.addListener(tracker)
         player.addListener(persistenceListener)
         mediaSession = MediaSession.Builder(this, ListeningCommandPlayer(player, tracker)).build()
+        localPlayer = player
+        connectPlayer = mediaSession?.player
 
         ContextCompat.registerReceiver(this, storageReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_MEDIA_MOUNTED)
@@ -361,6 +362,10 @@ class RexyPlaybackService : MediaSessionService() {
                 savePosition(player)
             }
             val playback = (player as ForwardingPlayer).wrappedPlayer as ExoPlayer
+            if (localPlayer === playback) {
+                localPlayer = null
+                connectPlayer = null
+            }
             RexyManualFade.detach(playback)
             RexySleepTimer.detach(playback)
             RexyPlaybackGain.detach(playback)

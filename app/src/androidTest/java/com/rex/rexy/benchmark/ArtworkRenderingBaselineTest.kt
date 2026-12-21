@@ -1,6 +1,7 @@
 package com.rex.rexy.benchmark
 
 import android.content.ComponentCallbacks2
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -69,7 +70,7 @@ class ArtworkRenderingBaselineTest {
         try {
             val songs = writeFixtures(directory, 24)
             LocalArtworkReader.clear(app)
-            enableCounters()
+            enableBaselineArtworkCounters(app)
             val sources = songs.map { LocalArtworkReader.Source(it.uri, null) }
             val samples = listOf("cold", "warm_memory", "warm_disk", "after_invalidation")
             for (stage in samples) {
@@ -155,7 +156,7 @@ class ArtworkRenderingBaselineTest {
         val directory = fixtureDirectory()
         val sessions = HandlerThread("artwork-frame-metrics").apply { start() }
         val songs = writeFixtures(directory, 48)
-        runBlocking { LocalArtworkReader.clear(app); enableCounters() }
+        runBlocking { LocalArtworkReader.clear(app); enableBaselineArtworkCounters(app) }
         RexySettings.setAutoFetchLyrics(app, false)
         val tab = mutableStateOf(RexyTab.Search)
         val open = mutableIntStateOf(0)
@@ -314,20 +315,7 @@ class ArtworkRenderingBaselineTest {
         val tagSize = (6..9).fold(0) { current, i -> (current shl 7) or (audio[i].toInt() and 127) }
         val audioOffset = 10 + tagSize
         return List(count) { i ->
-            val edge = listOf(320, 768, 1600)[i % 3]
-            val height = if (i % 4 == 0) edge / 2 else edge
-            val random = Random(i)
-            val pixels = IntArray(edge * height) { pixel ->
-                val shade = random.nextInt(45)
-                Color.rgb((pixel % edge * 190 / edge) + shade, (pixel / edge * 180 / height) + shade, 40 + shade)
-            }
-            val cover = Bitmap.createBitmap(pixels, edge, height, Bitmap.Config.ARGB_8888)
-            val png = i % 4 == 0
-            val encoded = ByteArrayOutputStream()
-            cover.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 89, encoded)
-            cover.recycle()
-            val picture = byteArrayOf(0) + (if (png) "image/png" else "image/jpeg").toByteArray() +
-                byteArrayOf(0, 3, 0) + encoded.toByteArray()
+            val picture = baselineEmbeddedPicture(i)
             val file = File(directory, "cover-$i.mp3")
             DataOutputStream(file.outputStream().buffered()).use { output ->
                 output.writeBytes("ID3")
@@ -344,11 +332,6 @@ class ArtworkRenderingBaselineTest {
         }.also { Log.i(TAG, "fixture tracks=$count fileBytes=${directory.listFiles().orEmpty().sumOf { it.length() }}") }
     }
 
-    private suspend fun enableCounters() {
-        LocalArtworkReader.diskSizeBytes(app)
-        LocalArtworkReader.javaClass.getDeclaredField("debug").apply { isAccessible = true }.setBoolean(null, true)
-    }
-
     private fun cacheStats(before: Map<Diagnostic, Long>): String {
         val changes = LocalArtworkReader.diagnostics().map { (name, count) -> "$name=${count - before.getValue(name)}" }
         return changes.joinToString(" ") + " bitmapKiB=${LocalArtworkReader.cacheSizeBytes() / 1024}"
@@ -362,4 +345,26 @@ class ArtworkRenderingBaselineTest {
     }
 
     private companion object { const val TAG = "RexyArtworkBench" }
+}
+
+internal fun baselineEmbeddedPicture(i: Int, noise: Boolean = true): ByteArray {
+    val edge = listOf(320, 768, 1600)[i % 3]
+    val height = if (i % 4 == 0) edge / 2 else edge
+    val random = Random(i)
+    val pixels = IntArray(edge * height) { pixel ->
+        val shade = if (noise) random.nextInt(45) else (pixel / height / 64 + i) % 45
+        Color.rgb((pixel % edge * 190 / edge) + shade, (pixel / edge * 180 / height) + shade, 40 + shade)
+    }
+    val cover = Bitmap.createBitmap(pixels, edge, height, Bitmap.Config.ARGB_8888)
+    val png = i % 4 == 0
+    val encoded = ByteArrayOutputStream()
+    cover.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 89, encoded)
+    cover.recycle()
+    return byteArrayOf(0) + (if (png) "image/png" else "image/jpeg").toByteArray() +
+        byteArrayOf(0, 3, 0) + encoded.toByteArray()
+}
+
+internal suspend fun enableBaselineArtworkCounters(app: Context) {
+    LocalArtworkReader.diskSizeBytes(app)
+    LocalArtworkReader.javaClass.getDeclaredField("debug").apply { isAccessible = true }.setBoolean(null, true)
 }

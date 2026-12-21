@@ -10,6 +10,8 @@ import android.provider.MediaStore
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Log
+import androidx.media3.common.Timeline
+import androidx.media3.common.util.UnstableApi
 import com.rex.rexy.data.local.LegacyImport
 import com.rex.rexy.data.local.LocalSongReader
 import com.rex.rexy.data.local.ListeningSong
@@ -86,6 +88,37 @@ internal class PlaybackRestoration {
 
     fun supersede() {
         state = State.Finished
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal class PlaybackQueueSnapshot(val timeline: Timeline) {
+    // Only the persistence worker materializes a snapshot. Checkpoints share its rows.
+    val entries: List<PlaybackQueueEntry>? by lazy(LazyThreadSafetyMode.NONE) {
+        QueueStartupProfile.measure("service_snapshot", timeline.windowCount) {
+            val window = Timeline.Window()
+            val entries = ArrayList<PlaybackQueueEntry>(timeline.windowCount)
+            for (i in 0 until timeline.windowCount) {
+                val item = timeline.getWindow(i, window).mediaItem
+                val uri = item.localConfiguration?.uri
+                if (uri == null || item.mediaId.toLongOrNull() == null) {
+                    Log.w("RexyPlaybackStore", "Queue contains an unsupported item")
+                    return@measure null
+                }
+                entries.add(
+                    PlaybackQueueEntry(
+                        queueIndex = i,
+                        mediaId = item.mediaId,
+                        uri = uri.toString(),
+                        title = item.mediaMetadata.title?.toString().orEmpty(),
+                        artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                        songKey = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY),
+                        mediaVolume = item.mediaMetadata.extras?.getString(PLAYBACK_MEDIA_VOLUME)
+                    )
+                )
+            }
+            entries
+        }
     }
 }
 
@@ -171,43 +204,54 @@ internal object PlaybackPersistence {
         }
     }
 
-    fun save(context: Context, snapshot: SavedPlayback) {
+    fun save(context: Context, snapshot: SavedPlayback) = enqueueSave(context) { snapshot }
+
+    fun save(context: Context, queue: PlaybackQueueSnapshot, index: Int, positionMs: Long) =
+        enqueueSave(context) {
+            val entries = queue.entries ?: return@enqueueSave null
+            if (entries.isEmpty()) SavedPlayback.Empty else SavedPlayback(entries, index, positionMs)
+        }
+
+    private fun enqueueSave(context: Context, materialize: () -> SavedPlayback?) {
         val app = context.applicationContext
         worker.execute {
             try {
+                val snapshot = materialize() ?: return@execute
                 val previous = committed
                 if (previous == snapshot) return@execute
 
                 val db = RexyDatabase.create(app)
                 val dao = db.playback()
-                db.runInTransaction(Runnable {
-                    if (previous == null) {
-                        dao.clearQueue()
-                        if (snapshot.queue.isNotEmpty()) dao.putQueue(snapshot.queue)
-                    } else if (previous.queue !== snapshot.queue &&
-                        previous.queue != snapshot.queue
-                    ) {
-                        val changed = snapshot.queue.filterIndexed { index, entry ->
-                            previous.queue.getOrNull(index) != entry
+                QueueStartupProfile.measure("queue_db_transaction", snapshot.queue.size) {
+                    db.runInTransaction(Runnable {
+                        if (previous == null) {
+                            dao.clearQueue()
+                            if (snapshot.queue.isNotEmpty()) dao.putQueue(snapshot.queue)
+                        } else if (previous.queue !== snapshot.queue &&
+                            previous.queue != snapshot.queue
+                        ) {
+                            val changed = snapshot.queue.filterIndexed { index, entry ->
+                                previous.queue.getOrNull(index) != entry
+                            }
+                            if (changed.isNotEmpty()) {
+                                dao.putQueue(changed)
+                            }
+                            if (snapshot.queue.size < previous.queue.size) {
+                                dao.removeTail(snapshot.queue.size)
+                            }
                         }
-                        if (changed.isNotEmpty()) {
-                            dao.putQueue(changed)
-                        }
-                        if (snapshot.queue.size < previous.queue.size) {
-                            dao.removeTail(snapshot.queue.size)
-                        }
-                    }
-                    dao.putCheckpoint(
-                        PlaybackCheckpoint(
-                            currentIndex = snapshot.currentIndex,
-                            positionMs = snapshot.positionMs
+                        dao.putCheckpoint(
+                            PlaybackCheckpoint(
+                                currentIndex = snapshot.currentIndex,
+                                positionMs = snapshot.positionMs
+                            )
                         )
-                    )
-                    // A new explicit queue supersedes any unreadable legacy data.
-                    if (previous == null) {
-                        db.collections().markImported(LegacyImport(IMPORT_KEY))
-                    }
-                })
+                        // A new explicit queue supersedes any unreadable legacy data.
+                        if (previous == null) {
+                            db.collections().markImported(LegacyImport(IMPORT_KEY))
+                        }
+                    })
+                }
                 committed = snapshot
             } catch (e: Exception) {
                 Log.e(TAG, "Unable to save playback", e)

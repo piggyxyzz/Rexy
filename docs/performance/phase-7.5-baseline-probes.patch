@@ -1,0 +1,159 @@
+--- a/app/src/main/java/com/rex/rexy/playback/RexyPlaybackController.kt
++++ b/app/src/main/java/com/rex/rexy/playback/RexyPlaybackController.kt
+@@ -65,7 +65,7 @@
+ 
+     private var queueSnapshot: List<QueueTrack> = emptyList()
+ 
+-    private fun refreshQueue(player: Player) {
++    private fun refreshQueue(player: Player) = QueueStartupProfile.measure("ui_snapshot", player.mediaItemCount) {
+         queueSnapshot = (0 until player.mediaItemCount).map { index ->
+             val item = player.getMediaItemAt(index)
+ 
+@@ -379,12 +379,18 @@
+             return
+         }
+ 
+-        val mediaItems = buildPlaybackItems(songs, id, startIndex, start)
+-
+-        player.setMediaItems(mediaItems, startIndex, positionMs)
++        val mediaItems = QueueStartupProfile.measure("media_item_creation", songs.size) {
++            buildPlaybackItems(songs, id, startIndex, start)
++        }
++
++        QueueStartupProfile.measure("controller_set_timeline", songs.size) {
++            player.setMediaItems(mediaItems, startIndex, positionMs)
++        }
+         refreshQueue(player)
+-        player.prepare()
+-        player.play()
++        QueueStartupProfile.measure("controller_prepare_and_play", songs.size) {
++            player.prepare()
++            player.play()
++        }
+         updateState()
+     }
+ 
+--- a/app/src/main/java/com/rex/rexy/playback/RexyPlaybackService.kt
++++ b/app/src/main/java/com/rex/rexy/playback/RexyPlaybackService.kt
+@@ -130,7 +130,7 @@
+         }
+     }
+ 
+-    private fun captureQueue(player: Player) {
++    private fun captureQueue(player: Player) = QueueStartupProfile.measure("service_snapshot", player.mediaItemCount) {
+         val entries = ArrayList<PlaybackQueueEntry>(player.mediaItemCount)
+         for (i in 0 until player.mediaItemCount) {
+             val item = player.getMediaItemAt(i)
+@@ -138,7 +138,7 @@
+             if (uri == null || item.mediaId.toLongOrNull() == null) {
+                 queueSnapshot = null
+                 Log.w("RexyPlayback", "Queue contains an unsupported item")
+-                return
++                return@measure
+             }
+             entries.add(
+                 PlaybackQueueEntry(
+--- a/app/src/main/java/com/rex/rexy/playback/PlayEventTracker.kt
++++ b/app/src/main/java/com/rex/rexy/playback/PlayEventTracker.kt
+@@ -35,6 +35,11 @@
+ /** Media3 reports both an indexed selection and a skip as a seek transition. */
+ @OptIn(UnstableApi::class)
+ internal class ListeningCommandPlayer(player: Player, private val tracker: PlayEventTracker) : ForwardingPlayer(player) {
++    override fun setMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long) =
++        QueueStartupProfile.measure("service_apply_timeline", mediaItems.size) {
++            super.setMediaItems(mediaItems, startIndex, startPositionMs)
++        }
++
+     override fun seekToNext() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToNext() }
+     override fun seekToNextMediaItem() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToNextMediaItem() }
+     override fun seekToPrevious() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToPrevious() }
+--- a/app/src/main/java/com/rex/rexy/playback/PlaybackPersistence.kt
++++ b/app/src/main/java/com/rex/rexy/playback/PlaybackPersistence.kt
+@@ -180,34 +180,36 @@
+ 
+                 val db = RexyDatabase.create(app)
+                 val dao = db.playback()
+-                db.runInTransaction(Runnable {
+-                    if (previous == null) {
+-                        dao.clearQueue()
+-                        if (snapshot.queue.isNotEmpty()) dao.putQueue(snapshot.queue)
+-                    } else if (previous.queue !== snapshot.queue &&
+-                        previous.queue != snapshot.queue
+-                    ) {
+-                        val changed = snapshot.queue.filterIndexed { index, entry ->
+-                            previous.queue.getOrNull(index) != entry
++                QueueStartupProfile.measure("queue_db_transaction", snapshot.queue.size) {
++                    db.runInTransaction(Runnable {
++                        if (previous == null) {
++                            dao.clearQueue()
++                            if (snapshot.queue.isNotEmpty()) dao.putQueue(snapshot.queue)
++                        } else if (previous.queue !== snapshot.queue &&
++                            previous.queue != snapshot.queue
++                        ) {
++                            val changed = snapshot.queue.filterIndexed { index, entry ->
++                                previous.queue.getOrNull(index) != entry
++                            }
++                            if (changed.isNotEmpty()) {
++                                dao.putQueue(changed)
++                            }
++                            if (snapshot.queue.size < previous.queue.size) {
++                                dao.removeTail(snapshot.queue.size)
++                            }
+                         }
+-                        if (changed.isNotEmpty()) {
+-                            dao.putQueue(changed)
++                        dao.putCheckpoint(
++                            PlaybackCheckpoint(
++                                currentIndex = snapshot.currentIndex,
++                                positionMs = snapshot.positionMs
++                            )
++                        )
++                        // A new explicit queue supersedes any unreadable legacy data.
++                        if (previous == null) {
++                            db.collections().markImported(LegacyImport(IMPORT_KEY))
+                         }
+-                        if (snapshot.queue.size < previous.queue.size) {
+-                            dao.removeTail(snapshot.queue.size)
+-                        }
+-                    }
+-                    dao.putCheckpoint(
+-                        PlaybackCheckpoint(
+-                            currentIndex = snapshot.currentIndex,
+-                            positionMs = snapshot.positionMs
+-                        )
+-                    )
+-                    // A new explicit queue supersedes any unreadable legacy data.
+-                    if (previous == null) {
+-                        db.collections().markImported(LegacyImport(IMPORT_KEY))
+-                    }
+-                })
++                    })
++                }
+                 committed = snapshot
+             } catch (e: Exception) {
+                 Log.e(TAG, "Unable to save playback", e)
+--- /dev/null
++++ b/app/src/main/java/com/rex/rexy/playback/QueueStartupProfile.kt
+@@ -0,0 +1,22 @@
++package com.rex.rexy.playback
++
++import android.os.Debug
++import android.os.SystemClock
++import android.util.Log
++
++internal object QueueStartupProfile {
++    @Volatile var enabled = false
++
++    inline fun <T> measure(stage: String, count: Int, work: () -> T): T {
++        if (!enabled) return work()
++        val start = SystemClock.elapsedRealtimeNanos()
++        val cpu = Debug.threadCpuTimeNanos()
++        try {
++            return work()
++        } finally {
++            Log.i("RexyBaseline", "queue_profile count=$count stage=$stage thread=${Thread.currentThread().name} " +
++                "startNs=$start wallMs=${(SystemClock.elapsedRealtimeNanos() - start) / 1e6} " +
++                "cpuMs=${(Debug.threadCpuTimeNanos() - cpu) / 1e6}")
++        }
++    }
++}

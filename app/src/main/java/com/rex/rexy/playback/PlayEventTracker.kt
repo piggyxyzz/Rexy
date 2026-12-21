@@ -35,6 +35,11 @@ internal fun Bundle.putListeningStart(start: ListeningStart) {
 /** Media3 reports both an indexed selection and a skip as a seek transition. */
 @OptIn(UnstableApi::class)
 internal class ListeningCommandPlayer(player: Player, private val tracker: PlayEventTracker) : ForwardingPlayer(player) {
+    override fun setMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long) =
+        QueueStartupProfile.measure("service_apply_timeline", mediaItems.size) {
+            super.setMediaItems(mediaItems, startIndex, startPositionMs)
+        }
+
     override fun seekToNext() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToNext() }
     override fun seekToNextMediaItem() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToNextMediaItem() }
     override fun seekToPrevious() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToPrevious() }

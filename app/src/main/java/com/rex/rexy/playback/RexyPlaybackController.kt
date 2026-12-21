@@ -13,6 +13,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Timeline
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.rex.rexy.data.local.stableKey
@@ -29,28 +32,33 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val LARGE_QUEUE_SIZE = 1_000
 private const val COLLECTION_ID = "com.rex.rexy.collectionId"
 
 internal fun <T> shuffledQueue(entries: List<T>, random: kotlin.random.Random = kotlin.random.Random.Default) =
     entries.shuffled(random)
 
+@androidx.annotation.OptIn(UnstableApi::class)
 class RexyPlaybackController internal constructor(
     context: Context,
-    private val resolveToken: () -> SessionToken
+    private val resolveToken: () -> SessionToken,
+    private val usesLocalService: Boolean = false
 ) {
     constructor(context: Context) : this(context, {
         val app = context.applicationContext
         SessionToken(app, ComponentName(app, RexyPlaybackService::class.java))
-    })
+    }, usesLocalService = true)
 
     private val appContext = context.applicationContext
 
     private var controller: MediaController? = null
     private var released = false
     private var pendingPlaybackRequest: (() -> Unit)? = null
+    private var queuePreparation: Job? = null
 
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Main.immediate
@@ -64,41 +72,67 @@ class RexyPlaybackController internal constructor(
     private var detailedProgress = false
 
     private var queueSnapshot: List<QueueTrack> = emptyList()
+    private var queueTimeline: Timeline? = null
+    private var queueProjection: Job? = null
 
     private fun refreshQueue(player: Player) {
-        queueSnapshot = (0 until player.mediaItemCount).map { index ->
-            val item = player.getMediaItemAt(index)
+        val timeline = player.currentTimeline
+        if (queueTimeline === timeline) return
+        queueTimeline = timeline
+        queueProjection?.cancel()
+        queueProjection = null
 
-            val title = item.mediaMetadata.title
-                ?.toString()
-                ?.takeIf { it.isNotBlank() }
-                ?: "Unknown title"
-
-            val artist = item.mediaMetadata.artist
-                ?.toString()
-                ?.takeIf { it.isNotBlank() }
-                ?: "Unknown artist"
-
-            val artworkSong = item.playbackUri()?.let { uri ->
-                LocalSong(
-                    id = item.mediaId.toLongOrNull() ?: 0L,
-                    title = title,
-                    artist = artist,
-                    durationMs = item.mediaMetadata.extras?.getLong(LISTENING_DURATION_MS) ?: 0L,
-                    uri = uri,
-                    album = item.mediaMetadata.albumTitle?.toString() ?: "Unknown album",
-                    persistentKey = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY)
-                )
+        if (timeline.windowCount < LARGE_QUEUE_SIZE) {
+            queueSnapshot = buildQueueSnapshot(timeline)
+            return
+        }
+        // Publish the new queue and its selected index together.
+        queueProjection = scope.launch {
+            val snapshot = withContext(Dispatchers.Default) {
+                buildQueueSnapshot(timeline) { ensureActive() }
             }
-
-            QueueTrack(
-                index = index,
-                title = title,
-                artist = artist,
-                song = artworkSong
-            )
+            queueProjection = null
+            queueSnapshot = snapshot
+            updateState()
         }
     }
+
+    private fun buildQueueSnapshot(timeline: Timeline, checkActive: () -> Unit = {}): List<QueueTrack> =
+        QueueStartupProfile.measure("ui_snapshot", timeline.windowCount) {
+            val window = Timeline.Window()
+            List(timeline.windowCount) { index ->
+                checkActive()
+                val item = timeline.getWindow(index, window).mediaItem
+                val title = item.mediaMetadata.title
+                    ?.toString()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Unknown title"
+
+                val artist = item.mediaMetadata.artist
+                    ?.toString()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Unknown artist"
+
+                val artworkSong = item.playbackUri()?.let { uri ->
+                    LocalSong(
+                        id = item.mediaId.toLongOrNull() ?: 0L,
+                        title = title,
+                        artist = artist,
+                        durationMs = item.mediaMetadata.extras?.getLong(LISTENING_DURATION_MS) ?: 0L,
+                        uri = uri,
+                        album = item.mediaMetadata.albumTitle?.toString() ?: "Unknown album",
+                        persistentKey = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY)
+                    )
+                }
+
+                QueueTrack(
+                    index = index,
+                    title = title,
+                    artist = artist,
+                    song = artworkSong
+                )
+            }
+        }
 
     private val playerListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) {
@@ -154,6 +188,10 @@ class RexyPlaybackController internal constructor(
         if (error != null) Log.w("RexyPlayback", "MediaController connection failed", error)
         controller?.removeListener(playerListener)
         controller = null
+        queuePreparation?.cancel()
+        queueProjection?.cancel()
+        queueProjection = null
+        queueTimeline = null
         val release = disconnect
         disconnect = null
         release?.invoke()
@@ -198,6 +236,7 @@ class RexyPlaybackController internal constructor(
     }
 
     private fun updateState() {
+        if (queueProjection != null) return
         val player = controller ?: return
 
         val item = player.currentMediaItem
@@ -305,7 +344,7 @@ class RexyPlaybackController internal constructor(
                     0L
                 }
 
-                if (current.positionMs != position) {
+                if (queueProjection == null && current.positionMs != position) {
                     _state.value = current.copy(
                         positionMs = position
                     )
@@ -320,6 +359,7 @@ class RexyPlaybackController internal constructor(
         playCollectionTrack(null, song, queue)
 
     fun playCollectionTrack(id: String?, song: LocalSong, queue: List<LocalSong>) {
+        cancelQueuePreparation()
         val player = controller ?: run {
             pendingPlaybackRequest = { playCollectionTrack(id, song, queue) }
             return
@@ -344,9 +384,10 @@ class RexyPlaybackController internal constructor(
     }
 
     fun shuffleCollection(id: String, songs: List<LocalSong>) =
-        playCollectionAt(shuffledQueue(songs), 0L, id)
+        playCollectionAt(songs, 0L, id, shuffle = true)
 
     fun reliveMoment(song: LocalSong, savedPositionMs: Long) {
+        cancelQueuePreparation()
         val start = momentStartPosition(savedPositionMs, song.durationMs)
         val player = controller ?: run {
             pendingPlaybackRequest = { reliveMoment(song, savedPositionMs) }
@@ -365,27 +406,72 @@ class RexyPlaybackController internal constructor(
         }
     }
 
+    private fun cancelQueuePreparation() {
+        pendingPlaybackRequest = null
+        queuePreparation?.cancel()
+        queuePreparation = null
+    }
+
     private fun playCollectionAt(
         songs: List<LocalSong>,
         positionMs: Long,
         id: String? = null,
         startIndex: Int = 0,
-        start: ListeningStart = ListeningStart.QUEUE_START
+        start: ListeningStart = ListeningStart.QUEUE_START,
+        shuffle: Boolean = false
     ) {
         if (songs.isEmpty()) return
+        cancelQueuePreparation()
 
         val player = controller ?: run {
-            pendingPlaybackRequest = { playCollectionAt(songs, positionMs, id, startIndex, start) }
+            pendingPlaybackRequest = { playCollectionAt(songs, positionMs, id, startIndex, start, shuffle) }
             return
         }
 
-        val mediaItems = buildPlaybackItems(songs, id, startIndex, start)
+        fun prepareItems(checkActive: () -> Unit = {}) =
+            QueueStartupProfile.measure("media_item_creation", songs.size) {
+                buildPlaybackItems(if (shuffle) shuffledQueue(songs) else songs, id, startIndex, start, checkActive)
+            }
 
-        player.setMediaItems(mediaItems, startIndex, positionMs)
-        refreshQueue(player)
-        player.prepare()
-        player.play()
-        updateState()
+        fun submit(items: List<MediaItem>) {
+            QueueStartupProfile.measure("controller_set_timeline", items.size) {
+                player.setMediaItems(items, startIndex, positionMs)
+            }
+            QueueStartupProfile.measure("controller_prepare_and_play", items.size) {
+                player.prepare()
+                player.play()
+            }
+            updateState()
+        }
+
+        if (songs.size < LARGE_QUEUE_SIZE) {
+            submit(prepareItems())
+        } else {
+            val canPlayLocally = usesLocalService &&
+                player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) &&
+                player.isCommandAvailable(Player.COMMAND_PREPARE) &&
+                player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)
+            queuePreparation = scope.launch {
+                val (items, sources) = withContext(Dispatchers.Default) {
+                    val items = prepareItems { ensureActive() }
+                    val sources = if (canPlayLocally) {
+                        QueueStartupProfile.measure("media_source_creation", items.size) {
+                            val factory = DefaultMediaSourceFactory(appContext)
+                            items.map { item ->
+                                ensureActive()
+                                factory.createMediaSource(item)
+                            }
+                        }
+                    } else null
+                    items to sources
+                }
+                queuePreparation = null
+                if (controller !== player) return@launch
+                if (sources == null || !RexyPlaybackService.playPreparedQueue(sources, startIndex, positionMs)) {
+                    submit(items)
+                }
+            }
+        }
     }
 
     fun startPlaybackFadeHold(): Long? {
@@ -397,6 +483,7 @@ class RexyPlaybackController internal constructor(
     fun releasePlaybackFadeHold(id: Long) = RexyManualFade.releaseHold(id)
 
     fun togglePlaybackWithFade() {
+        cancelQueuePreparation()
         val player = controller ?: return
         if (player.currentMediaItem == null) return
         // The service and UI share a process, just as for Rexy's sleep timer.
@@ -404,6 +491,7 @@ class RexyPlaybackController internal constructor(
     }
 
     fun togglePlayback() {
+        cancelQueuePreparation()
         val player = controller ?: return
         if (RexyManualFade.interceptToggle()) return
 
@@ -454,6 +542,7 @@ class RexyPlaybackController internal constructor(
             ) || !player.hasPreviousMediaItem()
         ) return null
 
+        cancelQueuePreparation()
         val previousIndex = player.currentMediaItemIndex
         player.seekToPreviousMediaItem()
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
@@ -469,6 +558,7 @@ class RexyPlaybackController internal constructor(
             ) || !player.hasNextMediaItem()
         ) return null
 
+        cancelQueuePreparation()
         val previousIndex = player.currentMediaItemIndex
         player.seekToNextMediaItem()
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
@@ -490,6 +580,7 @@ class RexyPlaybackController internal constructor(
 
         if (fromIndex == toIndex) return false
 
+        if (!queueItemIsCurrent(player, fromIndex) || !queueItemIsCurrent(player, toIndex)) return false
         player.moveMediaItem(fromIndex, toIndex)
 
         refreshQueue(player)
@@ -508,12 +599,22 @@ class RexyPlaybackController internal constructor(
             )
         ) return false
 
+        if (!queueItemIsCurrent(player, index)) return false
+        cancelQueuePreparation()
         if (index != player.currentMediaItemIndex) player.seekToDefaultPosition(index)
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         player.play()
 
         updateState()
         return player.currentMediaItemIndex == index
+    }
+
+    private fun queueItemIsCurrent(player: Player, index: Int): Boolean {
+        if (queueProjection == null) return true
+        // Source updates can rebuild the projection without moving the visible tracks.
+        val visibleSong = queueSnapshot.getOrNull(index)?.song ?: return false
+        val item = player.getMediaItemAt(index)
+        return item.mediaId == visibleSong.id.toString() && item.matches(visibleSong)
     }
 
     fun release() {
@@ -545,9 +646,11 @@ internal fun buildPlaybackItems(
     songs: List<LocalSong>,
     id: String?,
     startIndex: Int,
-    start: ListeningStart
+    start: ListeningStart,
+    checkActive: () -> Unit = {}
 ): List<MediaItem> {
     return songs.mapIndexed { index, track ->
+        checkActive()
         val extras = Bundle().apply {
             id?.let { putString(COLLECTION_ID, it) }
             putString(PLAYBACK_SONG_KEY, track.stableKey)

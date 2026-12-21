@@ -25,10 +25,12 @@ class NowPlayingMenuTest {
 
     private fun checkMenu(dark: Boolean, item: LocalSong) {
         var destination: Pair<String, String>? = null
+        var openedConnect = false
         compose.setContent {
             RexyTheme(darkTheme = dark) {
                 NowPlayingMenu(item, {}, {}, { page, key -> destination = page to key },
-                    Modifier, rememberUpdatedState(MaterialTheme.colorScheme.surface), {}, {})
+                    Modifier, rememberUpdatedState(MaterialTheme.colorScheme.surface), {}, {},
+                    onRexyConnect = { openedConnect = true })
             }
         }
         compose.onNodeWithContentDescription("Now Playing options").performClick()
@@ -38,7 +40,7 @@ class NowPlayingMenuTest {
             compose.onNodeWithText("Go to artist").assertDoesNotExist()
             compose.onNodeWithText("Go to album").assertDoesNotExist()
         }
-        labels.add("Song information")
+        labels.addAll(listOf("Song information", "Rexy Connect"))
         val tops = labels.map { compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top }
         assertTrue(tops.zipWithNext().all { (a, b) -> a < b })
         if (item == song) {
@@ -46,7 +48,10 @@ class NowPlayingMenuTest {
             compose.runOnIdle {
                 assertEquals(if (dark) "artistTracks" to "Artist" else "albumTracks" to "id:7", destination)
             }
+            compose.onNodeWithContentDescription("Now Playing options").performClick()
         }
+        compose.onNodeWithText("Rexy Connect").performClick()
+        compose.runOnIdle { assertTrue(openedConnect) }
     }
 
     @Test fun fileAndPlaylist() = runBlocking<Unit> {
