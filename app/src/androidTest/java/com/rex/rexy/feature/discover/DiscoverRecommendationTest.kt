@@ -44,11 +44,14 @@ class DiscoverRecommendationTest {
     fun freshAndSmallLibrariesDoNotInventContent() {
         val a = song(1, "Band", 420_000)
         val b = song(2, "Band", 420_000)
+        assertEquals(DiscoverPicks.ColdStart(ListeningEvidence.NO_HISTORY), picks(emptyList(), listen(a, 0)))
         assertEquals(DiscoverPicks.ColdStart(ListeningEvidence.NO_HISTORY), picks(listOf(a, b)))
-        assertEquals(DiscoverPicks.ColdStart(ListeningEvidence.INSUFFICIENT),
+        assertEquals(DiscoverPicks.ColdStart(ListeningEvidence.INSUFFICIENT), picks(listOf(a, b), listen(a, 0, elapsed = 4_000)))
+        assertEquals(DiscoverPicks.NoEligiblePicks,
             picks(listOf(a), listen(a, 0, start = ListeningStart.MANUAL_SELECTION)))
-        assertEquals(DiscoverPicks.ColdStart(ListeningEvidence.INSUFFICIENT),
-            picks(listOf(a, b), listen(a, 0)))
+        val casual = picks(listOf(a, b), listen(a, 0)) as DiscoverPicks.Ready
+        assertEquals(listOf(b), casual.hiddenGems)
+        assertTrue(casual.moreFromArtist.isEmpty())
     }
 
     @Test
@@ -62,8 +65,10 @@ class DiscoverRecommendationTest {
 
         val twice = picks(listOf(a, b), listen(a, 0), listen(a, 1)) as DiscoverPicks.Ready
         assertEquals(listOf(b), twice.moreFromArtist)
-        assertEquals(DiscoverPicks.ColdStart(ListeningEvidence.INSUFFICIENT),
-            picks(listOf(a, b), listen(a, 0), listen(a, 1, start = ListeningStart.AUTOMATIC_REPEAT)))
+        val repeated = picks(listOf(a, b), listen(a, 0),
+            listen(a, 1, start = ListeningStart.AUTOMATIC_REPEAT)) as DiscoverPicks.Ready
+        assertTrue(repeated.moreFromArtist.isEmpty())
+        assertEquals(listOf(b), repeated.hiddenGems)
     }
 
     @Test
@@ -99,8 +104,62 @@ class DiscoverRecommendationTest {
         val repeated = picks(library, seed, sample, secondVisit, skip, repeatedSkip)
             as DiscoverPicks.Ready
         assertEquals(listOf(unheard, sampled, partial), repeated.moreFromArtist)
-        assertEquals(DiscoverPicks.ColdStart(ListeningEvidence.INSUFFICIENT), picks(listOf(a, avoided),
+        assertEquals(DiscoverPicks.NoEligiblePicks, picks(listOf(a, avoided),
             seed, skip, repeatedSkip))
+    }
+
+    @Test
+    fun familiarArtistPicksStayBelowThatArtistsUsualFavorites() {
+        val favorite = song(1, "Band")
+        val lighter = song(2, "Band")
+        val repeated = song(3, "Band")
+        val equalFavorite = song(4, "Band")
+        val other = song(5, "Other")
+        val library = listOf(favorite, lighter, repeated, equalFavorite, other)
+        val events = List(3) { listen(favorite, it) } + List(3) { listen(equalFavorite, it) } +
+            listOf(listen(lighter, 1), listen(repeated, 1), listen(repeated, 2))
+        val familiar = buildDiscoverPicks(library, history(events), now) as DiscoverPicks.Ready
+        assertEquals(listOf(lighter, repeated), familiar.moreFromArtist)
+        assertTrue(familiar.artistUsesFamiliarSongs)
+        assertEquals(listOf(other), familiar.hiddenGems)
+        assertTrue(familiar.rediscover.isEmpty())
+
+        val newSong = song(6, "Band")
+        val exploring = buildDiscoverPicks(library + newSong, history(events), now) as DiscoverPicks.Ready
+        assertEquals(listOf(newSong), exploring.moreFromArtist)
+        assertTrue(!exploring.artistUsesFamiliarSongs)
+    }
+
+    @Test
+    fun hiddenGemsUseRelativePlaysAndExcludeRepeatedManualSkips() {
+        val favorite = song(1, "Favorite")
+        val anotherFavorite = song(2, "Other favorite")
+        val rare = song(3, "Rare")
+        val unheard = song(4, "Unheard")
+        val avoided = song(5, "Avoided")
+        val sameDaySkip = song(6, "Sampled")
+        val library = listOf(favorite, anotherFavorite, rare, unheard, avoided, sameDaySkip)
+        val events = List(3) { listen(favorite, it) } + List(4) { listen(anotherFavorite, it) } +
+            List(2) { listen(sameDaySkip, 0, elapsed = 2_000, end = ListeningEnd.MANUAL_SKIP) } +
+            listOf(listen(rare, 1), listen(avoided, 1, elapsed = 2_000, end = ListeningEnd.MANUAL_SKIP),
+                listen(avoided, 2, elapsed = 2_000, end = ListeningEnd.MANUAL_SKIP))
+        val result = buildDiscoverPicks(library, history(events), now) as DiscoverPicks.Ready
+        assertEquals(listOf(unheard, sameDaySkip, rare), result.hiddenGems)
+        assertTrue(result.moreFromArtist.isEmpty())
+    }
+
+    @Test
+    fun largeLibraryPicksAreBoundedDistinctAndStableWithinTheDay() {
+        val library = (1L..3_000L).map { song(it, "Artist ${it / 30}") }
+        val first = library.first()
+        val underplayed = library[50]
+        val events = history(List(5) { listen(first, it, start = ListeningStart.MANUAL_SELECTION) } +
+            listOf(listen(underplayed, 1)))
+        val result = buildDiscoverPicks(library, events, now) as DiscoverPicks.Ready
+        assertEquals(12, result.moreFromArtist.size)
+        assertEquals(12, result.hiddenGems.size)
+        assertEquals(24, (result.moreFromArtist + result.hiddenGems).map(LocalSong::stableKey).distinct().size)
+        assertEquals(result, buildDiscoverPicks(library.reversed(), events, now + 3_600_000))
     }
 
     @Test
@@ -146,8 +205,8 @@ class DiscoverRecommendationTest {
         assertEquals(listOf(long), ready.deepListens)
         assertNull(ready.topArtist)
         assertTrue(ready.rediscover.isEmpty())
-        assertEquals(DiscoverPicks.ColdStart(ListeningEvidence.INSUFFICIENT),
-            picks(listOf(long, unrelated), listen(long, 0, elapsed = 32_000)))
+        val brief = picks(listOf(long, unrelated), listen(long, 0, elapsed = 32_000)) as DiscoverPicks.Ready
+        assertTrue(brief.deepListens.isEmpty())
         val renewed = picks(listOf(long, unrelated), listen(long, 1, elapsed = 2_000, end = ListeningEnd.MANUAL_SKIP),
             listen(long, 3, elapsed = 2_000, end = ListeningEnd.MANUAL_SKIP), listen(long, 0, elapsed = 130_000))
             as DiscoverPicks.Ready
@@ -194,8 +253,10 @@ class DiscoverRecommendationTest {
         val renamed = alias.copy(artist = "Corrected", enrichedMetadata = alias.enrichedMetadata!!.copy(artist = "Corrected"))
         val reconciled = published.withLibrary(listOf(a, renamed, different, ambiguous)).picks as DiscoverPicks.Ready
         assertEquals(listOf(renamed), reconciled.moreFromArtist)
-        assertEquals(DiscoverPicks.ColdStart(ListeningEvidence.INSUFFICIENT),
-            published.withLibrary(listOf(a, different, ambiguous)).picks)
+        val withoutArtist = published.withLibrary(listOf(a, different, ambiguous)).picks as DiscoverPicks.Ready
+        assertNull(withoutArtist.topArtist)
+        assertTrue(withoutArtist.moreFromArtist.isEmpty())
+        assertEquals(setOf(different, ambiguous), withoutArtist.hiddenGems.toSet())
     }
 
     @Test

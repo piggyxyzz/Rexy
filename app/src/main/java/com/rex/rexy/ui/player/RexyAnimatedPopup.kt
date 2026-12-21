@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.player
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
@@ -19,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
@@ -38,6 +40,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -172,11 +175,12 @@ internal class RexyPopupActions(private val state: RexyPopupState, private val c
         divider: Boolean = false,
         enabled: Boolean = true,
         dismissOnClick: Boolean = true,
+        @DrawableRes leadingIcon: Int? = null,
         onClick: () -> Unit
     ) {
         RexyPopupItem(divider = divider, enabled = enabled, dismissOnClick = dismissOnClick, text = {
             Text(label, fontFamily = RexyFontFamily, fontWeight = FontWeight.Medium, fontSize = if (compact) 14.sp else 15.sp)
-        }, onClick = onClick)
+        }, leadingIcon = leadingIcon, onClick = onClick)
     }
 
     @Composable
@@ -185,11 +189,13 @@ internal class RexyPopupActions(private val state: RexyPopupState, private val c
         enabled: Boolean = true,
         text: @Composable () -> Unit,
         dismissOnClick: Boolean = true,
+        @DrawableRes leadingIcon: Int? = null,
+        modifier: Modifier = Modifier,
         onClick: () -> Unit
     ) {
         val dividerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
         val padding = MenuDefaults.DropdownMenuItemContentPadding
-        val modifier = if (divider) Modifier.drawBehind {
+        val dividerModifier = if (divider) Modifier.drawBehind {
             val left = padding.calculateLeftPadding(layoutDirection).toPx()
             val right = size.width - padding.calculateRightPadding(layoutDirection).toPx()
             if (right > left) {
@@ -198,7 +204,16 @@ internal class RexyPopupActions(private val state: RexyPopupState, private val c
             }
         } else Modifier
         DropdownMenuItem(
-            text = text, modifier = modifier, enabled = enabled,
+            text = text, modifier = modifier.then(dividerModifier), enabled = enabled,
+            leadingIcon = leadingIcon?.let { icon ->
+                {
+                    Icon(
+                        painter = painterResource(icon),
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            },
             onClick = {
                 if (state.expanded) {
                     if (dismissOnClick) state.dismiss()

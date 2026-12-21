@@ -7,6 +7,9 @@ import com.rex.rexy.data.local.ListeningStart
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.SongListeningSummary
 import com.rex.rexy.data.local.stableKey
+import java.time.Instant
+import java.time.ZoneId
+
 
 internal const val DISCOVER_DAY_MS = 86_400_000L
 internal const val DISCOVER_ACTIVITY_WINDOW_MS = 120 * DISCOVER_DAY_MS
@@ -27,9 +30,10 @@ private data class TrackHistory(
     val meaningful: List<DiscoverListeningEvent>,
     val repeatedlySkipped: Boolean
 ) {
+    val playCount = summary?.meaningfulPlayCount ?: 0
     val exploration = when {
         summary == null -> Exploration.UNHEARD
-        summary.meaningfulPlayCount > 0 -> Exploration.SUBSTANTIAL
+        playCount > 0 -> Exploration.SUBSTANTIAL
         summary.partialCount > 0 -> Exploration.PARTIAL
         else -> Exploration.SAMPLED
     }
@@ -62,24 +66,35 @@ internal fun buildDiscoverPicks(
         key to TrackHistory(summary, events.filter(DiscoverListeningEvent::meaningful), repeatedSkips)
     }
     val artists = discoverArtists(songs)
-    val rediscover = rankRediscover(songs, tracks, nowMs)
-
-    val artist = rankArtist(artists, tracks, nowMs)
+    val zone = ZoneId.systemDefault()
+    val dayStartMs = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        .atStartOfDay(zone).toInstant().toEpochMilli()
+    val rediscover = rankRediscover(songs, tracks, nowMs, dayStartMs)
+    val artist = rankArtist(artists, tracks, nowMs, dayStartMs)
     val deep = rankDeepListens(songs, artists, tracks, nowMs)
+    val gems = rankHiddenGems(songs, tracks)
 
-    val (displayedRediscover, more, deepListens) = allocateRails(listOf(rediscover, artist?.songs.orEmpty(), deep))
+    val (displayedRediscover, more, deepListens, hiddenGems) =
+        allocateRails(listOf(rediscover, artist?.songs.orEmpty(), deep), gems)
 
-    if (displayedRediscover.isEmpty() && more.isEmpty() && deepListens.isEmpty()) {
-        return DiscoverPicks.ColdStart(if (history.summaries.isEmpty()) ListeningEvidence.NO_HISTORY else ListeningEvidence.INSUFFICIENT)
+    if (displayedRediscover.isEmpty() && more.isEmpty() && deepListens.isEmpty() && hiddenGems.isEmpty()) {
+        return when {
+            tracks.values.any { it.playCount > 0 } -> DiscoverPicks.NoEligiblePicks
+            tracks.values.any { it.summary != null } -> DiscoverPicks.ColdStart(ListeningEvidence.INSUFFICIENT)
+            else -> DiscoverPicks.ColdStart(ListeningEvidence.NO_HISTORY)
+        }
     }
 
-    return DiscoverPicks.Ready(displayedRediscover, artist?.name, more, deepListens, artist?.key)
+    val shownArtist = artist?.takeIf { more.isNotEmpty() }
+    return DiscoverPicks.Ready(displayedRediscover, shownArtist?.name, more, deepListens, shownArtist?.key,
+        hiddenGems, more.firstOrNull()?.let { tracks.getValue(it.stableKey).playCount > 0 } ?: false)
 }
 
 private fun rankRediscover(
     songs: List<LocalSong>,
     tracks: Map<String, TrackHistory>,
-    nowMs: Long
+    nowMs: Long,
+    dayStartMs: Long
 ): List<LocalSong> {
     data class Candidate(val song: LocalSong, val score: Double, val lastMeaningful: Long)
     return songs.mapNotNull { song ->
@@ -102,7 +117,8 @@ private fun rankRediscover(
         val quiet = nowMs - summary.lastExposureAtMs
         if (idle < waitMs || quiet < maxOf(3 * DISCOVER_DAY_MS, waitMs / 2)) return@mapNotNull null
 
-        val score = (idle / waitMs).coerceAtMost(3) + summary.meaningfulPlayCount.coerceAtMost(4) * 0.35 +
+        // Keep the order steady during the day while checking eligibility against actual elapsed time.
+        val score = ((dayStartMs - last) / waitMs).coerceIn(0, 3) + summary.meaningfulPlayCount.coerceAtMost(4) * 0.35 +
             coverage(summary.maxSessionCoverageMs, song.durationMs) * 0.5
         Candidate(song, score, last)
     }.sortedWith(compareByDescending<Candidate> { it.score }
@@ -112,25 +128,30 @@ private fun rankRediscover(
 private fun rankArtist(
     artists: List<DiscoverArtist>,
     tracks: Map<String, TrackHistory>,
-    nowMs: Long
+    nowMs: Long,
+    dayStartMs: Long
 ): DiscoverArtist? {
-    data class Candidate(val artist: DiscoverArtist, val score: Double, val latest: Long)
+    data class Candidate(val artist: DiscoverArtist, val exploring: Boolean, val score: Double, val latest: Long)
     return artists.mapNotNull { artist ->
         val interest = artist.songs.flatMap { tracks.getValue(it.stableKey).engaged(nowMs) }
         val latest = interest.maxOfOrNull(DiscoverListeningEvent::listenedAtMs) ?: return@mapNotNull null
         val strongRecent = interest.any { nowMs - it.listenedAtMs < 14 * DISCOVER_DAY_MS && it.strong() }
         if (!strongRecent && (interest.size < 2 || nowMs - latest >= 28 * DISCOVER_DAY_MS)) return@mapNotNull null
 
-        val eligible = artist.songs.filter {
-            val track = tracks.getValue(it.stableKey)
-            track.exploration != Exploration.SUBSTANTIAL && !track.repeatedlySkipped
+        val available = artist.songs.filterNot { tracks.getValue(it.stableKey).repeatedlySkipped }
+        val unexplored = available.filter { tracks.getValue(it.stableKey).playCount == 0 }
+        val eligible = unexplored.ifEmpty {
+            val mostPlayed = artist.songs.maxOf { tracks.getValue(it.stableKey).playCount }
+            available.filter { tracks.getValue(it.stableKey).playCount < mostPlayed }
         }.sortedWith(compareBy<LocalSong> { tracks.getValue(it.stableKey).exploration }
+            .thenBy { tracks.getValue(it.stableKey).playCount }
             .thenBy { tracks.getValue(it.stableKey).summary?.totalListenedMs ?: 0 }
             .thenBy(LocalSong::stableKey))
         if (eligible.isEmpty()) return@mapNotNull null
 
         val score = interest.groupBy { it.listenedAtMs / DISCOVER_DAY_MS }.values.sumOf { day ->
-            val ageDays = (nowMs - day.maxOf(DiscoverListeningEvent::listenedAtMs)) / DISCOVER_DAY_MS
+            val ageDays = (dayStartMs - day.maxOf(DiscoverListeningEvent::listenedAtMs))
+                .coerceAtLeast(0) / DISCOVER_DAY_MS
             val recency = 1.0 / (1 shl (ageDays / 7).toInt())
             day.sumOf { event ->
                 val intent = when (event.startReason) {
@@ -142,9 +163,21 @@ private fun rankArtist(
                     0.75 * coverage(event.uniqueHeardMs, event.durationMs) + intent
             }.coerceAtMost(4.0) * recency
         }
-        Candidate(artist.copy(songs = eligible), score, latest)
-    }.minWithOrNull(compareByDescending<Candidate> { it.score }.thenByDescending { it.latest }
+        Candidate(artist.copy(songs = eligible), unexplored.isNotEmpty(), score, latest)
+    }.minWithOrNull(compareByDescending<Candidate> { it.exploring }
+        .thenByDescending { it.score }.thenByDescending { it.latest }
         .thenBy { it.artist.key })?.artist
+}
+
+private fun rankHiddenGems(songs: List<LocalSong>, tracks: Map<String, TrackHistory>): List<LocalSong> {
+    val playedCounts = tracks.values.map(TrackHistory::playCount).filter { it > 0 }.sorted()
+    val typicalPlays = playedCounts.getOrNull(playedCounts.size / 2) ?: return emptyList()
+    return songs.filter {
+        val track = tracks.getValue(it.stableKey)
+        track.playCount < typicalPlays && !track.repeatedlySkipped
+    }.sortedWith(compareBy<LocalSong> { tracks.getValue(it.stableKey).playCount }
+        .thenBy { tracks.getValue(it.stableKey).summary?.lastExposureAtMs ?: Long.MIN_VALUE }
+        .thenBy(LocalSong::stableKey))
 }
 
 private fun rankDeepListens(
@@ -171,18 +204,32 @@ private fun rankDeepListens(
 
 internal val LocalSong.isDiscoverLongTrack: Boolean get() = durationMs >= LONG_TRACK_MS
 
-private fun allocateRails(rails: List<List<LocalSong>>): List<List<LocalSong>> {
-    val used = mutableSetOf<String>()
-    // Reserve a representative for narrow rails before generous ones fill their slots.
-    val firstKeys = rails.indices.sortedBy { rails[it].size }.associateWith { index ->
-        val ranked = rails[index]
-        ranked.firstOrNull { used.add(it.stableKey) }?.stableKey ?: ranked.firstOrNull()?.stableKey
+private fun allocateRails(rails: List<List<LocalSong>>, gems: List<LocalSong>): List<List<LocalSong>> {
+    val reserved = mutableMapOf<String, Int>()
+    fun reserve(index: Int, seen: MutableSet<String>): Boolean {
+        val free = rails[index].firstOrNull { it.stableKey !in seen && it.stableKey !in reserved }
+        if (free != null) {
+            reserved[free.stableKey] = index
+            return true
+        }
+        return rails[index].any { song ->
+            val key = song.stableKey
+            val owner = reserved[key]
+            if (owner == null || !seen.add(key) || !reserve(owner, seen)) return@any false
+            reserved[key] = index
+            true
+        }
     }
-    return rails.mapIndexed { index, ranked ->
+    // Reassign a slot only when its current rail has an alternative.
+    rails.indices.sortedBy { rails[it].size }.forEach { reserve(it, mutableSetOf()) }
+    val firstKeys = reserved.entries.associate { (key, index) -> index to key }
+    val used = reserved.keys.toMutableSet()
+    val dedicated = rails.mapIndexed { index, ranked ->
         ranked.asSequence()
             .filter { it.stableKey == firstKeys[index] || used.add(it.stableKey) }
             .take(RAIL_LIMIT).toList()
     }
+    return dedicated + listOf(gems.asSequence().filter { used.add(it.stableKey) }.take(RAIL_LIMIT).toList())
 }
 
 internal fun DiscoverPicks.Ready.preferOutsideRankedPreview(ranked: List<LocalSong>): DiscoverPicks.Ready {
@@ -190,7 +237,7 @@ internal fun DiscoverPicks.Ready.preferOutsideRankedPreview(ranked: List<LocalSo
     val shown = ranked.mapTo(HashSet(), LocalSong::stableKey)
     fun preferOtherSongs(rail: List<LocalSong>) = rail.filterNot { it.stableKey in shown }.ifEmpty { rail.take(1) }
     return copy(rediscover = preferOtherSongs(rediscover), moreFromArtist = preferOtherSongs(moreFromArtist),
-        deepListens = preferOtherSongs(deepListens))
+        deepListens = preferOtherSongs(deepListens), hiddenGems = preferOtherSongs(hiddenGems))
 }
 
 private fun SongListeningSummary.lastMeaningfulAt(): Long? =

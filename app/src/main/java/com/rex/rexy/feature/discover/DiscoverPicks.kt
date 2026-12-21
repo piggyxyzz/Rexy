@@ -85,12 +85,15 @@ internal fun dailyMixSeed(calendar: Calendar, slot: DaySlot): Long =
 
 internal sealed interface DiscoverPicks {
     data class ColdStart(val evidence: ListeningEvidence) : DiscoverPicks
+    data object NoEligiblePicks : DiscoverPicks
 
     data class Ready(
         val rediscover: List<LocalSong>,
         val topArtist: String?,
         val moreFromArtist: List<LocalSong>,
         val deepListens: List<LocalSong>,
-        val artistKey: String? = null
+        val artistKey: String? = null,
+        val hiddenGems: List<LocalSong> = emptyList(),
+        val artistUsesFamiliarSongs: Boolean = false
     ) : DiscoverPicks
 }

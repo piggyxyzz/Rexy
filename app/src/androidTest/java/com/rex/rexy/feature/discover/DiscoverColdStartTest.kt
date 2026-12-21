@@ -114,8 +114,8 @@ class DiscoverColdStartTest {
             val rediscover = song.copy(id = 2L, title = "Previously played song")
             // The recent skip blocks the original track, even when there is an old substantial listen.
             record(30_000L, System.currentTimeMillis() - TimeUnit.DAYS.toMillis(16))
-            assertTrue(runBlocking {
-                withTimeout(5_000) { observeDiscoverPicks(library) { database }.mapNotNull { it.data }.first() } is DiscoverPicks.ColdStart
+            assertEquals(DiscoverPicks.NoEligiblePicks, runBlocking {
+                withTimeout(5_000) { observeDiscoverPicks(library) { database }.mapNotNull { it.data }.first() }
             })
             runBlocking(Dispatchers.IO) {
                 for (daysAgo in listOf(15L, 16L)) {
@@ -134,6 +134,50 @@ class DiscoverColdStartTest {
             compose.onNodeWithText("Rediscover").assertIsDisplayed()
             compose.onNodeWithText(coldStart).assertDoesNotExist()
             compose.onNodeWithText("Discover").assertIsDisplayed()
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun hiddenGemsReactToListeningWhileDiscoverStaysOpen() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, RexyDatabase::class.java).build()
+        val first = LocalSong(1L, "First track", "First artist", 180_000L, Uri.EMPTY)
+        val second = LocalSong(2L, "Second track", "Second artist", 180_000L, Uri.EMPTY)
+        val picksFlow = observeDiscoverPicks(flowOf(listOf(first, second))) { database }.mapNotNull { it.data }
+        fun record(song: LocalSong) = runBlocking(Dispatchers.IO) {
+            database.playEvents().insert(PlayEvent(
+                songKey = song.stableKey, title = song.title, artist = song.artist, album = song.album,
+                durationMs = song.durationMs, startedAtMs = System.currentTimeMillis(), listenedMs = 35_000,
+                completed = false
+            ))
+        }
+        try {
+            compose.setContent {
+                val picks by picksFlow.collectAsState(initial = null)
+                RexyTheme {
+                    DiscoverScreen(
+                        hasSongs = true, picks = picks, permissionGranted = true, isLoading = false,
+                        hasError = false, onRequestMusicPermission = {}, onSongSelected = { _, _ -> },
+                        mostPlayed = emptyList(), onOpenMostPlayed = {}, onExploreLibrary = {},
+                        onMostPlayedSongSelected = {}, scrollState = rememberScrollState()
+                    )
+                }
+            }
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("Your listening starts here").fetchSemanticsNodes().isNotEmpty()
+            }
+            record(first)
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("Hidden gems").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Second track").assertIsDisplayed()
+            record(second)
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("No new picks right now").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Hidden gems").assertDoesNotExist()
         } finally {
             database.close()
         }

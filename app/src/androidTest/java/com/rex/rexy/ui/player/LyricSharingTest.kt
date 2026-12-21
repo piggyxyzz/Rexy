@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -26,7 +27,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.espresso.Espresso.pressBack
 import androidx.core.content.FileProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -122,12 +125,33 @@ class LyricSharingTest {
     }
 
     @Test
-    fun importMenuReplacesMainMenuAndReturnsWithBack() {
-        val file = lyricFixture("First lyric")
+    fun overflowMenuLayoutInLight() = checkOverflowMenu(dark = false)
+
+    @Test
+    fun importMenuReplacesMainMenuAndReturnsWithBack() = checkOverflowMenu(dark = true)
+
+    private fun checkOverflowMenu(dark: Boolean) {
+        val file = lyricFixture("[00:01.000]First lyric")
         try {
-            showLyrics(file, dark = true)
+            showLyrics(file, dark)
             waitForText("First lyric")
             compose.onNodeWithContentDescription("Lyrics options").performClick()
+            for (label in listOf("Choose lyrics source", "Adjust synchronization", "Edit synchronization")) {
+                val text = compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+                val layouts = mutableListOf<TextLayoutResult>()
+                text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val layout = layouts.single()
+                assertEquals("$label line count", 1, layout.lineCount)
+                assertEquals("$label character count", label.length, layout.getLineEnd(0))
+                assertTrue("$label fits its text column", layout.getLineRight(0) <= layout.size.width + 1f)
+            }
+            val adjustment = compose.onNodeWithText("Adjust synchronization", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            val offset = compose.onNodeWithText("0.0 s", useUnmergedTree = true)
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertEquals(adjustment.left, offset.left, 0.5f)
+            assertTrue(offset.top >= adjustment.bottom)
+
             tap("Import lyrics")
             compose.onNodeWithText("Choose file").assertIsDisplayed()
             compose.onNodeWithText("Paste lyrics").assertIsDisplayed()

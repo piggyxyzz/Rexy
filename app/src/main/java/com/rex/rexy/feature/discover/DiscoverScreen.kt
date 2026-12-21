@@ -70,7 +70,6 @@ internal fun DiscoverScreen(
         (picks as? DiscoverPicks.Ready)?.preferOutsideRankedPreview(mostPlayed.take(MOST_PLAYED_PREVIEW_LIMIT))
     }
     val destination = when {
-        !permissionGranted -> DiscoverPage.Permission
         isLoading -> DiscoverPage.Loading
         hasError -> DiscoverPage.Error
         !hasSongs -> DiscoverPage.Empty
@@ -83,7 +82,7 @@ internal fun DiscoverScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .then(if (destination == DiscoverPage.Permission) Modifier else Modifier.verticalScroll(scrollState))
+            .then(if (permissionGranted) Modifier.verticalScroll(scrollState) else Modifier)
             .padding(bottom = LocalRexyBottomClearance.current)
     ) {
         Spacer(Modifier.height(12.dp))
@@ -100,6 +99,15 @@ internal fun DiscoverScreen(
 
         Spacer(Modifier.height(20.dp))
 
+        if (!permissionGranted) {
+            MusicAccessPrompt(
+                "Hard to discover what we can’t access.",
+                onRequestMusicPermission,
+                Modifier.padding(horizontal = 20.dp)
+            )
+            return@Column
+        }
+
         AnimatedContent(
             targetState = destination,
             modifier = Modifier.fillMaxWidth(),
@@ -110,12 +118,6 @@ internal fun DiscoverScreen(
         ) { page ->
             Column(Modifier.fillMaxWidth()) {
                 when (page) {
-                    DiscoverPage.Permission -> MusicAccessPrompt(
-                        "Hard to discover what we can’t access.",
-                        onRequestMusicPermission,
-                        Modifier.padding(horizontal = 20.dp)
-                    )
-
                     DiscoverPage.Loading -> {
                         Column(Modifier.padding(horizontal = 20.dp)) {
                             CircularProgressIndicator()
@@ -147,7 +149,7 @@ internal fun DiscoverScreen(
                     }
 
                     DiscoverPage.ColdStart -> DiscoverColdStart(
-                        noHistory = (picks as? DiscoverPicks.ColdStart)?.evidence == ListeningEvidence.NO_HISTORY,
+                        picks = picks,
                         onExploreLibrary = onExploreLibrary
                     )
 
@@ -164,8 +166,13 @@ internal fun DiscoverScreen(
                                     modifier = Modifier.padding(horizontal = 20.dp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             } else {
-                                TextButton(onClick = onExploreLibrary, modifier = Modifier.padding(horizontal = 12.dp)) {
-                                    Text("Explore your library")
+                                Column(Modifier.padding(horizontal = 20.dp)) {
+                                    Text(
+                                        "No other picks right now.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    TextButton(onClick = onExploreLibrary) { Text("Explore your library") }
                                 }
                             }
                         }
@@ -181,11 +188,19 @@ internal fun DiscoverScreen(
                         if (ready.topArtist != null && ready.moreFromArtist.isNotEmpty()) {
                             SongRail(
                                 title = "More from ${ready.topArtist}",
-                                subtitle = "More to explore in your library",
+                                subtitle = if (ready.artistUsesFamiliarSongs) "Tracks you play less often"
+                                    else "More to explore in your library",
                                 songs = ready.moreFromArtist,
                                 onSongSelected = onSongSelected
                             )
                         }
+
+                        if (ready.hiddenGems.isNotEmpty()) SongRail(
+                            title = "Hidden gems",
+                            subtitle = "Overlooked tracks in your library",
+                            songs = ready.hiddenGems,
+                            onSongSelected = onSongSelected
+                        )
 
                         if (ready.deepListens.isNotEmpty()) {
                             SongRail(
@@ -202,11 +217,19 @@ internal fun DiscoverScreen(
     }
 }
 
-private enum class DiscoverPage { Permission, Loading, Error, StatisticsError, Empty, ColdStart, Content }
+private enum class DiscoverPage { Loading, Error, StatisticsError, Empty, ColdStart, Content }
 
 @Composable
-private fun DiscoverColdStart(noHistory: Boolean, onExploreLibrary: () -> Unit) {
+private fun DiscoverColdStart(picks: DiscoverPicks?, onExploreLibrary: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val (title, message) = when {
+        picks == DiscoverPicks.NoEligiblePicks ->
+            "No new picks right now" to "Explore your library for something to play."
+        (picks as? DiscoverPicks.ColdStart)?.evidence == ListeningEvidence.NO_HISTORY ->
+            "Your listening starts here" to "Play a song you like to start getting picks from your library."
+        else ->
+            "No recommendations yet" to "Listen a little longer to a song you like to help Rexy learn your taste."
+    }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -214,22 +237,20 @@ private fun DiscoverColdStart(noHistory: Boolean, onExploreLibrary: () -> Unit) 
         RexyReaction(Modifier.size(108.dp))
         Spacer(Modifier.height(20.dp))
         Text(
-            if (noHistory) "What are you looking at?\nWe just met." else "No recommendations yet",
+            title,
             modifier = Modifier.semantics { heading() },
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             color = colors.onSurface
         )
-        if (noHistory) {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "Play some music first. I'll figure out your taste along the way.",
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-                color = colors.onSurfaceVariant
-            )
-        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            message,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            color = colors.onSurfaceVariant
+        )
         Spacer(Modifier.height(20.dp))
         Button(onClick = onExploreLibrary) { Text("Explore your library") }
     }
@@ -249,6 +270,7 @@ private fun SongRail(
         ) {
             Text(
                 text = title,
+                modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,

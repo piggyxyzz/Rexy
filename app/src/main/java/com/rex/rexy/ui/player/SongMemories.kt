@@ -18,6 +18,7 @@ import com.rex.rexy.ui.components.LocalSongArtwork
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.rex.rexy.R
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.SongMemory
 import com.rex.rexy.data.local.SongMemoryStore
@@ -48,20 +49,29 @@ internal fun NowPlayingMenu(
         librarySong?.takeIf { com.rex.rexy.data.metadata.usefulAlbum(it.displayAlbum) }
     }
     RexyOverflowMenu("Now Playing options", panelTint, modifier) {
-        RexyPopupItem("Add to playlist", divider = true, enabled = librarySong != null) { librarySong?.let(onAdd) }
-        RexyPopupItem("Save moment", onClick = onSaveMoment)
-        RexyPopupItem("Song memories", divider = true, onClick = onOpenMemories)
-        if (librarySong != null) RexyPopupItem("Show in library", divider = artist == null && album == null) {
+        RexyPopupItem(
+            "Add to playlist",
+            divider = true,
+            enabled = librarySong != null,
+            leadingIcon = R.drawable.rexy_playlist_add
+        ) { librarySong?.let(onAdd) }
+        RexyPopupItem("Save moment", leadingIcon = R.drawable.rexy_bookmark, onClick = onSaveMoment)
+        RexyPopupItem("Song memories", divider = true, leadingIcon = R.drawable.rexy_library_history, onClick = onOpenMemories)
+        if (librarySong != null) RexyPopupItem(
+            "Show in library",
+            divider = artist == null && album == null,
+            leadingIcon = R.drawable.rexy_library_song
+        ) {
             onOpenGroup("local", librarySong.uri.toString())
         }
-        if (artist != null) RexyPopupItem("Go to artist", divider = album == null) {
+        if (artist != null) RexyPopupItem("Go to artist", divider = album == null, leadingIcon = R.drawable.rexy_library_artist) {
             onOpenGroup("artistTracks", artist)
         }
-        if (album != null) RexyPopupItem("Go to album", divider = true) {
+        if (album != null) RexyPopupItem("Go to album", divider = true, leadingIcon = R.drawable.rexy_library_album) {
             onOpenGroup("albumTracks", album.displayAlbumKey)
         }
-        RexyPopupItem("Song information", divider = true, onClick = onInformation)
-        RexyPopupItem("Rexy Connect", onClick = onRexyConnect)
+        RexyPopupItem("Song information", divider = true, leadingIcon = R.drawable.rexy_information, onClick = onInformation)
+        RexyPopupItem("Rexy Connect", leadingIcon = R.drawable.rexy_link, onClick = onRexyConnect)
     }
 }
 

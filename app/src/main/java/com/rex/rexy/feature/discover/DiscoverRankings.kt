@@ -6,7 +6,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
-import com.rex.rexy.data.local.ListeningEvidence
 import com.rex.rexy.data.local.ListeningQuery
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.RexyDatabase
@@ -40,17 +39,18 @@ private class DiscoverLibrary(val songs: List<LocalSong>) {
     fun reconcile(rankings: DiscoverRankings): DiscoverRankings {
         val checkedPicks = rankings.recommendations.mapData { picks ->
             when (picks) {
-                is DiscoverPicks.ColdStart -> picks
+                is DiscoverPicks.ColdStart, DiscoverPicks.NoEligiblePicks -> picks
                 is DiscoverPicks.Ready -> {
                     val rediscover = current(picks.rediscover)
                     val deep = current(picks.deepListens).filter(LocalSong::isDiscoverLongTrack)
+                    val gems = current(picks.hiddenGems)
                     val artist = picks.artistKey?.let { artists[it] }
                     val members = artist?.songs?.mapTo(HashSet(), LocalSong::stableKey).orEmpty()
                     val more = current(picks.moreFromArtist).filter { it.stableKey in members }
-                    if (rediscover.isEmpty() && more.isEmpty() && deep.isEmpty()) {
-                        DiscoverPicks.ColdStart(ListeningEvidence.INSUFFICIENT)
+                    if (rediscover.isEmpty() && more.isEmpty() && deep.isEmpty() && gems.isEmpty()) {
+                        DiscoverPicks.NoEligiblePicks
                     } else picks.copy(rediscover = rediscover, topArtist = (artist?.name ?: picks.topArtist).takeIf { more.isNotEmpty() },
-                        moreFromArtist = more, deepListens = deep)
+                        moreFromArtist = more, deepListens = deep, hiddenGems = gems)
                 }
             }
         }

@@ -594,11 +594,19 @@ internal fun RexyLyrics(
             var importMenu by remember { mutableStateOf(false) }
             val canImport = !editorBusy && !importing && pendingImportKey == null
             if (importMenu) {
-                RexyPopupItem("Back", divider = true, dismissOnClick = false) { importMenu = false }
-                RexyPopupItem("Choose file", divider = true, enabled = canImport, onClick = ::chooseLyricsFile)
-                RexyPopupItem("Paste lyrics", enabled = canImport, onClick = ::openPasteLyrics)
+                RexyPopupItem("Back", divider = true, dismissOnClick = false, leadingIcon = R.drawable.rexy_back) {
+                    importMenu = false
+                }
+                RexyPopupItem(
+                    "Choose file",
+                    divider = true,
+                    enabled = canImport,
+                    leadingIcon = R.drawable.rexy_library_folder,
+                    onClick = ::chooseLyricsFile
+                )
+                RexyPopupItem("Paste lyrics", enabled = canImport, leadingIcon = R.drawable.rexy_clipboard, onClick = ::openPasteLyrics)
             } else {
-                RexyPopupItem("Share lyrics", divider = true, enabled = canShareLyrics) {
+                RexyPopupItem("Share lyrics", divider = true, enabled = canShareLyrics, leadingIcon = R.drawable.rexy_share) {
                     val index = (timedResult as? LyricsResult.Synced)?.let {
                         activeVocalIndex(lyricDisplayLines(it.lines), playbackPosition.value)
                     }
@@ -608,17 +616,24 @@ internal fun RexyLyrics(
                     "Import lyrics",
                     divider = true,
                     enabled = canImport,
-                    dismissOnClick = false
+                    dismissOnClick = false,
+                    leadingIcon = R.drawable.rexy_backup_import
                 ) { importMenu = true }
                 if (vocalIndices.isNotEmpty()) {
-                    RexyPopupItem("Edit lyrics", divider = true,
+                    RexyPopupItem(
+                        "Edit lyrics",
+                        divider = true,
+                        leadingIcon = R.drawable.rexy_edit,
                         enabled = !editorBusy && !isRefreshing && !importing && pendingImportKey == null &&
                             (result !is LyricsResult.Synced || (timingReady && !timingSaving))
                     ) {
                         textEditorError = null
                         textEditorSource = result
                     }
-                    RexyPopupItem("Choose lyrics source", divider = true,
+                    RexyPopupItem(
+                        "Choose lyrics source",
+                        divider = true,
+                        leadingIcon = R.drawable.rexy_library_playlist,
                         enabled = !editorBusy && !isRefreshing && !importing
                     ) {
                         if (!editorBusy) {
@@ -641,6 +656,8 @@ internal fun RexyLyrics(
                 val canAdjust = result is LyricsResult.Synced && timingReady && !timingSaving
                 RexyPopupItem(
                     divider = true,
+                    leadingIcon = R.drawable.rexy_sliders,
+                    modifier = Modifier.widthIn(min = 264.dp),
                     text = {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -673,6 +690,7 @@ internal fun RexyLyrics(
                 if (result is LyricsResult.Plain || result is LyricsResult.Synced || hasSyncDraft) {
                     RexyPopupItem(
                         divider = true,
+                        leadingIcon = R.drawable.rexy_library_history,
                         text = { Text(if (hasSyncDraft) "Resume synchronization" else if (result is LyricsResult.Plain) "Tap to synchronize" else "Edit synchronization", fontFamily = RexyFontFamily) },
                         enabled = !editorBusy && !isRefreshing && timingReady && !timingSaving && durationMs > 0L,
                         onClick = {
@@ -696,6 +714,7 @@ internal fun RexyLyrics(
                     RexyPopupItem(
                         "Discard draft",
                         divider = true,
+                        leadingIcon = R.drawable.rexy_trash,
                         enabled = !editorBusy && !importing && pendingImportKey == null,
                         onClick = {
                             discardDraftError = null
@@ -706,6 +725,7 @@ internal fun RexyLyrics(
                 if (result is LyricsResult.Synced) {
                     RexyPopupItem(
                         divider = true,
+                        leadingIcon = R.drawable.rexy_backup_export,
                         text = { Text("Export LRC", fontFamily = RexyFontFamily) },
                         enabled = !exportBusy && !editorBusy && timingReady && !timingSaving && !isRefreshing,
                         onClick = {
@@ -727,21 +747,10 @@ internal fun RexyLyrics(
                     )
                 }
 
+                val fetchRequired = result is LyricsResult.ManualFetchRequired
                 RexyPopupItem(
-                    text = {
-                        Text(
-                            text = if (
-                                result is LyricsResult.ManualFetchRequired
-                            ) {
-                                "Fetch lyrics"
-                            } else {
-                                "Refresh lyrics"
-                            },
-                            fontFamily = RexyFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 15.sp
-                        )
-                    },
+                    if (fetchRequired) "Fetch lyrics" else "Refresh lyrics",
+                    leadingIcon = if (fetchRequired) R.drawable.rexy_cloud_download else R.drawable.rexy_refresh,
                     enabled = !isRefreshing && !importing &&
                             result !is LyricsResult.Loading,
                     onClick = { requestRefresh(manual = true) }
