@@ -1,5 +1,8 @@
 package com.rex.rexy.ui.player
 
+import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,6 +12,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,11 +37,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.rex.rexy.connect.ConnectControl
 import com.rex.rexy.connect.ConnectControl.Phase
 import com.rex.rexy.connect.connectUsb
+import com.rex.rexy.connect.rexyAccessory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -47,6 +54,9 @@ private enum class Page { Session, TrustedComputer, Revoke }
 internal fun RexyConnectSheet(panelTint: State<Color>, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val supportsAccessory = remember(context) {
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_USB_ACCESSORY)
+    }
     val state by ConnectControl.state.collectAsState()
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf(Page.Session) }
@@ -55,14 +65,25 @@ internal fun RexyConnectSheet(panelTint: State<Color>, onDismiss: () -> Unit) {
 
     LaunchedEffect(context) {
         try {
-            withContext(Dispatchers.IO) {
-                ConnectControl.identity(context)
-                ConnectControl.refreshUsb(context)
-            }
+            withContext(Dispatchers.IO) { ConnectControl.identity(context) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             error = "Couldn’t load USB authorization."
+        }
+    }
+
+    LaunchedEffect(context, lifecycle) {
+        val usb = context.getSystemService(UsbManager::class.java)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // Android routes accessory attachment through its USB activity chooser.
+            // Refresh the public accessory list while the sheet is visible, even before access is granted.
+            withContext(Dispatchers.IO) {
+                while (true) {
+                    ConnectControl.observeAccessory(usb.rexyAccessory() != null)
+                    delay(500)
+                }
+            }
         }
     }
 
@@ -135,22 +156,26 @@ internal fun RexyConnectSheet(panelTint: State<Color>, onDismiss: () -> Unit) {
                         TextButton(enabled = !busy, onClick = {
                             perform("Couldn’t decline pairing.") { ConnectControl.deny(pending.id) }
                         }) { Text("Decline") }
-                        Button(enabled = !busy, onClick = {
-                            perform("Couldn’t authorize this computer.") { ConnectControl.approve(pending.id) }
-                        }) { Text("Approve match") }
+                        Button(enabled = !busy && !pending.approvedOnPhone, onClick = {
+                            perform("Couldn’t confirm the pairing code.") { ConnectControl.approve(pending.id) }
+                        }) { Text("Codes match") }
                     }
-                    Phase.Connected, Phase.Connecting, Phase.Reconnecting -> {
+                    Phase.Connected, Phase.Opening, Phase.WaitingForHost, Phase.Negotiating -> {
                         TextButton(enabled = !busy, onClick = {
                             perform("Couldn’t disconnect USB.") { ConnectControl.disconnect(context.applicationContext) }
                         }) { Text("Disconnect") }
                     }
-                    Phase.Disconnected, Phase.Error -> Button(enabled = !busy, onClick = {
-                        try {
-                            connectUsb(context)
-                        } catch (_: SecurityException) {
-                            ConnectControl.phase(Phase.Error, "Android blocked USB access.")
-                        }
-                    }) { Text("Connect") }
+                    Phase.Permission -> Unit
+                    Phase.Disconnected, Phase.AccessoryReady, Phase.Error -> if (supportsAccessory) {
+                        Button(enabled = !busy, onClick = {
+                            error = null
+                            try {
+                                connectUsb(context)
+                            } catch (_: SecurityException) {
+                                ConnectControl.phase(Phase.Error, "Android blocked USB access. Replug the cable and try again.")
+                            }
+                        }) { Text(if (state.accessoryPresent) "Connect" else "Check USB again") }
+                    }
                 }
                 Page.TrustedComputer -> {
                     TextButton(onClick = { back(close) }) { Text("Back") }
@@ -185,29 +210,57 @@ internal fun RexyConnectSheet(panelTint: State<Color>, onDismiss: () -> Unit) {
                         Text(
                             when (state.phase) {
                                 Phase.Disconnected -> "Disconnected"
-                                Phase.Connecting -> "Connecting"
+                                Phase.AccessoryReady -> "Rexy USB accessory detected"
+                                Phase.Permission -> "Waiting for USB permission"
+                                Phase.Opening -> "Opening USB accessory"
+                                Phase.WaitingForHost -> "Waiting for Linux"
+                                Phase.Negotiating -> "Setting up the secure session"
                                 Phase.Pairing -> "Verify this computer"
                                 Phase.Connected -> "Connected over USB"
-                                Phase.Reconnecting -> "Reconnecting"
                                 Phase.Error -> "USB connection error"
                             },
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.titleMedium
                         )
-                        when (state.phase) {
-                            Phase.Disconnected -> Text("Connect your computer by USB and start Rexy Connect on Linux.")
-                            Phase.Connecting -> Text("Waiting for Rexy Connect on Linux.")
+                        if (state.phase in setOf(Phase.Permission, Phase.Opening, Phase.WaitingForHost, Phase.Negotiating)) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
+                        if (!supportsAccessory) {
+                            Text("This phone doesn’t report support for Android USB accessories.")
+                        } else when (state.phase) {
+                            Phase.Disconnected -> Text(
+                                "Unlock your phone and plug it into Linux with a USB data cable. Open Rexy Connect on Linux" +
+                                    if (state.trusted == null) " and choose Pair phone." else " and check its status."
+                            )
+                            Phase.AccessoryReady -> Text("Tap Connect and allow Android USB access if prompted.")
+                            Phase.Permission -> Text("Allow Rexy to use the accessory in the Android USB prompt.")
+                            Phase.Opening -> Text("Android granted access to the Rexy USB accessory.")
+                            Phase.WaitingForHost -> Text(
+                                if (state.trusted == null) "Keep this sheet open and choose Pair phone on Linux."
+                                else "Keep Rexy Connect running on Linux to resume playback controls."
+                            )
+                            Phase.Negotiating -> Text("Keep this sheet open while the Linux companion verifies the session.")
                             Phase.Pairing -> pending?.let {
-                                Text("Compare the full desktop fingerprint with Linux before approving.")
-                                Fingerprint("Desktop fingerprint", it.fingerprint)
+                                Text(
+                                    if (it.approvedOnPhone) "Waiting for you to confirm on Linux."
+                                    else "Confirm only if Rexy Connect on Linux shows the same code.",
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                                )
+                                Text(it.code.chunked(4).joinToString(" "), fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.headlineMedium)
+
                             }
                             Phase.Connected -> Text("Your trusted computer can control playback.")
-                            Phase.Reconnecting -> Text("Waiting for your trusted computer to reconnect.")
-                            Phase.Error -> Text(state.message.orEmpty(), color = colors.error)
+                            Phase.Error -> Unit
                         }
-                        if (state.trusted == null) {
-                            state.phone?.let { Fingerprint("Phone fingerprint · verify on Linux", it) }
-                        } else {
+                        state.message?.let {
+                            Text(it, color = if (state.phase == Phase.Error) colors.error else Color.Unspecified,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        }
+                        if (supportsAccessory && !state.accessoryPresent && state.phase == Phase.Disconnected) {
+                            Text("If Linux can’t see the phone, select File transfer in Android’s USB preferences.")
+                        }
+                        if (state.trusted != null && state.phase != Phase.Pairing) {
                             TextButton(onClick = { page = Page.TrustedComputer }) { Text("Trusted computer") }
                         }
                     }

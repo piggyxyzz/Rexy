@@ -148,16 +148,16 @@ internal fun LocalSongRow(
         modifier = modifier
             .fillMaxWidth()
             .rexySongRowClick(enabled = enabled, onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(vertical = if (compact) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         LocalSongArtwork(
             song = song,
-            iconSize = 22.dp,
+            iconSize = if (compact) 20.dp else 22.dp,
             modifier = Modifier
-                .size(52.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .size(if (compact) 42.dp else 52.dp)
+                .clip(RoundedCornerShape(if (compact) 9.dp else 12.dp))
         )
 
         Column(

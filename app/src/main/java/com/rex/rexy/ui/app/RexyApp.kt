@@ -100,6 +100,7 @@ import com.rex.rexy.feature.discover.slotFor
 import androidx.compose.foundation.pager.rememberPagerState
 import java.util.Calendar
 import com.rex.rexy.feature.home.MostPlayedScreen
+import com.rex.rexy.feature.home.RecentlyAddedScreen
 import com.rex.rexy.data.local.FavoritesStore
 import com.rex.rexy.data.local.RexyDatabase
 import com.rex.rexy.feature.discover.rememberDiscoverRankings
@@ -399,6 +400,7 @@ fun RexyApp(
     }
 
     var showMostPlayed by rememberSaveable { mutableStateOf(false) }
+    var showRecentlyAdded by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable {
         mutableStateOf(false)
     }
@@ -439,12 +441,13 @@ fun RexyApp(
                 keyboard?.hide()
             }
             if (tab == RexyTab.Discover) showMostPlayed = false
+            if (tab == RexyTab.Library) libraryRoute = LibraryRoute()
             selectedTab = tab
             refreshMusicPermission(refresh = musicReadFailed || (tab == RexyTab.Search && libraryRefreshFailed))
         }
     }
 
-    val favoritesOpen = selectedTab == RexyTab.Library && libraryRoute.page == "favorites"
+    val libraryDetailOpen = selectedTab == RexyTab.Library && !libraryRoute.isRoot
 
     val homeDetailOpen = selectedTab == RexyTab.Home && (showSettings || showStorage)
     BackHandler(enabled = !onboardingActive && selectedTab == RexyTab.Home && homeDetailOpen) {
@@ -461,12 +464,16 @@ fun RexyApp(
         showMostPlayed = false
     }
 
+    BackHandler(enabled = !onboardingActive && selectedTab == RexyTab.Home && showRecentlyAdded) {
+        showRecentlyAdded = false
+    }
+
     var searchQuery by rememberSaveable {
         mutableStateOf("")
     }
 
     val showChrome = !onboardingVisibility.currentState && !onboardingVisibility.targetState
-    val bottomBarVisible = showChrome && !favoritesOpen && !homeDetailOpen
+    val bottomBarVisible = showChrome && !libraryDetailOpen && !homeDetailOpen
     val miniPlayerVisible = showChrome && playbackState.song != null && !homeDetailOpen
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val navigationProgress = animateFloatAsState(
@@ -493,6 +500,12 @@ fun RexyApp(
             )
         }
     }
+    // Shrinking the overview's padding on exit would clamp its scroll before it is saved.
+    val libraryOverviewClearance = remember(bottomInset, miniPlayerProgress) {
+        derivedStateOf {
+            RexyBottomChrome.contentClearance(bottomInset, 1f, miniPlayerProgress.value)
+        }
+    }
     val miniPlayerOffset = remember(navigationProgress) {
         { RexyBottomChrome.miniPlayerOffset(navigationProgress.value.coerceIn(0f, 1f)) }
     }
@@ -506,11 +519,17 @@ fun RexyApp(
             RexyTabContent(selectedTab) { screenTab ->
                 when (screenTab) {
                     RexyTab.Home -> {
+                        val playRecentlyAdded: (LocalSong, List<LocalSong>) -> Unit = { song, queue ->
+                            if (song.uri != playbackState.song?.uri || !playbackState.isPlaying) {
+                                playbackController.playOrPause(song, queue)
+                            }
+                        }
                         AnimatedContent(
                             targetState = when {
                                 showSettings && showBackup -> "backup"
                                 showStorage -> "storage"
                                 showSettings -> "settings"
+                                showRecentlyAdded -> "recently-added"
                                 else -> "home"
                             },
                             modifier = Modifier.fillMaxSize(),
@@ -543,6 +562,13 @@ fun RexyApp(
                                         onOpenStorage = { showStorage = true },
                                         onOpenBackup = { showBackup = true }
                                     )
+                                } else if (destination == "recently-added") {
+                                    RecentlyAddedScreen(
+                                        library = if (musicLoading && librarySongs == null) null else librarySongs.orEmpty(),
+                                        currentSong = playbackState.song,
+                                        onBack = { showRecentlyAdded = false },
+                                        onSongSelected = playRecentlyAdded
+                                    )
                                 } else {
                                     HomeScreen(
                                         song = playbackState.song,
@@ -561,11 +587,8 @@ fun RexyApp(
                                             showSettings = true
                                         },
                                         onSongSelected = playbackController::playOrPause,
-                                        onRecentlyAddedSelected = { song, queue ->
-                                            if (song.uri != playbackState.song?.uri || !playbackState.isPlaying) {
-                                                playbackController.playOrPause(song, queue)
-                                            }
-                                        },
+                                        onRecentlyAddedSelected = playRecentlyAdded,
+                                        onOpenRecentlyAdded = { showRecentlyAdded = true },
                                         onRecoverMusicAccess = if (musicPermissionGranted) null else ::requestMusicAccess
                                     )
                                 }
@@ -651,7 +674,7 @@ fun RexyApp(
                             val previous = returnFromSong
                             returnFromSong = null
                             librarySession.locateUri = null
-                            if (previous != null && libraryRoute.page == "local" && next.page == "overview") {
+                            if (previous != null && libraryRoute.page == "local" && next.isRoot) {
                                 selectedTab = previous.first
                                 libraryRoute = previous.second
                                 playerRequest++
@@ -665,7 +688,8 @@ fun RexyApp(
                         onCollectionTrackSelected = playbackController::playCollectionTrack,
                         onSongSelected = playbackController::playOrPause,
                         session = librarySession,
-                        groupMetadataReady = rawSongs.isNullOrEmpty() || metadataSongs != null
+                        groupMetadataReady = rawSongs.isNullOrEmpty() || metadataSongs != null,
+                        overviewBottomClearance = libraryOverviewClearance
                     )
                 }
             }

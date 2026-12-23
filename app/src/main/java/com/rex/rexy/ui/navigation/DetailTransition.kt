@@ -8,12 +8,16 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 
-internal fun detailTransition(direction: Int): ContentTransform =
+internal fun detailTransition(
+    direction: Int,
+    enterDurationMillis: Int = 260,
+    exitDurationMillis: Int = 220
+): ContentTransform =
     (slideInHorizontally(
         initialOffsetX = { direction * it / 5 },
-        animationSpec = tween(260)
-    ) + fadeIn(tween(220))) togetherWith
+        animationSpec = tween(enterDurationMillis)
+    ) + fadeIn(tween(enterDurationMillis - 40))) togetherWith
         (slideOutHorizontally(
             targetOffsetX = { -direction * it / 5 },
-            animationSpec = tween(220)
-        ) + fadeOut(tween(190)))
+            animationSpec = tween(exitDurationMillis)
+        ) + fadeOut(tween(exitDurationMillis - 30)))
