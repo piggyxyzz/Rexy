@@ -1,8 +1,7 @@
 package com.rex.rexy.feature.library
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.data.local.FavoritesStore
 import com.rex.rexy.data.local.PlaylistStore
@@ -27,9 +27,11 @@ import com.rex.rexy.data.local.PlaylistTrack
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.stableKey
+import com.rex.rexy.feature.home.FavoritesScreen
 import com.rex.rexy.ui.components.ArtistPortrait
 import com.rex.rexy.ui.components.LocalSongArtwork
-import com.rex.rexy.feature.home.FavoritesScreen
+import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
+import com.rex.rexy.ui.navigation.detailTransition
 
 internal class LibrarySession {
     var locateUri by mutableStateOf<String?>(null)
@@ -57,7 +59,8 @@ internal fun LibraryScreen(
     onCollectionTrackSelected: (String, LocalSong, List<LocalSong>) -> Unit,
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
     session: LibrarySession = remember { LibrarySession() },
-    groupMetadataReady: Boolean = true
+    groupMetadataReady: Boolean = true,
+    overviewBottomClearance: State<Dp>? = null
 ) {
     val context = LocalContext.current
 
@@ -160,7 +163,7 @@ internal fun LibraryScreen(
         }
     }
 
-    BackHandler(enabled = active && route.page != "overview") {
+    BackHandler(enabled = active && !route.isRoot) {
         onRouteChange(route.parent)
     }
 
@@ -168,18 +171,7 @@ internal fun LibraryScreen(
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
             val direction = if (targetState.depth >= initialState.depth) 1 else -1
-
-            (
-                    slideInHorizontally(
-                        initialOffsetX = { direction * it / 5 },
-                        animationSpec = tween(260)
-                    ) + fadeIn(tween(230))
-                    ) togetherWith (
-                    slideOutHorizontally(
-                        targetOffsetX = { -direction * it / 5 },
-                        animationSpec = tween(220)
-                    ) + fadeOut(tween(190))
-                    )
+            detailTransition(direction, enterDurationMillis = 300, exitDurationMillis = 250)
         }
     ) { destination ->
         val screen = destination.page
@@ -213,13 +205,14 @@ internal fun LibraryScreen(
                     albumCount = groups?.albums?.size,
                     artistCount = groups?.artists?.size,
                     localStatus = localStatus,
+                    bottomClearance = overviewBottomClearance?.value ?: LocalRexyBottomClearance.current,
                     onOpen = { navigate(LibraryRoute(it)) }
                 )
 
                 "playlists" -> PlaylistsPage(
                     playlists = playlists,
                     library = localSongs.orEmpty(),
-                    onBack = { navigate(LibraryRoute()) },
+                    onBack = { navigate(destination.parent) },
                     onOpen = { id -> navigate(LibraryRoute("playlistTracks", id)) }
                 )
 
@@ -249,7 +242,7 @@ internal fun LibraryScreen(
                 "local" -> LocalMusicScreen(
                     locateUri = session.locateUri,
                     onLocated = { session.locateUri = null },
-                    onBack = { navigate(LibraryRoute()) },
+                    onBack = { navigate(destination.parent) },
                     onSongSelected = { song, queue -> onCollectionTrackSelected("local", song, queue) },
                     currentSong = currentSong,
                     active = activeCollectionId == "local",
@@ -267,7 +260,7 @@ internal fun LibraryScreen(
                     songs = displayedFavorites,
                     currentSong = currentSong,
                     isPlaying = isPlaying,
-                    onBack = { navigate(LibraryRoute()) },
+                    onBack = { navigate(destination.parent) },
                     onSongSelected = { song, queue -> onCollectionTrackSelected("favorites", song, queue) },
                     active = activeCollectionId == "favorites",
                     onPlayAll = { onToggleCollection("favorites", it) },

@@ -3,6 +3,7 @@ package com.rex.rexy.connect
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -20,7 +21,8 @@ import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.net.Socket
-import javax.net.ssl.SSLHandshakeException
+import java.net.SocketTimeoutException
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +31,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.json.JSONException
@@ -63,29 +71,56 @@ class UsbConnectService : Service() {
         val usb = getSystemService(UsbManager::class.java)
         val accessory = usb.rexyAccessory()
         if (!ConnectControl.canAttach() || accessory == null || !usb.hasPermission(accessory)) {
+            if (accessory == null) ConnectControl.detach()
+            else if (ConnectControl.canAttach()) {
+                ConnectControl.phase(ConnectControl.Phase.Error, "Android USB access expired. Tap Connect to try again.")
+            }
             stopSelf()
             return START_NOT_STICKY
         }
-        if (worker?.isActive == true) return START_NOT_STICKY
-        startForeground(NOTIFICATION, notification())
-        ConnectControl.awaitingHost()
+        if (worker?.isActive == true) {
+            if (ConnectControl.state.value.phase == ConnectControl.Phase.Opening) ConnectControl.awaitingHost()
+            return START_NOT_STICKY
+        }
+        try {
+            startForeground(NOTIFICATION, notification())
+        } catch (_: SecurityException) {
+            ConnectControl.phase(ConnectControl.Phase.Error, "Android blocked USB access. Replug the cable and allow Rexy to open the accessory.")
+            stopSelf()
+            return START_NOT_STICKY
+        }
         worker = scope.launch {
             try {
                 val identity = ConnectControl.identity(applicationContext)
                 val fd = usb.openAccessory(accessory) ?: throw IOException("Could not open AOA")
-                descriptor = fd
-                Log.d("RexyConnect", "AOA accessory opened")
                 fd.use {
+                    descriptor = fd
+                    currentCoroutineContext().ensureActive()
+                    Log.d("RexyConnect", "AOA accessory opened")
+                    ConnectControl.awaitingHost()
                     coroutineScope {
-                        AoaLink(fd).run(this) { socket -> handle(socket, identity) }
+                        val watchdog = launch {
+                            ConnectControl.state.map { it.phase }.distinctUntilChanged().collectLatest { phase ->
+                                if (phase == ConnectControl.Phase.WaitingForHost) {
+                                    delay(12_000)
+                                    ConnectControl.hostTimedOut()
+                                }
+                            }
+                        }
+                        try {
+                            AoaLink(fd).run(this) { socket -> handle(socket, identity) }
+                        } finally {
+                            watchdog.cancel()
+                        }
                     }
+                    throw IOException("AOA descriptor stopped")
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 Log.w("RexyConnect", "USB transport closed", error)
                 if (ConnectControl.canAttach() && usb.rexyAccessory() != null) {
-                    ConnectControl.phase(ConnectControl.Phase.Error, "The USB connection stopped. Try Connect.")
+                    ConnectControl.phase(ConnectControl.Phase.Error, "Couldn’t keep the Android USB accessory open. Tap Connect, or replug the cable and check Rexy Connect on Linux.")
                 }
             } finally {
                 descriptor = null
@@ -113,6 +148,9 @@ class UsbConnectService : Service() {
                 tls.soTimeout = 100_000
                 val pin = ConnectIdentity.fingerprint(tls.session.peerCertificates.single().encoded)
                 ConnectControl.authenticate(session, pin)
+                var comparison: PairingCode? = null
+                var comparisonStarted = false
+                var comparisonShown = false
                 val input = DataInputStream(tls.inputStream)
                 val output = DataOutputStream(tls.outputStream)
                 while (true) {
@@ -125,12 +163,56 @@ class UsbConnectService : Service() {
                         return
                     }
                     val operation = request.optString("op")
+                    if (operation.startsWith("pair_")) {
+                        val accepted = when (operation) {
+                            "pair_begin" -> {
+                                val commitment = request.optString("commitment").takeIf(PAIR_HEX::matches)
+                                if (comparisonStarted || commitment == null ||
+                                    !ConnectControl.beginComparison(session, pin)
+                                ) false
+                                else {
+                                    comparisonStarted = true
+                                    val exchange = PairingCode(identity.fingerprint, pin, commitment)
+                                    comparison = exchange
+                                    response.put("commitment", exchange.commitment)
+                                    true
+                                }
+                            }
+                            "pair_reveal" -> {
+                                val exchange = comparison
+                                comparison = null
+                                val nonce = request.optString("nonce").takeIf(PAIR_HEX::matches)
+                                val code = nonce?.let { exchange?.reveal(it) }
+                                if (exchange == null || code == null ||
+                                    !ConnectControl.showComparison(session, pin, code)
+                                ) false
+                                else {
+                                    comparisonShown = true
+                                    response.put("nonce", exchange.nonce)
+                                    true
+                                }
+                            }
+                            "pair_confirm" -> {
+                                if (!comparisonShown) false
+                                else {
+                                    comparisonShown = false
+                                    val confirmed = ConnectControl.confirmComparison(session)
+                                    if (confirmed) response.put("authorized", true)
+                                    confirmed
+                                }
+                            }
+                            else -> false
+                        }
+                        if (!accepted) response.put("error", "pairing_failed").put(
+                            "detail", "Open Rexy Connect on the phone and try again. If a different computer " +
+                                "is trusted, revoke its access before pairing."
+                        )
+                        Wire.write(output, response)
+                        if (!accepted) return
+                        continue
+                    }
                     when {
                         operation == "hello" -> response.put("authorized", ConnectControl.isAuthorized(session))
-                        operation == "pair" -> {
-                            if (ConnectControl.request(session, pin)) response.put("authorized", true)
-                            else response.put("error", "authorization_denied")
-                        }
                         !ConnectControl.isAuthorized(session) -> response.put("error", "desktop_not_authorized")
                         operation == "ping" -> response.put("ok", true)
                         operation == "unpair" -> {
@@ -158,14 +240,16 @@ class UsbConnectService : Service() {
                             }
                         }
                     }
-                    if (operation != "hello" && operation != "pair" &&
+                    if (operation != "hello" &&
                         !ConnectControl.isAuthorized(session) && !response.has("error")
                     ) return
                     Wire.write(output, response)
                 }
             }
-        } catch (_: SSLHandshakeException) {
-            failure = "Couldn’t verify the computer’s USB session. Try reconnecting."
+        } catch (_: SSLException) {
+            failure = "Couldn’t establish a secure USB session. Check Rexy Connect on Linux and reconnect."
+        } catch (_: SocketTimeoutException) {
+            failure = "The desktop USB session timed out. Check Rexy Connect on Linux and reconnect."
         } catch (_: EOFException) {
             // Normal client shutdown.
         } catch (error: IOException) {
@@ -185,6 +269,9 @@ class UsbConnectService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentTitle("Rexy Connect USB")
             .setContentText("Manage in the Now Playing menu")
+            .setContentIntent(PendingIntent.getActivity(this, 0,
+                packageManager.getLaunchIntentForPackage(packageName),
+                PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(true)
             .build()
     }
@@ -204,6 +291,7 @@ class UsbConnectService : Service() {
     }
 
     private companion object {
+        val PAIR_HEX = Regex("[0-9a-f]{64}")
         const val CHANNEL = "rexy-connect-usb"
         const val NOTIFICATION = 14081
         val scopeForCleanup = CoroutineScope(Dispatchers.IO)

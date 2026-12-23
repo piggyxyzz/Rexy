@@ -133,11 +133,12 @@ internal fun LocalSongRow(
     modifier: Modifier = Modifier,
     showDuration: Boolean = true,
     enabled: Boolean = true,
+    compact: Boolean = false,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
 
-    val subtitle = if (song.displayAlbum != "Unknown album") {
+    val subtitle = if (!compact && song.displayAlbum != "Unknown album") {
         "${song.displayArtist} · ${song.displayAlbum}"
     } else {
         song.displayArtist

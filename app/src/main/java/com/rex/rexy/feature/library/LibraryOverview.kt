@@ -1,6 +1,5 @@
 package com.rex.rexy.feature.library
 
-import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import com.rex.rexy.R
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
@@ -20,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 
 @Composable
@@ -30,6 +30,7 @@ fun LibraryOverview(
     albumCount: Int?,
     artistCount: Int?,
     localStatus: String,
+    bottomClearance: Dp,
     onOpen: (String) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -43,7 +44,7 @@ fun LibraryOverview(
             start = 20.dp,
             end = 20.dp,
             top = 12.dp,
-            bottom = LocalRexyBottomClearance.current
+            bottom = bottomClearance
         )
     ) {
         item {

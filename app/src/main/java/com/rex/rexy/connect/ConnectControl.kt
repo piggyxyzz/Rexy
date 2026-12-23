@@ -1,25 +1,30 @@
 package com.rex.rexy.connect
 
 import android.content.Context
-import android.hardware.usb.UsbManager
+import android.os.SystemClock
 import java.net.Socket
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal object ConnectControl {
-    enum class Phase { Disconnected, Connecting, Pairing, Connected, Reconnecting, Error }
+    enum class Phase {
+        Disconnected, AccessoryReady, Permission, Opening, WaitingForHost, Negotiating,
+        Pairing, Connected, Error
+    }
 
-    data class Pairing(val id: Long, val fingerprint: String)
+    data class Pairing(val id: Long, val code: String, val approvedOnPhone: Boolean = false)
     data class State(
         val phase: Phase = Phase.Disconnected,
+        val accessoryPresent: Boolean = false,
         val phone: String? = null,
         val trusted: String? = null,
         val pending: Pairing? = null,
@@ -40,8 +45,10 @@ internal object ConnectControl {
 
     private data class Approval(
         val pairing: Pairing,
+        val fingerprint: String,
         val session: Session,
         val viewGeneration: Long,
+        val expiresAt: Long,
         val result: CompletableDeferred<Boolean> = CompletableDeferred()
     )
 
@@ -50,9 +57,10 @@ internal object ConnectControl {
     private var identity: ConnectIdentity? = null
     private var approval: Approval? = null
     private var approvalId = 0L
+    private var nextComparisonAt = 0L
     @Volatile private var session: Session? = null
     @Volatile private var suspended = false
-    private val pairingViews = AtomicInteger()
+    private val pairingViews = MutableStateFlow(0)
     private val viewGeneration = AtomicLong()
     private val cleanup = CoroutineScope(Dispatchers.IO)
 
@@ -64,21 +72,25 @@ internal object ConnectControl {
 
     fun canAttach(): Boolean = !suspended
 
-    fun resume() {
-        suspended = false
-        phase(Phase.Connecting)
-    }
+    fun resume() { suspended = false }
 
     fun phase(phase: Phase, message: String? = null) {
         mutableState.update { it.copy(phase = phase, message = message) }
     }
 
-    fun awaitingHost() = phase(if (state.value.trusted == null) Phase.Connecting else Phase.Reconnecting)
+    fun awaitingHost() = phase(Phase.WaitingForHost)
 
-    fun openPairingView() { pairingViews.incrementAndGet() }
+    @Synchronized fun hostTimedOut() {
+        if (state.value.phase == Phase.WaitingForHost) {
+            phase(Phase.Error, "The USB accessory is present, but the desktop didn’t open a session. Open Rexy Connect on Linux and check its status.")
+        }
+    }
+
+    fun openPairingView() { pairingViews.update { it + 1 } }
 
     fun closePairingView() {
-        if (pairingViews.decrementAndGet() != 0) return
+        pairingViews.update { it - 1 }
+        if (pairingViews.value != 0) return
         val generation = viewGeneration.incrementAndGet()
         cleanup.launch { cancelClosedView(generation) }
     }
@@ -96,7 +108,7 @@ internal object ConnectControl {
         session?.invalidate()
         return Session(socket).also {
             session = it
-            awaitingHost()
+            phase(Phase.Negotiating)
         }
     }
 
@@ -109,47 +121,79 @@ internal object ConnectControl {
 
     fun isAuthorized(candidate: Session): Boolean = session === candidate && candidate.authorized && !suspended
 
-    suspend fun request(candidate: Session, pin: String): Boolean {
-        val pending = synchronized(this) {
-            if (authenticate(candidate, pin)) return true
-            if (suspended || session !== candidate || identity?.trusted() != null ||
-                approval != null || pairingViews.get() == 0
-            ) return false
-            Approval(Pairing(++approvalId, pin), candidate, viewGeneration.get()).also {
-                approval = it
-                mutableState.update { state -> state.copy(phase = Phase.Pairing, pending = it.pairing) }
+    suspend fun beginComparison(candidate: Session, pin: String): Boolean {
+        // The USB permission dialog can still be closing when Linux starts pairing.
+        if (pairingViews.value == 0) {
+            withTimeoutOrNull(8_000) { pairingViews.first { it > 0 } }
+        }
+        return synchronized(this) {
+            val now = SystemClock.elapsedRealtime()
+            if (!canCompare(candidate, pin) || approval != null || now < nextComparisonAt) false
+            else {
+                nextComparisonAt = now + 5_000
+                true
             }
         }
-        return try {
-            withTimeoutOrNull(90_000) { pending.result.await() } == true
-        } finally {
-            synchronized(this) {
-                if (approval === pending) {
-                    clearApproval()
-                    if (session === candidate) awaitingHost()
-                }
+    }
+
+    @Synchronized fun showComparison(candidate: Session, pin: String, code: String): Boolean {
+        if (!canCompare(candidate, pin) || approval != null) return false
+        val pending = Approval(Pairing(++approvalId, code), pin, candidate, viewGeneration.get(),
+            SystemClock.elapsedRealtime() + 90_000)
+        approval = pending
+        mutableState.update { it.copy(phase = Phase.Pairing, pending = pending.pairing, message = null) }
+        cleanup.launch {
+            delay(90_000)
+            expireApproval(pending)
+        }
+        return true
+    }
+
+    @Synchronized private fun expireApproval(pending: Approval) {
+        if (approval !== pending) return
+        clearApproval()
+        phase(Phase.Error, "Pairing expired. Start pairing again on Linux.")
+    }
+
+    private fun canCompare(candidate: Session, pin: String): Boolean {
+        val trusted = state.value.trusted
+        return !suspended && session === candidate && pairingViews.value > 0 &&
+            (trusted == null || trusted == pin)
+    }
+
+    suspend fun confirmComparison(candidate: Session): Boolean {
+        val pending = synchronized(this) { approval?.takeIf { it.session === candidate } } ?: return false
+        val timeLeft = pending.expiresAt - SystemClock.elapsedRealtime()
+        if (withTimeoutOrNull(timeLeft) { pending.result.await() } != true) return false
+        return synchronized(this) {
+            if (approval !== pending || !canCompare(candidate, pending.fingerprint) ||
+                viewGeneration.get() != pending.viewGeneration || SystemClock.elapsedRealtime() >= pending.expiresAt
+            ) return@synchronized false
+            val saved = identity?.authorize(pending.fingerprint) == true
+            if (saved) {
+                candidate.authorize()
+                mutableState.update { it.copy(trusted = pending.fingerprint, phase = Phase.Connected) }
+            } else {
+                phase(Phase.Error, "Couldn’t save trust on this phone. Try pairing again.")
             }
+            clearApproval()
+            saved
         }
     }
 
     @Synchronized fun approve(id: Long) {
         val pending = approval ?: return
-        if (pending.pairing.id != id || pairingViews.get() == 0 ||
-            viewGeneration.get() != pending.viewGeneration || session !== pending.session || suspended
+        if (pending.pairing.id != id || !canCompare(pending.session, pending.fingerprint) ||
+            viewGeneration.get() != pending.viewGeneration || SystemClock.elapsedRealtime() >= pending.expiresAt
         ) return
-        val saved = identity?.authorize(pending.pairing.fingerprint) == true
-        if (saved) {
-            pending.session.authorize()
-            mutableState.update { it.copy(trusted = pending.pairing.fingerprint, phase = Phase.Connected) }
-        }
-        pending.result.complete(saved)
-        clearApproval()
+        pending.result.complete(true)
+        mutableState.update { it.copy(pending = pending.pairing.copy(approvedOnPhone = true)) }
     }
 
     @Synchronized fun deny(id: Long) {
         if (approval?.pairing?.id != id) return
         clearApproval()
-        awaitingHost()
+        phase(Phase.Error, "Pairing declined. Start pairing again on Linux when you’re ready.")
     }
 
     @Synchronized fun end(candidate: Session, failure: String? = null) {
@@ -158,21 +202,23 @@ internal object ConnectControl {
         session = null
         candidate.invalidate()
         if (!suspended) {
-            if (failure == null) awaitingHost() else phase(Phase.Error, failure)
+            if (failure != null) phase(Phase.Error, failure)
+            else if (state.value.phase == Phase.Pairing) {
+                phase(Phase.Error, "Pairing ended before both devices confirmed the code. Try again on Linux.")
+            } else if (state.value.phase == Phase.Negotiating) {
+                phase(Phase.Error, "The desktop ended setup. Check Rexy Connect on Linux and try again.")
+            } else if (state.value.phase != Phase.Error) awaitingHost()
         }
     }
 
     @Synchronized fun disconnect(context: Context) {
         suspended = true
         dropSession()
-        phase(Phase.Disconnected)
+        phase(Phase.Disconnected, "USB session ended. Use Connect to resume.")
         context.stopService(android.content.Intent(context, UsbConnectService::class.java))
     }
 
-    @Synchronized fun detach() {
-        dropSession()
-        phase(Phase.Disconnected)
-    }
+    @Synchronized fun detach() = observeAccessory(false)
 
     @Synchronized fun revoke(acknowledge: Session? = null) {
         identity?.revoke()
@@ -182,15 +228,30 @@ internal object ConnectControl {
         current?.invalidate(close = current !== acknowledge)
         mutableState.update {
             it.copy(trusted = null, pending = null,
-                phase = if (suspended || current == null && it.phase == Phase.Disconnected) {
-                    Phase.Disconnected
-                } else Phase.Connecting)
+                phase = if (current == null) it.phase else Phase.WaitingForHost,
+                message = "Computer access revoked.")
         }
     }
 
-    fun refreshUsb(context: Context) {
-        val usb = context.getSystemService(UsbManager::class.java)
-        if (usb.rexyAccessory() == null && canAttach()) phase(Phase.Disconnected)
+    @Synchronized fun observeAccessory(present: Boolean) {
+        val current = state.value
+        if (!present && current.accessoryPresent) {
+            dropSession()
+            suspended = false
+            mutableState.update {
+                it.copy(phase = Phase.Disconnected, accessoryPresent = false,
+                    message = "Rexy’s USB accessory detached.")
+            }
+        } else if (present && !current.accessoryPresent) {
+            mutableState.update {
+                it.copy(accessoryPresent = true, phase = Phase.AccessoryReady, message = null)
+            }
+        }
+    }
+
+    @Synchronized fun noAccessoryFound() {
+        observeAccessory(false)
+        phase(Phase.Disconnected, "Android hasn’t detected a Rexy USB accessory. Check Rexy Connect on Linux, then try again.")
     }
 
     private fun dropSession() {

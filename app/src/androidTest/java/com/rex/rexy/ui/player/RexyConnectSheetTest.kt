@@ -27,9 +27,8 @@ class RexyConnectSheetTest {
                 }
             }
             compose.onNodeWithText("Disconnected").assertExists()
-            compose.onNodeWithText("Connect").assertExists()
-            compose.runOnIdle { ConnectControl.phase(ConnectControl.Phase.Reconnecting) }
-            compose.onNodeWithText("Reconnecting").assertExists()
+            compose.runOnIdle { ConnectControl.phase(ConnectControl.Phase.WaitingForHost) }
+            compose.onNodeWithText("Waiting for Linux").assertExists()
             compose.onNodeWithText("Disconnect").assertExists()
             compose.runOnIdle { ConnectControl.phase(ConnectControl.Phase.Connected) }
             compose.onNodeWithText("Connected over USB").assertExists()

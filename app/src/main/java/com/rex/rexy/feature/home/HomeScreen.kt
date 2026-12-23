@@ -32,20 +32,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import com.rex.rexy.data.local.FavoritesStore
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.ui.components.LocalSongArtwork
-import com.rex.rexy.feature.library.LocalSongRow
-import com.rex.rexy.ui.player.RexyOverflowMenu
 import androidx.compose.animation.core.tween
 
 @Composable
@@ -61,12 +56,11 @@ internal fun HomeScreen(
     onOpenSettings: () -> Unit,
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
     onRecentlyAddedSelected: (LocalSong, List<LocalSong>) -> Unit,
+    onOpenRecentlyAdded: () -> Unit,
     onRecoverMusicAccess: (() -> Unit)? = null,
     loading: Boolean = false,
     mixesUnavailable: Boolean = false
 ) {
-    val context = LocalContext.current
-
     val historyReady by com.rex.rexy.data.local.MusicCollections.libraryReady.collectAsState()
     val showMixError = !loading && mixesUnavailable && library.isNotEmpty() && mixes.isEmpty()
     val preparingMixes = loading || (library.isNotEmpty() && mixes.isEmpty() && !showMixError)
@@ -74,8 +68,6 @@ internal fun HomeScreen(
     val scrollState = if (preparingMixes) rememberLazyListState() else savedScroll
     val recentSongs by ListeningHistoryStore.songs.collectAsState()
     val recentlyAdded = remember(library) { library.recentlyAddedSongs() }
-    val favoriteUris by FavoritesStore.favoriteUris.collectAsState()
-    val menuTint = rememberUpdatedState(MaterialTheme.colorScheme.surfaceContainerHigh)
 
     val libraryByUri = remember(library) { library.associateBy { it.uri } }
     val visibleSongs = remember(recentSongs, song?.uri, libraryByUri) {
@@ -208,45 +200,20 @@ internal fun HomeScreen(
                 }
             }
             if (recentlyAdded.isNotEmpty()) {
-                item(key = "recently-added-title") {
-                    Spacer(Modifier.height(28.dp))
-                    HomeSectionTitle("Recently Added")
-                    Spacer(Modifier.height(12.dp))
-                }
-                items(recentlyAdded, key = { it.uri.toString() }) { added ->
-                    LocalSongRow(
-                        song = added,
-                        onClick = { onRecentlyAddedSelected(added, recentlyAdded) },
-                        isCurrent = song?.uri == added.uri,
-                        showDuration = false,
-                        modifier = Modifier.animateItem(
-                            fadeInSpec = tween(220),
-                            fadeOutSpec = tween(200),
-                            placementSpec = tween(280)
-                        )
-                    ) {
-                        RexyOverflowMenu("Options for ${added.displayTitle}", menuTint, compact = true) {
-                            val label = if (added.uri in favoriteUris) "Remove from favorites" else "Add to favorites"
-                            RexyPopupItem(label) { FavoritesStore.toggle(context, added) }
-                        }
-                    }
+                item(key = "recently-added") {
+                    Spacer(Modifier.height(16.dp))
+                    RecentlyAddedSection(
+                        songs = recentlyAdded,
+                        currentSong = song,
+                        onOpen = onOpenRecentlyAdded,
+                        onSongSelected = { onRecentlyAddedSelected(it, recentlyAdded) }
+                    )
                 }
             }
             item(key = "home-footer") { Spacer(Modifier.height(18.dp)) }
         }
     }
 }
-
-internal fun List<LocalSong>.recentlyAddedSongs(): List<LocalSong> =
-    fold(ArrayList<LocalSong>(6)) { newest, song ->
-        val index = newest.indexOfFirst {
-            song.dateAddedSeconds > it.dateAddedSeconds ||
-                (song.dateAddedSeconds == it.dateAddedSeconds && song.id > it.id)
-        }
-        if (index >= 0) newest.add(index, song) else if (newest.size < 5) newest.add(song)
-        if (newest.size > 5) newest.removeAt(5)
-        newest
-    }
 
 @Composable
 private fun RecentSongTile(
