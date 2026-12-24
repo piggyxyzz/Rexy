@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,6 +21,7 @@ import com.rex.rexy.data.local.LocalArtworkReader
 import com.rex.rexy.data.lyrics.LyricsRepository
 import com.rex.rexy.data.lyrics.LyricsRepository.SavedLyricsEntry
 import com.rex.rexy.ui.navigation.RexyCollapsingPage
+import com.rex.rexy.ui.navigation.topScrollOffset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -196,8 +198,14 @@ private fun StorageOverview(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    RexyCollapsingPage("Cache & Storage", navigationIcon = { SettingsBackButton(onBack) }) { insets ->
+    val listState = rememberLazyListState()
+    RexyCollapsingPage(
+        "Cache & Storage",
+        navigationIcon = { SettingsBackButton(onBack) },
+        scrollOffset = listState::topScrollOffset
+    ) { insets ->
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)

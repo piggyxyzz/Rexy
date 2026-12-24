@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.rexyEditorColors
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,7 +65,6 @@ internal fun LyricsTextEditor(
         panelTint = panelTint,
         onDismiss = onDismiss,
         dismissEnabled = !saving,
-        showCloseButton = true,
         onRequestDismiss = ::requestClose,
         actions = { close ->
             TextButton(onClick = { requestClose(close) }, enabled = !saving) { Text("Cancel") }
@@ -90,6 +90,7 @@ internal fun LyricsTextEditor(
                 ) {
                     items(vocalIndices, key = { it }) { index ->
                         OutlinedTextField(
+                            colors = rexyEditorColors(),
                             value = edited[index],
                             onValueChange = { input ->
                                 if ('\n' !in input && '\r' !in input && input.length <= MAX_LYRICS_PAYLOAD_CHARS) {
@@ -106,6 +107,7 @@ internal fun LyricsTextEditor(
                 }
             } else if (edited.isNotEmpty()) {
                 OutlinedTextField(
+                    colors = rexyEditorColors(),
                     value = edited.single(),
                     onValueChange = { if (it.length <= MAX_LYRICS_PAYLOAD_CHARS) edited = listOf(it) },
                     modifier = Modifier.fillMaxWidth(),

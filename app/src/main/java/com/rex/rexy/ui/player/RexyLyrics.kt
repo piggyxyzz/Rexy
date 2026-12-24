@@ -1,5 +1,7 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.isLight
+import com.rex.rexy.ui.theme.rexyEditorColors
 import com.rex.rexy.R
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -764,7 +766,6 @@ internal fun RexyLyrics(
             title = "Paste lyrics",
             panelTint = panelTint,
             onDismiss = { pastedLyrics = null; pasteError = null },
-            showCloseButton = true,
             dismissEnabled = !importing,
             actions = { close ->
                 TextButton(onClick = close, enabled = !importing) { Text("Cancel") }
@@ -789,6 +790,7 @@ internal fun RexyLyrics(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
+                    colors = rexyEditorColors(),
                     value = text,
                     onValueChange = { input ->
                         if (input.length <= MAX_LYRICS_PAYLOAD_CHARS) {
@@ -859,9 +861,7 @@ internal fun RexyLyrics(
         RexyPlayerSheet(
             title = "Lyrics source",
             panelTint = panelTint,
-            onDismiss = { sourceChoices = null },
-            showCloseButton = true,
-            dragToDismiss = true
+            onDismiss = { sourceChoices = null }
         ) { close ->
             choices.forEach { (sourceKey, lyrics) ->
                 TextButton(
@@ -1674,7 +1674,7 @@ private fun LyricsTimingDialog(
                 color = colors.surface,
                 contentColor = colors.onSurface,
                 tonalElevation = 0.dp,
-                shadowElevation = 12.dp,
+                shadowElevation = if (colors.isLight) 3.dp else 12.dp,
                 border = BorderStroke(
                     1.dp,
                     colors.outline

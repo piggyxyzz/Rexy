@@ -7,6 +7,16 @@ import org.junit.Test
 
 class RexyBottomChromeTest {
     @Test
+    fun compactPlayerSitsTenDpAboveTheNavigationPill() {
+        assertEquals(10.dp, RexyBottomChrome.miniPlayerOffset(true) - RexyBottomChrome.navigationFootprint)
+    }
+
+    @Test
+    fun hidingBothControlsLeavesOnlyTheSystemInset() {
+        assertEquals(24.dp, RexyBottomChrome.contentClearance(24.dp, 0f, 0f))
+    }
+
+    @Test
     fun clearanceTracksTheRenderedPlayerAsNavigationHides() {
         for (navigation in listOf(0f, 0.4f, 1f)) {
             val clearance = RexyBottomChrome.contentClearance(24.dp, navigation, 1f)

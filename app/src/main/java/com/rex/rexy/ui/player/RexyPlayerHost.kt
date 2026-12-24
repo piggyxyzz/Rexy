@@ -1,6 +1,9 @@
 package com.rex.rexy.ui.player
 
-import com.rex.rexy.ui.theme.RexyColors
+import com.rex.rexy.ui.theme.floatingSurface
+import com.rex.rexy.ui.theme.floatingEdge
+import com.rex.rexy.ui.theme.isLight
+import com.rex.rexy.ui.theme.onAtmosphereVariant
 
 import com.rex.rexy.ui.navigation.RexyBottomChrome
 import com.rex.rexy.R
@@ -133,7 +136,8 @@ fun RexyPlayerHost(
     onFadePlayback: (() -> Unit)? = null,
     onFadeHoldStart: (() -> Long?)? = null,
     onFadeHoldEnd: ((Long) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hideCompact: Boolean = false
 ) {
     val song = librarySong ?: state.song ?: return
     val colors = MaterialTheme.colorScheme
@@ -147,11 +151,13 @@ fun RexyPlayerHost(
     val panelTintTarget = remember(colors.surface, colors.onSurfaceVariant, artworkAccent) {
         artworkPanelTint(colors.surface, colors.onSurfaceVariant, artworkAccent)
     }
-    val panelTint = animateColorAsState(
-        targetValue = panelTintTarget,
-        animationSpec = tween(900),
-        label = "Artwork panel tint"
-    )
+    val panelTint = key(colors.surface) {
+        animateColorAsState(
+            targetValue = panelTintTarget,
+            animationSpec = tween(900),
+            label = "Artwork panel tint"
+        )
+    }
     val favoriteUris by FavoritesStore.favoriteUris.collectAsState()
     val isFavorite = song.uri in favoriteUris
 
@@ -275,11 +281,7 @@ fun RexyPlayerHost(
                     initialValue = queueProgress,
                     targetValue = endpoint,
                     initialVelocity = velocity,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = 260f,
-                        visibilityThreshold = 0.003f
-                    )
+                    animationSpec = if (open) RexySheetOpenSpring else RexySheetSettleSpring
                 ) { value, speed ->
                     queueProgress = value.coerceIn(0f, 1f)
                     queueVelocity = if (value == queueProgress) speed else 0f
@@ -487,7 +489,7 @@ fun RexyPlayerHost(
             )
         }
 
-        Surface(
+        if (!hideCompact || expansion > 0f) Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = playerBottom)
@@ -548,14 +550,14 @@ fun RexyPlayerHost(
                 ),
             shape = RoundedCornerShape(cornerRadius),
             color = lerpColor(
-                colors.surface,
+                colors.floatingSurface,
                 colors.background,
                 expansion
             ),
             border = BorderStroke(
                 1.dp,
-                colors.outline.copy(
-                    alpha = 1f - expansion
+                colors.floatingEdge.copy(
+                    alpha = colors.floatingEdge.alpha * (1f - expansion)
                 )
             ),
             shadowElevation = RexyBottomChrome.miniPlayerShadow(colors) * (1f - expansion)
@@ -830,7 +832,9 @@ fun RexyPlayerHost(
                             fontSize = 14.sp,
                             lineHeight = 24.sp,
                             fontFamily = RexyFontFamily,
-                            color = colors.onSurfaceVariant,
+                            color = if (colors.isLight && lyricsProgress > 0f) {
+                                lerpColor(colors.onSurfaceVariant, colors.onAtmosphereVariant, lyricsProgress)
+                            } else colors.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.graphicsLayer {
@@ -944,7 +948,7 @@ fun RexyPlayerHost(
                         .semantics { contentDescription = if (state.isPlaying) "Pause" else "Play" }
                         .background(
                             colors.onSurface.copy(
-                                alpha = expansion * (if (colors.background == RexyColors.LightBackground) 0.16f else 0.12f) * visiblePlayerDetail
+                                alpha = expansion * (if (colors.isLight) 0.16f else 0.12f) * visiblePlayerDetail
                             ),
                             CircleShape
                         )
@@ -1081,7 +1085,7 @@ fun RexyPlayerHost(
                             }
                             .clip(RoundedCornerShape(50))
                             .background(
-                                colors.onSurfaceVariant.copy(alpha = if (colors.background == RexyColors.LightBackground) 0.88f else 0.65f)
+                                colors.onSurfaceVariant.copy(alpha = if (colors.isLight) 0.88f else 0.65f)
                             )
                     )
 
@@ -1264,6 +1268,7 @@ fun RexyPlayerHost(
                         panelTint = panelTint,
                         progress = queueProgressProvider,
                         interactive = showQueue,
+                        onDismiss = { animateQueue(false) },
                         state = state.copy(queue = displayedQueue),
                         onTrackMoved = onQueueTrackMoved,
                         onGrab = ::grabQueue,

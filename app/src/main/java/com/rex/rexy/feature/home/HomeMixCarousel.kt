@@ -1,30 +1,46 @@
 package com.rex.rexy.feature.home
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.*
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.rex.rexy.ui.components.LocalSongArtwork
+import com.rex.rexy.ui.player.rememberArtworkAccent
+import com.rex.rexy.ui.player.RexyPlayerSheet
+import com.rex.rexy.feature.library.LocalSongRow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.feature.discover.DaySlot
@@ -34,7 +50,6 @@ import com.rex.rexy.ui.player.RexyPlayPauseIcon
 
 internal data class HomeMix(val slot: DaySlot, val songs: List<LocalSong>, val seed: Long) {
     val playbackId = "mix:${slot.name}:$seed"
-    val durationMinutes = songs.sumOf { it.durationMs } / 60_000L
 }
 
 private val mixPalettes = mapOf(
@@ -61,10 +76,26 @@ internal fun HomeMixCarousel(
     mixes: List<HomeMix>,
     pagerState: PagerState,
     minCardHeight: Dp,
+    current: LocalSong?,
+    onMixTrack: (String, LocalSong, List<LocalSong>) -> Unit,
     activeCollectionId: String?,
     isPlaying: Boolean,
     onToggleCollection: (String, List<LocalSong>) -> Unit
 ) {
+    var preview by remember { mutableStateOf<HomeMix?>(null) }
+    preview?.let { mix ->
+        RexyPlayerSheet(mix.slot.mixName, rememberUpdatedState(MaterialTheme.colorScheme.surface),
+            onDismiss = { preview = null }) { close ->
+            LazyColumn {
+                items(mix.songs) { track ->
+                    LocalSongRow(track, {
+                        onMixTrack(mix.playbackId, track, mix.songs)
+                        close()
+                    }, isCurrent = track.uri == current?.uri)
+                }
+            }
+        }
+    }
     // Keep the last pages available during the exit fade.
     val lastMixes = remember { androidx.compose.runtime.mutableStateOf(mixes) }
     androidx.compose.runtime.SideEffect { if (mixes.isNotEmpty()) lastMixes.value = mixes }
@@ -82,14 +113,35 @@ internal fun HomeMixCarousel(
                     val mix = visibleMixes[index]
                     val active = activeCollectionId == mix.playbackId
                     val playing = active && isPlaying
-                    val palette = mixPalettes.getValue(mix.slot)
+                    val base = mixPalettes.getValue(mix.slot)
+                    val covers = remember(mix) { mix.songs.distinctBy { it.displayAlbumKey }.take(3).reversed() }
+                    val accent = covers.lastOrNull()?.let { rememberArtworkAccent(it) }
+                    val palette = if (accent == null) base else base.copy(
+                        light = lerp(base.light, accent, .65f),
+                        bottom = lerp(base.bottom, accent, .18f)
+                    )
                     AtmosphericCard(
                         palette = palette,
                         modifier = Modifier.fillMaxWidth().heightIn(min = minCardHeight),
                         pageOffset = { pagerState.getOffsetDistanceInPages(index) }
                     ) {
+                        BoxWithConstraints(
+                            Modifier.align(Alignment.CenterEnd).fillMaxWidth(.51f)
+                                .height(minCardHeight).homeClick("Open ${mix.slot.mixName}") { preview = mix },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val side = (maxWidth * .56f).coerceAtMost(115.dp)
+                            covers.forEachIndexed { i, track ->
+                                val layer = covers.lastIndex - i
+                                val x = when (layer) { 2 -> .22f; 1 -> -.19f; else -> .01f }
+                                val y = when (layer) { 2 -> -.13f; 1 -> .09f; else -> .01f }
+                                val angle = when (layer) { 2 -> 14f; 1 -> -12f; else -> 3f }
+                                LocalSongArtwork(track, 32.dp, Modifier.size(side).offset(side * x, side * y)
+                                    .rotate(angle).shadow(10.dp, RoundedCornerShape(10.dp)))
+                            }
+                        }
                         Column(
-                            Modifier.fillMaxWidth().heightIn(min = minCardHeight).padding(20.dp),
+                            Modifier.fillMaxWidth(.53f).heightIn(min = minCardHeight).padding(start = 18.dp, top = 18.dp, bottom = 18.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -97,25 +149,9 @@ internal fun HomeMixCarousel(
                                     color = palette.foreground.copy(alpha = 0.88f))
                                 Text(mix.slot.mixName, style = MaterialTheme.typography.headlineMedium,
                                     fontWeight = FontWeight.Bold, color = palette.foreground)
-                                Text("${mix.songs.size} songs · ${mix.durationMinutes} min",
-                                    style = MaterialTheme.typography.bodyMedium, color = palette.foreground)
                             }
-                            Row(
-                                Modifier.align(Alignment.CenterHorizontally)
-                                    .padding(top = 12.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.actionFill)
-                                    .clickable(enabled = mixes.isNotEmpty(), role = Role.Button) {
-                                        onToggleCollection(mix.playbackId, mix.songs)
-                                    }
-                                    .heightIn(min = 48.dp)
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                RexyPlayPauseIcon(playing, palette.foreground, Modifier.size(18.dp))
-                                Text(if (playing) "Pause mix" else if (active) "Resume mix" else "Play mix", style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold, color = palette.foreground)
+                            HomeMixButton(active, playing, palette) {
+                                onToggleCollection(mix.playbackId, mix.songs)
                             }
                         }
                     }
@@ -137,5 +173,63 @@ internal fun HomeMixCarousel(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeMixButton(
+    active: Boolean,
+    playing: Boolean,
+    palette: AtmosphericPalette,
+    onClick: () -> Unit
+) {
+    val label = when {
+        playing -> "Pause mix"
+        active -> "Resume"
+        else -> "Play mix"
+    }
+    Row(
+        Modifier.padding(top = 10.dp)
+            .clip(CircleShape)
+            .background(palette.foreground)
+            .homeClick(action = onClick)
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                    visibilityThreshold = IntSize(1, 1)
+                ),
+                alignment = Alignment.CenterStart
+            )
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        RexyPlayPauseIcon(playing, palette.top, Modifier.size(18.dp))
+        val labelStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+        HomeMixButtonLabel(label, labelStyle, palette.top)
+    }
+}
+
+@Composable
+private fun HomeMixButtonLabel(label: String, style: TextStyle, color: Color) {
+    Layout(
+        modifier = Modifier.clearAndSetSemantics { text = AnnotatedString(label) },
+        content = {
+            Text(label, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Crossfade(
+                targetState = label,
+                animationSpec = tween(180),
+                label = "Mix button label"
+            ) { displayedLabel ->
+                Text(displayedLabel, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    ) { measurables, constraints ->
+        // The outgoing label can still be wider than the new label during the crossfade.
+        val target = measurables[0].measure(constraints)
+        val visible = measurables[1].measure(constraints)
+        layout(target.width, target.height) { visible.placeRelative(0, 0) }
     }
 }

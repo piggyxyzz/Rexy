@@ -1,5 +1,7 @@
 package com.rex.rexy.ui.navigation
 
+import com.rex.rexy.ui.theme.floatingSurface
+import com.rex.rexy.ui.theme.floatingEdge
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -108,21 +110,21 @@ fun RexyBottomBar(
     val topSurfaceColor = if (isDark) {
         lerp(colors.surface, colors.onSurface, 0.025f)
     } else {
-        lerp(colors.surface, colors.surfaceBright, 0.20f)
+        colors.surfaceBright
     }
 
     val surfaceFill = Brush.verticalGradient(
-        colors = listOf(topSurfaceColor.copy(alpha = 1f), colors.surface.copy(alpha = 1f))
+        colors = listOf(topSurfaceColor, colors.floatingSurface)
     )
 
     val edgeHighlight = Brush.verticalGradient(
         colors = listOf(
             colors.onSurface.copy(
-                alpha = if (isDark) 0.10f else 0.05f
+                alpha = if (isDark) 0.10f else 0.07f
             ),
             colors.onSurface.copy(alpha = 0.03f),
             colors.onSurface.copy(
-                alpha = if (isDark) 0.09f else 0.04f
+                alpha = if (isDark) 0.09f else colors.floatingEdge.alpha
             )
         )
     )
@@ -130,7 +132,7 @@ fun RexyBottomBar(
     BoxWithConstraints(
         modifier = modifier
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = RexyBottomChrome.navigationOuterPadding)
+            .padding(start = 20.dp, end = 20.dp, bottom = RexyBottomChrome.navigationOuterPadding)
             .fillMaxWidth()
             .shadow(
                 elevation = RexyBottomChrome.navigationShadow(colors),

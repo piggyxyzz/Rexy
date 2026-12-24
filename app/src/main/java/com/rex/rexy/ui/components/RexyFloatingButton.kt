@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.components
 
+import com.rex.rexy.ui.theme.isLight
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
@@ -24,7 +25,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 internal enum class FloatingButtonStyle { Standard, Glass }
@@ -44,12 +45,14 @@ internal fun RexyFloatingButton(
     IconButton(onClick, modifier.size(48.dp), enabled = enabled, interactionSource = interaction) {
         val face = if (style == FloatingButtonStyle.Glass) {
             val foreground = colors.onSurface
-            val rimStrength = if (colors.background.luminance() < 0.5f) 1f else 0.70f
+            val rimStrength = if (colors.isLight) 0.70f else 1f
+            val base = if (colors.isLight) colors.surface.copy(alpha = 0.90f) else Color.Transparent
             Modifier
+                .background(base, CircleShape)
                 .background(
                     Brush.linearGradient(listOf(
-                        foreground.copy(alpha = highlight * 0.72f),
-                        foreground.copy(alpha = highlight * 0.20f)
+                        foreground.copy(alpha = highlight * if (colors.isLight) 0.08f else 0.72f),
+                        foreground.copy(alpha = highlight * if (colors.isLight) 0.42f else 0.20f)
                     )),
                     CircleShape
                 )

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -65,11 +66,14 @@ internal fun ArtworkAtmosphere(
         strength
     )
 
-    val animatedColor by animateColorAsState(
-        targetValue = targetColor,
-        animationSpec = tween(durationMillis = 900),
-        label = "Album atmosphere transition"
-    )
+    // Artwork crossfades within an appearance. The opposite theme's tint can hide the new foreground.
+    val animatedColor by key(background) {
+        animateColorAsState(
+            targetValue = targetColor,
+            animationSpec = tween(durationMillis = 900),
+            label = "Album atmosphere transition"
+        )
+    }
 
     val middleColor = lerp(
         background,

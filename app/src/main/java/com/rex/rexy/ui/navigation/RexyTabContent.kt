@@ -8,6 +8,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -26,7 +27,7 @@ internal fun RexyTabContent(selectedTab: RexyTab, content: @Composable (RexyTab)
 
     AnimatedContent(
         targetState = selectedTab,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().imePadding(),
         contentAlignment = Alignment.Center,
         transitionSpec = {
             val direction = if (targetState.ordinal > initialState.ordinal) layoutDirection else -layoutDirection

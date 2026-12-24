@@ -45,7 +45,8 @@ The shared components live in `app/src/main/java/com/rex/rexy/feature/settings/`
 
 ## Detail navigation and search
 
-- Use `RexyCollapsingPage` in `app/src/main/java/com/rex/rexy/ui/navigation/RexyCollapsingPage.kt` for scrollable detail pages that need a large title and pinned back control. Supply the navigation icon, use the provided content padding for the scrolling body, and let the scaffold own the system bar insets and collapse behavior. Settings pages should supply `SettingsBackButton`.
+- Use `RexyCollapsingPage` in `app/src/main/java/com/rex/rexy/ui/navigation/RexyCollapsingPage.kt` for scrollable detail pages that need a large title and pinned back control. Supply the navigation icon, use the provided content padding for the scrolling body, and let the scaffold own the system bar insets and collapse behavior. Settings pages should supply `SettingsBackButton`. Pass the body scroll offset so the shared top protection can follow the scrolling content.
+- Use `RexyFloatingPage` in `app/src/main/java/com/rex/rexy/ui/navigation/RexyTopProtection.kt` for stationary controls over an edge-to-edge scrolling page. Supply header controls and a scroll offset provider, and give the content initial clearance for the header.
 - Use `RexySearchField` in `app/src/main/java/com/rex/rexy/ui/components/RexySearchField.kt` for the search field shared by Search and Downloaded Lyrics. The caller owns the query, matching and IME action.
 
 ## Atmospheric Home cards
@@ -59,7 +60,8 @@ The shared components live in `app/src/main/java/com/rex/rexy/feature/settings/`
 
 - Use `RexyOverflowMenu` in `app/src/main/java/com/rex/rexy/ui/player/RexyAnimatedPopup.kt` for the circular player overflow, and `RexyAnimatedPopup` with `rememberRexyPopupState` for contextual anchors. Compose actions with `RexyPopupItem` to reuse spacing, separators, typography, and dismissal behavior. Supply the player’s `panelTint`.
 - Use `RexyPlayerSheet` in `app/src/main/java/com/rex/rexy/ui/player/RexyPlayerSheet.kt` for bottom-aligned player forms and lists. Supply the player’s `panelTint`, keep scrollable content in the body slot, and put primary actions in the footer. Use its close callback to preserve the dismissal animation. The sheet handles system bars, keyboard insets, scrim, and motion.
-- Use `RexySheetContent` in the same file for transitions between body or footer states inside one sheet. Enable the shared header close control and scroll-aware drag on sheets that support direct dismissal. Use `onBackRequest` for in-sheet navigation.
+- Use `RexySheetContent` in the same file for transitions between body or footer states inside one sheet. The shared sheet provides a centered grabber with a dismiss action, scroll-aware drag, Back, and outside-tap dismissal. Route dismissal through `onRequestDismiss` when it should navigate within the sheet or confirm unsaved changes. Use `onBackRequest` when system Back has different behavior.
+- Use `RexySheetGrabber` and the sheet motion and spacing constants in the same file for custom sheet transitions such as Queue and Sleep timer. Keep explicit confirmation and cancel actions on sensitive sheets.
 
 ### Comment conventions
 - Prefer self-explanatory code over comments.

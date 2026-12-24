@@ -213,7 +213,8 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
     }
     RexyCollapsingPage(
         title = if (pending == null) "Backup & Restore" else "Review backup",
-        navigationIcon = { SettingsBackButton(onClick = ::goBack, enabled = !busy) }
+        navigationIcon = { SettingsBackButton(onClick = ::goBack, enabled = !busy) },
+        scrollOffset = { scroll.value }
     ) { insets ->
         Column(
             modifier = Modifier.fillMaxSize()

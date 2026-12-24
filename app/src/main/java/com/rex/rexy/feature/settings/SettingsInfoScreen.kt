@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
@@ -19,40 +20,40 @@ import androidx.compose.ui.unit.dp
 import com.rex.rexy.BuildConfig
 import com.rex.rexy.R
 import com.rex.rexy.ui.navigation.RexyCollapsingPage
+import com.rex.rexy.ui.navigation.topScrollOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
 internal enum class SettingsInfoPage(
     val title: String,
-    val subtitle: String,
-    @DrawableRes val icon: Int,
+    @param:DrawableRes val icon: Int,
+    val subtitle: String? = null,
     val licenseAssets: List<String> = emptyList(),
     val heading: String = title
 ) {
-    ReleaseNotes("What's new", "Changes in this version.", R.drawable.rexy_library_history),
-    About("About Rexy", "A music player built around your local library.", R.drawable.rexy_library_album),
-    Privacy("Privacy", "On-device data, backups, and online lookups.", R.drawable.rexy_library_folder),
-    Licenses("Open-source licenses", "License texts included with this build.", R.drawable.rexy_backup_archive),
+    ReleaseNotes("What's new", R.drawable.rexy_library_history),
+    About("About Rexy", R.drawable.rexy_information),
+    Privacy("Privacy", R.drawable.rexy_privacy),
+    Licenses("Open-source licenses", R.drawable.rexy_clipboard),
     Credits(
         "Credits & acknowledgements",
-        "The projects and people behind Rexy.",
-        R.drawable.rexy_library_artist,
+        R.drawable.rexy_profile_outline,
         heading = "Credits"
     ),
     Apache(
         "Apache License 2.0",
+        R.drawable.rexy_clipboard,
         "AndroidX, JetBrains Kotlin and annotations, kotlinx libraries, Guava, and JSpecify",
-        R.drawable.rexy_lyrics,
         listOf("apache-2.0.txt")
     ),
     TagLib(
         "TagLib and Android wrapper",
+        R.drawable.rexy_clipboard,
         "Mozilla Public License 1.1 and Apache License 2.0",
-        R.drawable.rexy_lyrics,
         listOf("audio-tag-editor-notices.txt", "kyant-taglib-apache-2.0.txt", "taglib-mpl-1.1.txt")
     ),
-    Inter("Inter", "SIL Open Font License 1.1", R.drawable.rexy_lyrics, listOf("inter-ofl-1.1.txt"));
+    Inter("Inter", R.drawable.rexy_clipboard, "SIL Open Font License 1.1", listOf("inter-ofl-1.1.txt"));
 
     val parent: SettingsInfoPage?
         get() = if (licenseAssets.isEmpty()) null else Licenses
@@ -82,9 +83,15 @@ internal fun SettingsInfoScreen(page: SettingsInfoPage, onBack: () -> Unit, onOp
         }
     }
 
-    RexyCollapsingPage(page.heading, navigationIcon = { SettingsBackButton(onClick = onBack) }) { padding ->
+    val listState = rememberLazyListState()
+    RexyCollapsingPage(
+        page.heading,
+        navigationIcon = { SettingsBackButton(onClick = onBack) },
+        scrollOffset = listState::topScrollOffset
+    ) { padding ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
+            state = listState,
+            modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -162,6 +169,11 @@ private fun ReleaseNotes() {
         )
         SettingsDivider(afterIcon = false)
         InfoParagraph("Settings now includes release notes, privacy information, licenses, and credits.", "Support and About")
+        SettingsDivider(afterIcon = false)
+        InfoParagraph(
+            "White panels stand out against a soft gray background. Search fields and selected items have distinct shades, and the mini-player and navigation bar cast softer shadows.",
+            "Light appearance"
+        )
     }
 }
 

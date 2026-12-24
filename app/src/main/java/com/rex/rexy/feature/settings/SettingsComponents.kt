@@ -1,23 +1,27 @@
 package com.rex.rexy.feature.settings
 
+import com.rex.rexy.ui.theme.isLight
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.displayCutoutPadding
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -34,8 +38,6 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -43,9 +45,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.R
 import com.rex.rexy.ui.components.RexyBackButton
+import com.rex.rexy.ui.navigation.RexyFloatingPage
 
 private val rowPadding = 16.dp
-private val iconSize = 22.dp
+private val iconSize = 20.dp
 private val rowGap = 12.dp
 
 @Composable
@@ -64,24 +67,31 @@ internal fun SettingsScrollingPage(
     backEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Box(modifier.fillMaxSize().statusBarsPadding().displayCutoutPadding().navigationBarsPadding()) {
+    val topInset = WindowInsets.safeDrawing.asPaddingValues()
+    RexyFloatingPage(
+        scrollOffset = { scroll.value },
+        modifier = modifier,
+        header = { SettingsBackButton(onClick = onBack, enabled = backEnabled) }
+    ) {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(contentPadding),
+            modifier = Modifier.fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .verticalScroll(scroll)
+                .padding(top = topInset.calculateTopPadding())
+                .padding(contentPadding),
             verticalArrangement = verticalArrangement,
             content = content
         )
-        Box(Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 4.dp)) {
-            SettingsBackButton(onClick = onBack, enabled = backEnabled)
-        }
     }
 }
 
 @Composable
 internal fun SettingsSection(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 4.dp).semantics { heading() }
         )
@@ -95,7 +105,7 @@ internal fun SettingsSection(title: String, content: @Composable () -> Unit) {
 internal fun SettingsPanel(content: @Composable () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         content = content
     )
@@ -108,7 +118,7 @@ internal fun SettingsDivider(afterIcon: Boolean = true) {
             start = if (afterIcon) rowPadding + iconSize + rowGap else rowPadding,
             end = rowPadding
         ),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        color = with(MaterialTheme.colorScheme) { outlineVariant.copy(alpha = if (isLight) 0.75f else 0.38f) }
     )
 }
 
@@ -116,7 +126,7 @@ internal fun SettingsDivider(afterIcon: Boolean = true) {
 internal fun SettingsNavigationRow(
     @DrawableRes icon: Int,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
@@ -135,7 +145,7 @@ internal fun SettingsNavigationRow(
 internal fun SettingsToggleRow(
     @DrawableRes icon: Int,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
@@ -145,12 +155,10 @@ internal fun SettingsToggleRow(
         modifier = Modifier.toggleable(
             value = checked,
             interactionSource = interactions,
-            indication = null,
+            indication = LocalIndication.current,
             role = Role.Switch,
             onValueChange = onCheckedChange
-        ).clearAndSetSemantics {
-            contentDescription = "$title, $subtitle"
-        }
+        )
     ) {
         RexySwitch(checked, interactions)
     }
@@ -160,7 +168,7 @@ internal fun SettingsToggleRow(
 private fun SettingsRow(
     @DrawableRes icon: Int,
     title: String,
-    subtitle: String,
+    subtitle: String?,
     enabled: Boolean,
     modifier: Modifier,
     trailing: @Composable () -> Unit
@@ -168,16 +176,18 @@ private fun SettingsRow(
     val colors = MaterialTheme.colorScheme
     val alpha = if (enabled) 1f else 0.38f
     Row(
-        modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = rowPadding, vertical = 12.dp),
+        modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = rowPadding, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(rowGap)
     ) {
         Icon(painterResource(icon), null, Modifier.size(iconSize), colors.onSurfaceVariant.copy(alpha = alpha))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
                 color = colors.onSurface.copy(alpha = alpha))
-            Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant.copy(alpha = alpha))
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant.copy(alpha = alpha))
+            }
         }
         trailing()
     }

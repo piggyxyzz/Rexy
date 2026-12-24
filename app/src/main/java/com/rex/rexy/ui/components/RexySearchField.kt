@@ -1,5 +1,8 @@
 package com.rex.rexy.ui.components
 
+import com.rex.rexy.ui.theme.focusEdge
+import com.rex.rexy.ui.theme.isLight
+import com.rex.rexy.ui.theme.recessedSurface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -61,7 +64,7 @@ internal fun RexySearchField(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val fill by animateColorAsState(
-        if (focused) colors.surfaceContainerHighest else colors.surfaceContainerHigh,
+        if (focused) colors.surfaceContainerHighest else colors.recessedSurface,
         spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "Search field surface"
     )
@@ -98,7 +101,7 @@ internal fun RexySearchField(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = Color.Transparent,
                 unfocusedContainerColor = Color.Transparent,
-                focusedBorderColor = colors.outline.copy(alpha = 0.75f),
+                focusedBorderColor = if (colors.isLight) colors.focusEdge else colors.outline.copy(alpha = 0.75f),
                 unfocusedBorderColor = colors.outline.copy(alpha = 0.45f)
             )
         )

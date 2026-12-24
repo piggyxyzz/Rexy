@@ -35,9 +35,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 private const val LARGE_QUEUE_SIZE = 1_000
 private const val COLLECTION_ID = "com.rex.rexy.collectionId"
+internal const val PLAYBACK_QUEUE_ENTRY_ID = "rexy.playback.queueEntryId"
 
 internal fun <T> shuffledQueue(entries: List<T>, random: kotlin.random.Random = kotlin.random.Random.Default) =
     entries.shuffled(random)
@@ -129,7 +131,8 @@ class RexyPlaybackController internal constructor(
                     index = index,
                     title = title,
                     artist = artist,
-                    song = artworkSong
+                    song = artworkSong,
+                    entryId = item.queueEntryId
                 )
             }
         }
@@ -288,6 +291,7 @@ class RexyPlaybackController internal constructor(
             ) && player.hasNextMediaItem(),
             queue = queueSnapshot,
             currentIndex = player.currentMediaItemIndex,
+            currentQueueEntryId = item?.queueEntryId,
             collectionId = item?.mediaMetadata?.extras?.getString(COLLECTION_ID)
                 ?.takeUnless { player.playbackState == Player.STATE_ENDED }
         )
@@ -612,8 +616,10 @@ class RexyPlaybackController internal constructor(
     private fun queueItemIsCurrent(player: Player, index: Int): Boolean {
         if (queueProjection == null) return true
         // Source updates can rebuild the projection without moving the visible tracks.
-        val visibleSong = queueSnapshot.getOrNull(index)?.song ?: return false
+        val visibleTrack = queueSnapshot.getOrNull(index) ?: return false
         val item = player.getMediaItemAt(index)
+        visibleTrack.entryId?.let { return it == item.queueEntryId }
+        val visibleSong = visibleTrack.song ?: return false
         return item.mediaId == visibleSong.id.toString() && item.matches(visibleSong)
     }
 
@@ -639,6 +645,9 @@ internal fun momentStartPosition(savedPositionMs: Long, durationMs: Long): Long 
 private fun MediaItem.playbackUri(): Uri? = localConfiguration?.uri
     ?: mediaMetadata.extras?.getString(PLAYBACK_SONG_URI)?.let(Uri::parse)
 
+private val MediaItem.queueEntryId: String?
+    get() = mediaMetadata.extras?.getString(PLAYBACK_QUEUE_ENTRY_ID)
+
 private fun MediaItem.matches(song: LocalSong): Boolean =
     playbackUri() == song.uri && mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY) == song.stableKey
 
@@ -649,10 +658,12 @@ internal fun buildPlaybackItems(
     start: ListeningStart,
     checkActive: () -> Unit = {}
 ): List<MediaItem> {
+    val queueId = UUID.randomUUID()
     return songs.mapIndexed { index, track ->
         checkActive()
         val extras = Bundle().apply {
             id?.let { putString(COLLECTION_ID, it) }
+            putString(PLAYBACK_QUEUE_ENTRY_ID, "$queueId:$index")
             putString(PLAYBACK_SONG_KEY, track.stableKey)
             putString(PLAYBACK_SONG_URI, track.uri.toString())
             track.mediaVolume?.let { putString(PLAYBACK_MEDIA_VOLUME, it) }

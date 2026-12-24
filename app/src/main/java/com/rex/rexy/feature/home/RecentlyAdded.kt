@@ -1,5 +1,7 @@
 package com.rex.rexy.feature.home
 
+import com.rex.rexy.ui.theme.raisedSurface
+import com.rex.rexy.ui.theme.isLight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -29,6 +31,7 @@ import com.rex.rexy.ui.components.RexyBackButton
 import com.rex.rexy.ui.components.SectionHeader
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import com.rex.rexy.ui.navigation.RexyCollapsingPage
+import com.rex.rexy.ui.navigation.topScrollOffset
 import com.rex.rexy.ui.player.RexyOverflowMenu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -59,8 +62,8 @@ internal fun RecentlyAddedSection(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
-            color = colors.surfaceContainer,
-            shadowElevation = 2.dp
+            color = colors.raisedSurface,
+            shadowElevation = if (colors.isLight) 0.dp else 2.dp
         ) {
             Column(Modifier.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)) {
                 songs.take(PREVIEW_SIZE).forEachIndexed { index, song ->
@@ -90,10 +93,11 @@ internal fun RecentlyAddedScreen(
         value = withContext(Dispatchers.Default) { library?.sortedWith(newestFirst) }
     }
     val state = rememberLazyListState()
-    val bottomClearance = LocalRexyBottomClearance.current
+    val bottomClearance = LocalRexyBottomClearance.current.value
     RexyCollapsingPage(
         title = RECENTLY_ADDED_TITLE,
-        navigationIcon = { RexyBackButton(onClick = onBack) }
+        navigationIcon = { RexyBackButton(onClick = onBack) },
+        scrollOffset = state::topScrollOffset
     ) { insets ->
         sorted?.let { songs ->
             LazyColumn(

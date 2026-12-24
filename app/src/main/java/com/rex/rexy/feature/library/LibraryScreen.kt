@@ -60,7 +60,9 @@ internal fun LibraryScreen(
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
     session: LibrarySession = remember { LibrarySession() },
     groupMetadataReady: Boolean = true,
-    overviewBottomClearance: State<Dp>? = null
+    overviewBottomClearance: State<Dp>? = null,
+    entryRoute: LibraryRoute? = null,
+    overviewContent: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
 
@@ -132,7 +134,10 @@ internal fun LibraryScreen(
             else -> null
         }
     }
-    LaunchedEffect(route, active, currentGroups, openGroup, groupMetadataReady) {
+    fun backFrom(destination: LibraryRoute): LibraryRoute =
+        if (destination == entryRoute) LibraryRoute() else destination.parent
+
+    LaunchedEffect(route, entryRoute, active, currentGroups, openGroup, groupMetadataReady) {
         if (!active) return@LaunchedEffect
         if (!isGroupRoute) {
             session.openGroup = null
@@ -149,7 +154,7 @@ internal fun LibraryScreen(
             }
         } else if (currentGroups != null && groupMetadataReady) {
             destinationState.removeState(route.stateKey)
-            onRouteChange(route.parent)
+            onRouteChange(backFrom(route))
         }
     }
 
@@ -164,14 +169,13 @@ internal fun LibraryScreen(
     }
 
     BackHandler(enabled = active && !route.isRoot) {
-        onRouteChange(route.parent)
+        onRouteChange(backFrom(route))
     }
 
     navigation.AnimatedContent(
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
-            val direction = if (targetState.depth >= initialState.depth) 1 else -1
-            detailTransition(direction, enterDurationMillis = 300, exitDurationMillis = 250)
+            detailTransition(if (targetState.depth >= initialState.depth) 1 else -1)
         }
     ) { destination ->
         val screen = destination.page
@@ -196,23 +200,23 @@ internal fun LibraryScreen(
                     "favorites" -> "Favorites" to "Your favorites are keeping a low profile."
                     else -> "History" to "The past is classified."
                 }
-                LibraryMusicAccess(title, message, { navigate(destination.parent) }, onRequestMusicPermission)
+                LibraryMusicAccess(title, message, { navigate(backFrom(destination)) }, onRequestMusicPermission)
             } else when (screen) {
-                "overview" -> LibraryOverview(
+                "overview" -> if (overviewContent != null) overviewContent() else LibraryOverview(
                     songCount = localSongs?.size,
                     favoriteCount = favorites.size.takeIf { collectionsReady && !isLoading },
                     playlistCount = summaries?.size,
                     albumCount = groups?.albums?.size,
                     artistCount = groups?.artists?.size,
                     localStatus = localStatus,
-                    bottomClearance = overviewBottomClearance?.value ?: LocalRexyBottomClearance.current,
+                    bottomClearance = overviewBottomClearance?.value ?: LocalRexyBottomClearance.current.value,
                     onOpen = { navigate(LibraryRoute(it)) }
                 )
 
                 "playlists" -> PlaylistsPage(
                     playlists = playlists,
                     library = localSongs.orEmpty(),
-                    onBack = { navigate(destination.parent) },
+                    onBack = { navigate(backFrom(destination)) },
                     onOpen = { id -> navigate(LibraryRoute("playlistTracks", id)) }
                 )
 
@@ -221,7 +225,7 @@ internal fun LibraryScreen(
                     playlistId = selectedGroup,
                     library = localSongs.orEmpty(),
                     libraryStatus = if (localSongs == null) localStatus else null,
-                    onBack = { navigate(destination.parent) },
+                    onBack = { navigate(backFrom(destination)) },
                     onSongSelected = { song, queue -> onCollectionTrackSelected("playlist:$selectedGroup", song, queue) },
                     active = activeCollectionId == "playlist:$selectedGroup",
                     isPlaying = isPlaying,
@@ -235,14 +239,14 @@ internal fun LibraryScreen(
                     onUnavailable = {
                         if (session.tracks?.first == selectedGroup) session.tracks = null
                         destinationState.removeState(destination.stateKey)
-                        navigate(destination.parent)
+                        navigate(backFrom(destination))
                     }
                 )
 
                 "local" -> LocalMusicScreen(
                     locateUri = session.locateUri,
                     onLocated = { session.locateUri = null },
-                    onBack = { navigate(destination.parent) },
+                    onBack = { navigate(backFrom(destination)) },
                     onSongSelected = { song, queue -> onCollectionTrackSelected("local", song, queue) },
                     currentSong = currentSong,
                     active = activeCollectionId == "local",
@@ -260,7 +264,7 @@ internal fun LibraryScreen(
                     songs = displayedFavorites,
                     currentSong = currentSong,
                     isPlaying = isPlaying,
-                    onBack = { navigate(destination.parent) },
+                    onBack = { navigate(backFrom(destination)) },
                     onSongSelected = { song, queue -> onCollectionTrackSelected("favorites", song, queue) },
                     active = activeCollectionId == "favorites",
                     onPlayAll = { onToggleCollection("favorites", it) },
@@ -274,7 +278,7 @@ internal fun LibraryScreen(
                     defaultSort = LibrarySort.Recent,
                     songs = displayedHistory,
                     emptyMessage = if (isLoading || !collectionsReady) localStatus else "Your recently played songs will appear here.",
-                    onBack = { navigate(destination.parent) },
+                    onBack = { navigate(backFrom(destination)) },
                     onSongSelected = onSongSelected,
                     currentSong = currentSong
                 )
@@ -295,7 +299,7 @@ internal fun LibraryScreen(
                         } else {
                             "No artists found."
                         },
-                        onBack = { navigate(destination.parent) },
+                        onBack = { navigate(backFrom(destination)) },
                         onSongSelected = onSongSelected,
                         onGroupSelected = { group ->
                             navigate(LibraryRoute(if (isAlbum) "albumTracks" else "artistTracks", group.key))
@@ -331,7 +335,7 @@ internal fun LibraryScreen(
                         onPlay = { onToggleCollection("$screen:$selectedGroup", it) },
                         onShuffle = { onShuffleCollection("$screen:$selectedGroup", it) },
                         emptyMessage = if (groups == null || !groupMetadataReady) localStatus else "No songs found.",
-                        onBack = { navigate(destination.parent) },
+                        onBack = { navigate(backFrom(destination)) },
                         onSongSelected = { song, queue -> onCollectionTrackSelected("$screen:$selectedGroup", song, queue) }
                     )
                 }

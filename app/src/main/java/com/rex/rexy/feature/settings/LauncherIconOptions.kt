@@ -42,7 +42,7 @@ internal fun LauncherIconOptions() {
 
     Text(
         "App icon",
-        modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 4.dp).semantics { heading() },
+        modifier = Modifier.padding(start = 16.dp, top = 6.dp).semantics { heading() },
         style = MaterialTheme.typography.titleSmall
     )
     SettingsPreviewOptions(
@@ -64,7 +64,7 @@ internal fun LauncherIconOptions() {
         }
     ) { option ->
         val drawable = remember(context, option) { context.getDrawable(option.icon)?.mutate() }
-        Canvas(Modifier.padding(vertical = 4.dp).size(48.dp)) {
+        Canvas(Modifier.size(40.dp)) {
             drawIntoCanvas { canvas ->
                 drawable?.setBounds(0, 0, size.width.roundToInt(), size.height.roundToInt())
                 drawable?.draw(canvas.nativeCanvas)

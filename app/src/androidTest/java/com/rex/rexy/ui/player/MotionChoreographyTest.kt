@@ -2,6 +2,7 @@ package com.rex.rexy.ui.player
 
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
@@ -92,9 +93,7 @@ class MotionChoreographyTest {
                 if (visible) RexyPlayerSheet(
                     "Motion sheet",
                     rememberUpdatedState(MaterialTheme.colorScheme.surface),
-                    onDismiss = { dismissals++; visible = false },
-                    showCloseButton = true,
-                    dragToDismiss = true
+                    onDismiss = { dismissals++; visible = false }
                 ) {
                     LazyColumn(Modifier.height(250.dp).testTag("sheet body")) {
                         items(30) { Text("Song $it", Modifier.height(48.dp)) }
@@ -151,6 +150,35 @@ class MotionChoreographyTest {
     }
 
     @Test
+    fun nonScrollingBodyIgnoresHorizontalDragAndCancellationButDismissesOnRelease() {
+        var visible by mutableStateOf(true)
+        compose.setContent {
+            RexyTheme {
+                if (visible) RexyPlayerSheet(
+                    "Motion sheet",
+                    rememberUpdatedState(MaterialTheme.colorScheme.surface),
+                    onDismiss = { visible = false }
+                ) {
+                    Box(Modifier.fillMaxWidth().height(245.dp).testTag("non-scrolling body"))
+                }
+            }
+        }
+        val body = compose.onNodeWithTag("non-scrolling body")
+        body.performTouchInput { swipeRight() }
+        body.assertIsDisplayed()
+
+        body.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, height * 0.44f))
+            cancel()
+        }
+        body.assertIsDisplayed()
+
+        body.performTouchInput { swipeDown(durationMillis = 400) }
+        body.assertDoesNotExist()
+    }
+
+    @Test
     fun trackAndSheetFinishWithAnimationsDisabled() {
         motionScale.scaleFactor = 0f
         val first = song(1)
@@ -163,7 +191,7 @@ class MotionChoreographyTest {
             SideEffect { motion = state }
             RexyTheme {
                 if (visible) RexyPlayerSheet("Motion sheet", rememberUpdatedState(MaterialTheme.colorScheme.surface),
-                    onDismiss = { visible = false }, showCloseButton = true) {
+                    onDismiss = { visible = false }) {
                     Text("Content")
                 }
             }
@@ -171,7 +199,7 @@ class MotionChoreographyTest {
         compose.mainClock.autoAdvance = false
         compose.mainClock.advanceTimeBy(64)
         compose.runOnIdle { motion.show(second, 1, 56f) }
-        compose.onNodeWithContentDescription("Close sheet").performClick()
+        compose.onNodeWithContentDescription("Dismiss sheet").performClick()
         compose.mainClock.advanceTimeBy(64)
         compose.runOnIdle {
             assertEquals(second, motion.layers.single().song)

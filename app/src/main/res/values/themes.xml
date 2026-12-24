@@ -5,8 +5,8 @@
         name="Theme.Rexy"
         parent="android:Theme.Material.Light.NoActionBar">
 
-        <item name="android:windowBackground">#F9F8F6</item>
-        <item name="android:colorBackground">#F9F8F6</item>
+        <item name="android:windowBackground">#F2F2F4</item>
+        <item name="android:colorBackground">#F2F2F4</item>
 
     </style>
 

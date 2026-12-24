@@ -46,8 +46,7 @@ internal fun HiddenEntrySheet(onDismiss: () -> Unit) {
             title = "rexy.",
             panelTint = rememberUpdatedState(MaterialTheme.colorScheme.surfaceContainerHigh),
             onDismiss = onDismiss,
-            onOpened = { playEncounter(versionEncounter) { revealed = it } },
-            showCloseButton = true
+            onOpened = { playEncounter(versionEncounter) { revealed = it } }
         ) {
             EncounterDialogue(versionEncounter, revealed)
         }

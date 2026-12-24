@@ -5,9 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -96,24 +94,21 @@ private fun SettingsHome(
         onBack = onBack,
         modifier = versionEntry.resetOutsideVersion(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 56.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("Settings", Modifier.semantics { heading() },
             style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
 
         SettingsSection(title = "Appearance") {
-            Column(Modifier.padding(vertical = 8.dp)) {
-                AppearanceOptions(appearance, onAppearanceChange)
-                SettingsDivider(afterIcon = false)
-                LauncherIconOptions()
-            }
+            AppearanceOptions(appearance, onAppearanceChange)
+            SettingsDivider(afterIcon = false)
+            LauncherIconOptions()
         }
 
         SettingsSection(title = "Lyrics") {
             SettingsToggleRow(
-                icon = R.drawable.rexy_sleep_timer,
+                icon = R.drawable.rexy_screen_awake,
                 title = "Keep screen awake",
-                subtitle = "Prevent the screen from turning off while viewing lyrics.",
                 checked = keepAwake
             ) {
                 keepAwake = it
@@ -123,7 +118,7 @@ private fun SettingsHome(
             SettingsToggleRow(
                 icon = R.drawable.rexy_lyrics,
                 title = "Automatically fetch lyrics",
-                subtitle = "Fetch missing lyrics when opening the Lyrics view.",
+                subtitle = "Fetch missing lyrics online.",
                 checked = autoFetch
             ) {
                 autoFetch = it
@@ -133,34 +128,32 @@ private fun SettingsHome(
 
         SettingsSection(title = "Library & Data") {
             SettingsToggleRow(
-                icon = R.drawable.rexy_library_album,
+                icon = R.drawable.rexy_refresh,
                 title = "Automatically enrich music library",
                 subtitle = if (MusicBrainzHttp.configured) {
-                    "Match track tags with MusicBrainz. Saved metadata stays available offline."
+                    "Save MusicBrainz matches locally."
                 } else {
-                    "MusicBrainz lookup is paused until a project contact is configured."
+                    "MusicBrainz lookup is paused in this build."
                 },
                 checked = enrichLibrary
             ) { RexySettings.setAutoEnrichMusicLibrary(context, it) }
             SettingsDivider()
             SettingsToggleRow(
-                icon = R.drawable.rexy_library_artist,
+                icon = R.drawable.rexy_cloud_download,
                 title = "Download artist profiles",
-                subtitle = "Match artist and album names on Wikimedia. Saved portraits stay available offline.",
+                subtitle = "Wikimedia portraits for offline use.",
                 checked = artistDownloads
             ) { RexySettings.setDownloadArtistProfiles(context, it) }
             SettingsDivider()
             SettingsNavigationRow(
                 icon = R.drawable.rexy_library_folder,
                 title = "Cache & Storage",
-                subtitle = "View cache usage and manage downloads.",
                 onClick = onOpenStorage
             )
             SettingsDivider()
             SettingsNavigationRow(
                 icon = R.drawable.rexy_backup_archive,
                 title = "Backup & Restore",
-                subtitle = "Save and recover your personal music data.",
                 onClick = onOpenBackup
             )
         }
@@ -169,7 +162,6 @@ private fun SettingsHome(
             SettingsNavigationRow(
                 icon = R.drawable.rexy_feedback_email,
                 title = "Send feedback",
-                subtitle = "Share a bug report, feature idea, or other feedback.",
                 onClick = { feedbackOpen = true }
             )
             if (supportUrl != null) {
@@ -177,7 +169,7 @@ private fun SettingsHome(
                 SettingsNavigationRow(
                     icon = R.drawable.rexy_favorite_outline,
                     title = "Support Rexy",
-                    subtitle = if (supportUnavailable) "No browser is available to open this link." else "Open the project’s support page.",
+                    subtitle = if (supportUnavailable) "No browser is available to open this link." else null,
                     onClick = {
                         supportUnavailable = try {
                             links.openUri(supportUrl)

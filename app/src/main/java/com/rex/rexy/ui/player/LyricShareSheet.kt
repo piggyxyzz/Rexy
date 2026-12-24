@@ -184,8 +184,6 @@ internal fun LyricShareSheet(
         title = "Share lyrics",
         panelTint = panelTint,
         onDismiss = onDismiss,
-        showCloseButton = true,
-        dragToDismiss = true,
         dismissEnabled = !sharing,
         actions = {
             FilledTonalButton(

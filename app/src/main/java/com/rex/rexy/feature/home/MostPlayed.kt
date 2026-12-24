@@ -3,16 +3,12 @@ package com.rex.rexy.feature.home
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,12 +24,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.R
+import com.rex.rexy.feature.library.LibraryDetailList
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.feature.library.LocalSongRow
 import com.rex.rexy.ui.components.LocalSongArtwork
-import com.rex.rexy.ui.components.RexyBackButton
 import com.rex.rexy.ui.components.SectionHeader
-import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 
 private const val MOST_PLAYED_TITLE = "Most Played"
 private const val MOST_PLAYED_PERIOD = "Last 30 days"
@@ -110,14 +105,9 @@ internal fun MostPlayedScreen(
     statisticsUnavailable: Boolean = false
 ) {
     val savedScroll = rememberLazyListState()
-    LazyColumn(
-        state = if (rankingsReady) savedScroll else rememberLazyListState(),
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = LocalRexyBottomClearance.current)
-    ) {
+    LibraryDetailList(onBack, state = savedScroll, contentReady = rankingsReady) {
         item {
             Column(Modifier.padding(bottom = 8.dp)) {
-                RexyBackButton(onClick = onBack)
                 SectionHeader(title = MOST_PLAYED_TITLE, subtitle = MOST_PLAYED_PERIOD)
             }
         }

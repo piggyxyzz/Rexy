@@ -1,21 +1,31 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.recessedSurface
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbManager
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,29 +36,48 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.rex.rexy.R
 import com.rex.rexy.connect.ConnectControl
 import com.rex.rexy.connect.ConnectControl.Phase
 import com.rex.rexy.connect.connectUsb
 import com.rex.rexy.connect.rexyAccessory
+import com.rex.rexy.ui.theme.RexyIndication
+import com.rex.rexy.ui.theme.RexyTonalIndication
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Page { Session, TrustedComputer, Revoke }
+private enum class Page { Session, TrustedComputer, Revoke, Troubleshoot }
 
 @Composable
 internal fun RexyConnectSheet(panelTint: State<Color>, onDismiss: () -> Unit) {
@@ -132,147 +161,324 @@ internal fun RexyConnectSheet(panelTint: State<Color>, onDismiss: () -> Unit) {
             Page.Session -> close()
             Page.TrustedComputer -> page = Page.Session
             Page.Revoke -> page = Page.TrustedComputer
+            Page.Troubleshoot -> page = Page.Session
         }
+    }
+
+    LaunchedEffect(state.trusted) {
+        if (state.trusted == null && (page == Page.TrustedComputer || page == Page.Revoke)) page = Page.Session
     }
 
     val colors = MaterialTheme.colorScheme
     val pending = state.pending
+    fun disconnect() = perform("Couldn’t disconnect USB.") {
+        ConnectControl.disconnect(context.applicationContext)
+    }
+    fun connect() {
+        error = null
+        try {
+            connectUsb(context)
+        } catch (_: SecurityException) {
+            ConnectControl.phase(Phase.Error, "Android blocked USB access. Replug the cable and try again.")
+        }
+    }
+
     RexyPlayerSheet(
         title = when (page) {
             Page.Session -> "Rexy Connect"
             Page.TrustedComputer -> "Trusted computer"
             Page.Revoke -> "Revoke access?"
+            Page.Troubleshoot -> "USB troubleshooting"
         },
         panelTint = panelTint,
         onDismiss = onDismiss,
         dismissEnabled = !busy,
-        onBackRequest = ::back,
-        showCloseButton = true,
-        dragToDismiss = true,
+        dismissOnOutsideTap = page != Page.Revoke,
+        onRequestDismiss = ::back,
         actions = { close ->
-            when (page) {
-                Page.Session -> when (state.phase) {
-                    Phase.Pairing -> if (pending != null) {
-                        TextButton(enabled = !busy, onClick = {
-                            perform("Couldn’t decline pairing.") { ConnectControl.deny(pending.id) }
-                        }) { Text("Decline") }
-                        Button(enabled = !busy && !pending.approvedOnPhone, onClick = {
-                            perform("Couldn’t confirm the pairing code.") { ConnectControl.approve(pending.id) }
-                        }) { Text("Codes match") }
-                    }
-                    Phase.Connected, Phase.Opening, Phase.WaitingForHost, Phase.Negotiating -> {
-                        TextButton(enabled = !busy, onClick = {
-                            perform("Couldn’t disconnect USB.") { ConnectControl.disconnect(context.applicationContext) }
-                        }) { Text("Disconnect") }
-                    }
-                    Phase.Permission -> Unit
-                    Phase.Disconnected, Phase.AccessoryReady, Phase.Error -> if (supportsAccessory) {
-                        Button(enabled = !busy, onClick = {
-                            error = null
-                            try {
-                                connectUsb(context)
-                            } catch (_: SecurityException) {
-                                ConnectControl.phase(Phase.Error, "Android blocked USB access. Replug the cable and try again.")
+            RexySheetContent(page, Modifier.fillMaxWidth()) { current ->
+                when (current) {
+                    Page.Session -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        when (state.phase) {
+                            Phase.Pairing -> if (pending != null) {
+                                ConnectAction(
+                                    if (pending.approvedOnPhone) "Waiting for Linux" else "Codes match",
+                                    onClick = {
+                                        perform("Couldn’t confirm the pairing code.") { ConnectControl.approve(pending.id) }
+                                    },
+                                    enabled = !busy && !pending.approvedOnPhone,
+                                    primary = true
+                                )
                             }
-                        }) { Text(if (state.accessoryPresent) "Connect" else "Check USB again") }
-                    }
-                }
-                Page.TrustedComputer -> {
-                    TextButton(onClick = { back(close) }) { Text("Back") }
-                    TextButton(
-                        enabled = state.trusted != null,
-                        onClick = { page = Page.Revoke }
-                    ) { Text("Revoke access", color = if (state.trusted != null) colors.error else Color.Unspecified) }
-                }
-                Page.Revoke -> {
-                    TextButton(enabled = !busy, onClick = { back(close) }) { Text("Cancel") }
-                    Button(
-                        enabled = !busy && state.trusted != null,
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
-                        onClick = {
-                            perform("Couldn’t revoke authorization.") { ConnectControl.revoke() }
+                            Phase.Connected, Phase.Opening, Phase.WaitingForHost, Phase.Negotiating ->
+                                ConnectAction("Disconnect", ::disconnect, enabled = !busy, primary = true)
+                            Phase.Permission ->
+                                ConnectAction("Waiting for USB permission", {}, enabled = false, primary = true)
+                            Phase.Disconnected, Phase.AccessoryReady, Phase.Error -> if (supportsAccessory) {
+                                val label = when {
+                                    !state.accessoryPresent -> "Check USB again"
+                                    state.phase == Phase.Error -> "Try again"
+                                    else -> "Connect"
+                                }
+                                ConnectAction(label, ::connect, enabled = !busy, primary = true)
+                            }
                         }
-                    ) { Text("Revoke access") }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                            if (state.phase == Phase.Pairing && pending != null) {
+                                ConnectAction("Decline", onClick = {
+                                    perform("Couldn’t decline pairing.") { ConnectControl.deny(pending.id) }
+                                }, enabled = !busy)
+                            }
+                            ConnectAction("Troubleshoot USB", { page = Page.Troubleshoot }, enabled = !busy)
+                        }
+                    }
+                    Page.TrustedComputer, Page.Revoke -> FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                    ) {
+                        ConnectAction(if (current == Page.Revoke) "Cancel" else "Back", { back(close) }, enabled = !busy)
+                        ConnectAction(
+                            "Revoke access",
+                            onClick = {
+                                if (current == Page.TrustedComputer) page = Page.Revoke
+                                else perform("Couldn’t revoke authorization.") { ConnectControl.revoke() }
+                            },
+                            enabled = !busy && state.trusted != null,
+                            primary = current == Page.Revoke,
+                            destructive = true
+                        )
+                    }
+                    Page.Troubleshoot -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        ConnectAction("Back", { back(close) }, enabled = !busy)
+                    }
                 }
             }
         }
     ) {
-        LaunchedEffect(state.trusted) {
-            if (state.trusted == null && page != Page.Session) page = Page.Session
-        }
-        RexySheetContent(page) { current ->
+        RexySheetContent(page, Modifier.fillMaxWidth()) { current ->
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (current) {
                     Page.Session -> {
-                        Text(
-                            when (state.phase) {
-                                Phase.Disconnected -> "Disconnected"
-                                Phase.AccessoryReady -> "Rexy USB accessory detected"
-                                Phase.Permission -> "Waiting for USB permission"
-                                Phase.Opening -> "Opening USB accessory"
-                                Phase.WaitingForHost -> "Waiting for Linux"
-                                Phase.Negotiating -> "Setting up the secure session"
-                                Phase.Pairing -> "Verify this computer"
-                                Phase.Connected -> "Connected over USB"
-                                Phase.Error -> "USB connection error"
-                            },
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        if (state.phase in setOf(Phase.Permission, Phase.Opening, Phase.WaitingForHost, Phase.Negotiating)) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                        }
-                        if (!supportsAccessory) {
-                            Text("This phone doesn’t report support for Android USB accessories.")
-                        } else when (state.phase) {
-                            Phase.Disconnected -> Text(
-                                "Unlock your phone and plug it into Linux with a USB data cable. Open Rexy Connect on Linux" +
-                                    if (state.trusted == null) " and choose Pair phone." else " and check its status."
-                            )
-                            Phase.AccessoryReady -> Text("Tap Connect and allow Android USB access if prompted.")
-                            Phase.Permission -> Text("Allow Rexy to use the accessory in the Android USB prompt.")
-                            Phase.Opening -> Text("Android granted access to the Rexy USB accessory.")
-                            Phase.WaitingForHost -> Text(
-                                if (state.trusted == null) "Keep this sheet open and choose Pair phone on Linux."
-                                else "Keep Rexy Connect running on Linux to resume playback controls."
-                            )
-                            Phase.Negotiating -> Text("Keep this sheet open while the Linux companion verifies the session.")
-                            Phase.Pairing -> pending?.let {
-                                Text(
-                                    if (it.approvedOnPhone) "Waiting for you to confirm on Linux."
-                                    else "Confirm only if Rexy Connect on Linux shows the same code.",
-                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                                )
-                                Text(it.code.chunked(4).joinToString(" "), fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.headlineMedium)
-
-                            }
-                            Phase.Connected -> Text("Your trusted computer can control playback.")
-                            Phase.Error -> Unit
-                        }
-                        state.message?.let {
-                            Text(it, color = if (state.phase == Phase.Error) colors.error else Color.Unspecified,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                        }
-                        if (supportsAccessory && !state.accessoryPresent && state.phase == Phase.Disconnected) {
-                            Text("If Linux can’t see the phone, select File transfer in Android’s USB preferences.")
-                        }
-                        if (state.trusted != null && state.phase != Phase.Pairing) {
-                            TextButton(onClick = { page = Page.TrustedComputer }) { Text("Trusted computer") }
-                        }
+                        ConnectStatus(state, supportsAccessory)
+                        TrustedComputerRow(state.trusted, enabled = !busy) { page = Page.TrustedComputer }
                     }
                     Page.TrustedComputer -> {
+                        Text("Linux computer", style = MaterialTheme.typography.titleMedium)
                         state.trusted?.let { Fingerprint("Desktop fingerprint", it) }
                         state.phone?.let { Fingerprint("Phone fingerprint", it) }
                     }
                     Page.Revoke -> Text("This ends the current USB session and removes this computer’s playback access.")
+                    Page.Troubleshoot -> {
+                        Text("1. Unlock your phone and use a USB data cable.")
+                        Text("2. If Linux can’t see the phone, select File transfer in Android’s USB preferences.")
+                        Text("3. Open Rexy Connect on Linux. Check its status, then reconnect the cable and try again.")
+                        if (state.trusted == null) Text("For first-time setup, choose Pair phone on Linux.")
+                    }
                 }
-                error?.let { Text(it, color = colors.error) }
+                error?.let {
+                    Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = colors.error)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ConnectStatus(state: ConnectControl.State, supportsAccessory: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val phase = state.phase
+    val status = when (phase) {
+        Phase.Disconnected -> "Disconnected"
+        Phase.AccessoryReady -> "Ready to connect"
+        Phase.Permission -> "USB permission needed"
+        Phase.Opening -> "Opening USB"
+        Phase.WaitingForHost -> "Waiting for Linux"
+        Phase.Negotiating -> "Connecting securely"
+        Phase.Pairing -> "Verify this computer"
+        Phase.Connected -> "Connected over USB"
+        Phase.Error -> "USB connection error"
+    }
+    val accent by animateColorAsState(
+        when (phase) {
+            Phase.Disconnected -> colors.onSurfaceVariant
+            Phase.Error -> colors.error
+            else -> colors.primary
+        },
+        label = "Connection status color"
+    )
+    val instruction = if (!supportsAccessory) "This phone doesn’t report USB accessory support."
+    else when (phase) {
+        Phase.Disconnected -> if (state.trusted == null) {
+            "Connect by USB and choose Pair phone in Rexy Connect on Linux."
+        } else "Connect by USB and open Rexy Connect on your trusted computer."
+        Phase.AccessoryReady -> "Tap Connect and allow USB access if Android asks."
+        Phase.Permission -> "Allow Rexy to use the accessory in Android’s USB prompt."
+        Phase.Opening -> "Keep the USB cable plugged in."
+        Phase.WaitingForHost -> if (state.trusted == null) {
+            "Keep this sheet open and choose Pair phone on Linux."
+        } else "Open Rexy Connect on your trusted computer."
+        Phase.Negotiating -> "Keep this sheet open while Rexy verifies the connection."
+        Phase.Pairing -> if (state.pending?.approvedOnPhone == true) {
+            "Confirm the code on your computer to finish pairing."
+        } else "Confirm only if the same code appears on your computer."
+        Phase.Connected -> "Your trusted computer can control playback."
+        Phase.Error -> "Check Rexy Connect on Linux and try again."
+    }
+
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ConnectionIllustration(accent, phase == Phase.Connected)
+        Row(
+            Modifier.semantics(mergeDescendants = true) {
+                liveRegion = LiveRegionMode.Polite
+                heading()
+            },
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(8.dp).background(accent, CircleShape))
+            Text(status, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+        Text(
+            state.message ?: instruction,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (phase == Phase.Error) colors.error else colors.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        if (phase == Phase.Pairing) state.pending?.let {
+            Text(
+                it.code.chunked(4).joinToString(" "),
+                modifier = Modifier.clip(RoundedCornerShape(16.dp))
+                    .background(colors.recessedSurface).padding(horizontal = 18.dp, vertical = 6.dp),
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.headlineMedium,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConnectionIllustration(accent: Color, connected: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Canvas(
+        Modifier.fillMaxWidth().height(106.dp).clip(RoundedCornerShape(24.dp))
+            .background(colors.surfaceContainer)
+    ) {
+        val unit = minOf(size.width / 220f, size.height / 100f)
+        val origin = center - Offset(100f * unit, 43f * unit)
+        fun point(x: Float, y: Float) = origin + Offset(x * unit, y * unit)
+
+        val stroke = 2.5f * unit
+        val ink = colors.onSurface
+        drawRoundRect(
+            color = ink, topLeft = point(15f, 15f), size = Size(38f * unit, 58f * unit),
+            cornerRadius = CornerRadius(8f * unit), style = Stroke(stroke)
+        )
+        drawLine(ink, point(29f, 66f), point(39f, 66f), stroke, StrokeCap.Round)
+        if (connected) {
+            drawLine(accent, point(62f, 44f), point(113f, 44f), stroke, StrokeCap.Round)
+        } else {
+            for (x in 64..112 step 8) drawCircle(accent, 1.6f * unit, point(x.toFloat(), 44f))
+        }
+        drawComputer(point(125f, 17f), 63f * unit, 43f * unit, ink, stroke)
+    }
+}
+
+private fun DrawScope.drawComputer(topLeft: Offset, width: Float, height: Float, color: Color, stroke: Float) {
+    drawRoundRect(color, topLeft, Size(width, height), CornerRadius(height * 0.13f), style = Stroke(stroke))
+    val stand = topLeft + Offset(width / 2f, height * 1.25f)
+    drawLine(color, topLeft + Offset(width / 2f, height), stand, stroke, StrokeCap.Round)
+    drawLine(color, stand - Offset(width * 0.21f, 0f), stand + Offset(width * 0.21f, 0f), stroke, StrokeCap.Round)
+}
+
+@Composable
+private fun TrustedComputerRow(fingerprint: String?, enabled: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val interactive = fingerprint != null
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.recessedSurface)
+            .then(
+                if (interactive) Modifier.clickable(
+                    interactionSource = null,
+                    indication = RexyTonalIndication(colors.onSurface),
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick
+                ) else Modifier
+            )
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Canvas(Modifier.size(38.dp).background(colors.surfaceContainerHighest, CircleShape)) {
+            val screen = Size(18.dp.toPx(), 12.dp.toPx())
+            drawComputer(center - Offset(screen.width / 2, screen.height * 0.62f),
+                screen.width, screen.height, colors.onSurfaceVariant, 1.5.dp.toPx())
+        }
+        Column(Modifier.weight(1f)) {
+            Text("Trusted computer", style = MaterialTheme.typography.labelLarge)
+            Text(
+                if (interactive) "Linux computer · ${fingerprint.take(8)}" else "No computer paired",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant
+            )
+        }
+        if (interactive) {
+            Icon(
+                painterResource(R.drawable.rexy_library_chevron), contentDescription = null,
+                modifier = Modifier.size(18.dp).scale(
+                    scaleX = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f,
+                    scaleY = 1f
+                ),
+                tint = colors.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConnectAction(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean,
+    primary: Boolean = false,
+    destructive: Boolean = false
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(24.dp)
+    val fill = when {
+        !primary -> Color.Transparent
+        !enabled -> colors.surfaceContainerHighest
+        destructive -> colors.error
+        else -> colors.primary
+    }
+    val ink = when {
+        !enabled -> colors.onSurfaceVariant
+        primary && destructive -> colors.onError
+        primary -> colors.onPrimary
+        destructive -> colors.error
+        else -> colors.onSurfaceVariant
+    }
+    Box(
+        Modifier.then(if (primary && !destructive) Modifier.fillMaxWidth() else Modifier)
+            .heightIn(min = 48.dp).clip(shape).background(fill)
+            .clickable(
+                interactionSource = null,
+                indication = if (primary) RexyIndication else RexyTonalIndication(ink),
+                role = Role.Button, enabled = enabled, onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = ink, textAlign = TextAlign.Center)
     }
 }
 

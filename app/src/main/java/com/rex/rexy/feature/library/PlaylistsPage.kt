@@ -413,7 +413,7 @@ internal fun PlaylistDestinationRow(
 }
 
 @Composable
-private fun PlaylistCover(songs: List<LocalSong>, modifier: Modifier, iconSize: Dp) {
+internal fun PlaylistCover(songs: List<LocalSong>, modifier: Modifier, iconSize: Dp) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(16.dp)
     val context = LocalContext.current.applicationContext

@@ -111,7 +111,7 @@ internal fun Modifier.playlistReorderInput(
 ): Modifier {
     val haptic = LocalHapticFeedback.current
     val move by rememberUpdatedState(onMove)
-    val bottomClearance = LocalRexyBottomClearance.current
+    val bottomClearance = LocalRexyBottomClearance.current.value
     val density = LocalDensity.current
     val threshold = with(density) { 64.dp.toPx() }
     val bottom = with(density) { bottomClearance.toPx() }

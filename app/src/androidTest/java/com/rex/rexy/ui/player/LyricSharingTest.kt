@@ -116,7 +116,7 @@ class LyricSharingTest {
             tap("Minimal")
             compose.onNodeWithContentDescription("Portrait 4:5").performClick()
             compose.onNodeWithContentDescription("Second lyric").assertIsDisplayed()
-            compose.onNodeWithContentDescription("Close sheet").performClick()
+            compose.onNodeWithContentDescription("Dismiss sheet").performClick()
             waitForText("Continue")
             compose.onNodeWithText("Second lyric").assertIsSelected()
         } finally {

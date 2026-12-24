@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.library
 
+import com.rex.rexy.ui.theme.isLight
 import com.rex.rexy.R
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
@@ -64,7 +65,7 @@ fun LibraryOverview(
                     .fillMaxWidth()
                     .clip(shape)
                     .background(colors.surface)
-                    .border(1.dp, colors.outline, shape)
+                    .then(if (colors.isLight) Modifier else Modifier.border(1.dp, colors.outline, shape))
             ) {
                 LibraryNavigationRow(
                     title = "Playlists",
@@ -191,7 +192,7 @@ private fun LibraryNavigationRow(
         if (onClick != null) {
             LibraryGlyph(
                 name = "chevron",
-                tint = colors.onSurfaceVariant.copy(alpha = 0.65f),
+                tint = colors.onSurfaceVariant.copy(alpha = if (colors.isLight) 0.8f else 0.65f),
                 modifier = Modifier.size(18.dp)
             )
         }

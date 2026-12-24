@@ -1,5 +1,7 @@
 package com.rex.rexy.feature.library
 
+import com.rex.rexy.ui.theme.rexyEditorColors
+import com.rex.rexy.ui.theme.isLight
 import androidx.compose.ui.platform.LocalContext
 import com.rex.rexy.data.local.PlaylistStore
 import kotlinx.coroutines.CancellationException
@@ -89,7 +91,7 @@ private fun PlaylistNameField(
         readOnly = busy,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { if (!busy && name.isNotBlank()) onSubmit() }),
-        colors = OutlinedTextFieldDefaults.colors(
+        colors = if (colors.isLight) rexyEditorColors() else OutlinedTextFieldDefaults.colors(
             focusedContainerColor = colors.surfaceContainerHigh,
             unfocusedContainerColor = colors.surfaceContainerHigh
         )
@@ -195,7 +197,11 @@ internal fun PlaylistSongPicker(
                     Box(
                         Modifier.size(24.dp)
                             .background(if (selected) colors.primary else colors.surface, CircleShape)
-                            .border(1.dp, if (selected) colors.primary else colors.outline, CircleShape),
+                            .border(1.dp, when {
+                                selected -> colors.primary
+                                colors.isLight -> colors.onSurfaceVariant
+                                else -> colors.outline
+                            }, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         if (selected) Text("✓", color = colors.onPrimary, style = MaterialTheme.typography.labelMedium)
@@ -269,7 +275,7 @@ internal fun AddToPlaylistSheet(
 
     RexyPlayerSheet(
         if (creating) "New playlist" else "Add to playlist", panelTint, onDismiss,
-        dismissEnabled = !busy, showCloseButton = true, dragToDismiss = true, onBackRequest = ::back,
+        dismissEnabled = !busy, onRequestDismiss = ::back,
         actions = { close ->
             RexySheetContent(creating, Modifier.fillMaxWidth()) { form ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {

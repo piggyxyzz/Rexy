@@ -1,5 +1,6 @@
 package com.rex.rexy.feature.settings
 
+import com.rex.rexy.ui.theme.isLight
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -44,7 +45,7 @@ import com.rex.rexy.ui.theme.LightColorScheme
 @Composable
 internal fun AppearanceOptions(selected: Appearance, onSelect: (Appearance) -> Unit) {
     SettingsPreviewOptions(Appearance.entries, selected, { it.name }, onSelect) { option ->
-        Canvas(Modifier.fillMaxWidth().aspectRatio(1.3f).clip(RoundedCornerShape(8.dp))) {
+        Canvas(Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(8.dp))) {
             when (option) {
                 Appearance.System -> {
                     drawInterface(LightColorScheme)
@@ -69,38 +70,43 @@ internal fun <T> SettingsPreviewOptions(
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(14.dp)
     Row(
-        modifier = Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 12.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         for (option in options) {
             val active = option == selected
             val borderWidth by animateDpAsState(
-                if (active) 2.dp else 1.dp, tween(150), label = "Selection border width"
+                if (active) 1.25.dp else 1.dp, tween(150), label = "Selection border width"
             )
             val borderColor by animateColorAsState(
-                if (active) colors.onSurface else colors.outline, tween(150), label = "Selection border color"
+                if (active) colors.primary.copy(alpha = 0.84f) else colors.outlineVariant, tween(150), label = "Selection border color"
             )
             val checkAlpha by animateFloatAsState(
                 if (active) 1f else 0f, tween(150), label = "Selection check"
+            )
+            val fill by animateColorAsState(
+                if (active && colors.isLight) colors.surfaceContainer else Color.Transparent,
+                tween(150), label = "Selection surface"
             )
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .clip(shape)
+                    .background(fill)
                     .border(
                         width = borderWidth,
                         color = borderColor,
                         shape = shape
                     )
                     .selectable(active, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(option) })
-                    .padding(6.dp),
+                    .padding(5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     preview(option)
                     Canvas(
-                        Modifier.align(Alignment.TopEnd).padding(3.dp).size(16.dp)
+                        Modifier.align(Alignment.TopEnd).padding(3.dp).size(14.dp)
                             .graphicsLayer { alpha = checkAlpha }
                             .background(colors.primary, CircleShape)
                     ) {

@@ -6,7 +6,8 @@ data class QueueTrack(
     val index: Int,
     val title: String,
     val artist: String,
-    val song: LocalSong? = null
+    val song: LocalSong? = null,
+    val entryId: String? = null
 )
 
 data class PlaybackUiState(
@@ -18,5 +19,6 @@ data class PlaybackUiState(
     val hasNext: Boolean = false,
     val queue: List<QueueTrack> = emptyList(),
     val currentIndex: Int = -1,
-    val collectionId: String? = null
+    val collectionId: String? = null,
+    val currentQueueEntryId: String? = null
 )

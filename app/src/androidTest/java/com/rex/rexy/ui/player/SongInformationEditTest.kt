@@ -115,7 +115,7 @@ class SongInformationEditTest {
         compose.setContent {
             RexyTheme(darkTheme = false) {
                 if (visible) RexyPlayerSheet("Sheet", rememberUpdatedState(MaterialTheme.colorScheme.surface),
-                    onDismiss = { visible = false }, showCloseButton = true, dragToDismiss = true) {
+                    onDismiss = { visible = false }) {
                     val state = rememberLazyListState()
                     firstIndex = { state.firstVisibleItemIndex }
                     LazyColumn(Modifier.height(260.dp).testTag("Sheet list"), state = state) {

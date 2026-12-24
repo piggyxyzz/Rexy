@@ -3,10 +3,15 @@ package com.rex.rexy.feature.home
 import com.rex.rexy.ui.app.MusicAccessPrompt
 import com.rex.rexy.ui.navigation.RexyBottomChrome
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import com.rex.rexy.ui.player.RexyPlayPauseIcon
+import com.rex.rexy.feature.library.LibraryRoute
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -55,7 +60,9 @@ internal fun HomeScreen(
     onToggleCollection: (String, List<LocalSong>) -> Unit,
     onOpenSettings: () -> Unit,
     onSongSelected: (LocalSong, List<LocalSong>) -> Unit,
-    onRecentlyAddedSelected: (LocalSong, List<LocalSong>) -> Unit,
+    onMixTrack: (String, LocalSong, List<LocalSong>) -> Unit,
+    shortcuts: HomeShortcutsState,
+    onLibrary: (LibraryRoute) -> Unit,
     onOpenRecentlyAdded: () -> Unit,
     onRecoverMusicAccess: (() -> Unit)? = null,
     loading: Boolean = false,
@@ -67,11 +74,10 @@ internal fun HomeScreen(
     val savedScroll = rememberLazyListState()
     val scrollState = if (preparingMixes) rememberLazyListState() else savedScroll
     val recentSongs by ListeningHistoryStore.songs.collectAsState()
-    val recentlyAdded = remember(library) { library.recentlyAddedSongs() }
 
     val libraryByUri = remember(library) { library.associateBy { it.uri } }
-    val visibleSongs = remember(recentSongs, song?.uri, libraryByUri) {
-        recentSongs.filterNot { it.uri == song?.uri }.map { libraryByUri[it.uri] ?: it }
+    val visibleSongs = remember(recentSongs, libraryByUri) {
+        recentSongs.mapNotNull { libraryByUri[it.uri] }
     }
 
     BoxWithConstraints(
@@ -82,7 +88,7 @@ internal fun HomeScreen(
         if (onRecoverMusicAccess != null) {
             Column(
                 Modifier.fillMaxSize().padding(horizontal = 20.dp)
-                    .padding(top = 12.dp, bottom = LocalRexyBottomClearance.current)
+                    .padding(top = 12.dp, bottom = LocalRexyBottomClearance.current.value)
             ) {
                 HomeHeader(timeGreeting, onOpenSettings)
                 MusicAccessPrompt("Music access needed.", onRecoverMusicAccess)
@@ -93,7 +99,7 @@ internal fun HomeScreen(
             .asPaddingValues()
             .calculateBottomPadding()
 
-        val coverWidth = ((maxWidth - 76.dp) / 3.2f).coerceAtLeast(1.dp)
+        val coverWidth = ((maxWidth - 40.dp) * .30f).coerceIn(101.dp, 156.dp)
         val availableHomeHeight =
             maxHeight - bottomInset - RexyBottomChrome.miniPlayerOffset(true) - RexyBottomChrome.miniPlayerHeight
 
@@ -112,7 +118,7 @@ internal fun HomeScreen(
             contentPadding = PaddingValues(
                 start = 20.dp,
                 end = 20.dp,
-                bottom = LocalRexyBottomClearance.current
+                bottom = LocalRexyBottomClearance.current.value
             )
         ) {
             item(key = "home-overview") {
@@ -130,7 +136,7 @@ internal fun HomeScreen(
                         )
                     )
 
-                    val cardHeight = if (availableHomeHeight < 600.dp) 240.dp else 252.dp
+                    val cardHeight = 194.dp
                     if (preparingMixes) Spacer(Modifier.height(cardHeight + 18.dp))
                     if (showMixError) {
                         Box(Modifier.height(cardHeight + 18.dp), contentAlignment = Alignment.CenterStart) {
@@ -141,6 +147,8 @@ internal fun HomeScreen(
                         mixes = mixes,
                         pagerState = mixPagerState,
                         minCardHeight = cardHeight,
+                        current = song,
+                        onMixTrack = onMixTrack,
                         activeCollectionId = activeCollectionId,
                         isPlaying = isPlaying,
                         onToggleCollection = { id, queue ->
@@ -183,6 +191,7 @@ internal fun HomeScreen(
                             ) { recent ->
                                 RecentSongTile(
                                     song = recent,
+                                    playing = isPlaying && song?.uri == recent.uri,
                                     modifier = Modifier
                                         .width(coverWidth)
                                         .animateItem(
@@ -191,7 +200,7 @@ internal fun HomeScreen(
                                             placementSpec = tween(280)
                                         ),
                                     onClick = {
-                                        onSongSelected(recent, recentSongs)
+                                        onSongSelected(recent, visibleSongs)
                                     }
                                 )
                             }
@@ -199,16 +208,8 @@ internal fun HomeScreen(
                     }
                 }
             }
-            if (recentlyAdded.isNotEmpty()) {
-                item(key = "recently-added") {
-                    Spacer(Modifier.height(16.dp))
-                    RecentlyAddedSection(
-                        songs = recentlyAdded,
-                        currentSong = song,
-                        onOpen = onOpenRecentlyAdded,
-                        onSongSelected = { onRecentlyAddedSelected(it, recentlyAdded) }
-                    )
-                }
+            item(key = "home-collections") {
+                HomeCollections(shortcuts, coverWidth * 1.43f, onLibrary, loading, onOpenRecentlyAdded)
             }
             item(key = "home-footer") { Spacer(Modifier.height(18.dp)) }
         }
@@ -218,21 +219,31 @@ internal fun HomeScreen(
 @Composable
 private fun RecentSongTile(
     song: LocalSong,
+    playing: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Column(
         modifier = modifier
-            .clickable(onClick = onClick)
+            .homeClick(if (playing) "Pause" else "Play", onClick)
     ) {
-        LocalSongArtwork(
-            song = song,
-            iconSize = 28.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(12.dp))
-        )
+        Box {
+            LocalSongArtwork(
+                song = song,
+                iconSize = 28.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(12.dp))
+            )
+            Box(
+                Modifier.align(Alignment.BottomEnd).padding(7.dp).size(26.dp)
+                    .background(Color.Black.copy(alpha = .65f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                RexyPlayPauseIcon(playing, Color.White, Modifier.size(17.dp))
+            }
+        }
 
         Spacer(Modifier.height(7.dp))
 

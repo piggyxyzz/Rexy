@@ -22,6 +22,6 @@ class HiddenEntrySheetTest {
         compose.onNodeWithText("rexy.").assertIsDisplayed()
         compose.onNodeWithText("That's the version number.").assertIsDisplayed()
         compose.onNodeWithText("You're not supposed to be here.").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Close sheet").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Dismiss sheet").assertIsDisplayed()
     }
 }

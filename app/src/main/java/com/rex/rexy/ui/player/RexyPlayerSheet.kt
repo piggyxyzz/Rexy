@@ -1,6 +1,10 @@
 package com.rex.rexy.ui.player
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,11 +14,12 @@ import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,9 +28,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -33,8 +38,10 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import com.rex.rexy.ui.DragVelocityTracker
+import com.rex.rexy.ui.theme.RexyIndication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -42,9 +49,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
@@ -52,21 +62,72 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sign
 
+internal val RexySheetCornerRadius = 38.dp
+internal val RexySheetEdgeSpacing = 10.dp
+internal val RexySheetHorizontalPadding = 22.dp
+internal val RexySheetGrabberHeight = 48.dp
+internal val RexySheetOpenSpring = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 420f,
+    visibilityThreshold = 0.003f
+)
+internal val RexySheetSettleSpring = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 520f,
+    visibilityThreshold = 0.003f
+)
+internal const val REXY_SHEET_SCRIM_ALPHA = 0.32f
+
+internal fun shouldDismissRexySheet(
+    released: Boolean,
+    offset: Float,
+    velocity: Float,
+    distanceThreshold: Float,
+    velocityThreshold: Float
+): Boolean = released && offset > 0f && (
+    offset + min(0f, velocity) * 0.12f >= distanceThreshold ||
+        (offset >= distanceThreshold / 3f && velocity > velocityThreshold)
+    )
+
+@Composable
+internal fun RexySheetGrabber(onDismiss: () -> Unit, enabled: Boolean = true) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(width = 64.dp, height = RexySheetGrabberHeight)
+                .then(
+                    if (enabled) {
+                        Modifier.semantics { contentDescription = "Dismiss sheet" }
+                            .clickable(
+                                interactionSource = null,
+                                indication = RexyIndication,
+                                role = Role.Button,
+                                onClick = onDismiss
+                            )
+                    } else Modifier
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(Modifier.size(width = 36.dp, height = 4.dp).background(color.copy(alpha = 0.62f), CircleShape))
+        }
+    }
+}
+
 @Composable
 internal fun RexyPlayerSheet(
-    title: String,
+    title: String?,
     panelTint: State<Color>,
     onDismiss: () -> Unit,
     dismissEnabled: Boolean = true,
+    dismissOnOutsideTap: Boolean = true,
     onRequestDismiss: (close: () -> Unit) -> Unit = { it() },
     onOpened: suspend () -> Unit = {},
-    showCloseButton: Boolean = false,
-    dragToDismiss: Boolean = false,
     onBackRequest: ((close: () -> Unit) -> Unit)? = null,
     actions: (@Composable (close: () -> Unit) -> Unit)? = null,
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit
@@ -90,14 +151,17 @@ internal fun RexyPlayerSheet(
     val finishDrag by rememberUpdatedState<(Boolean, Float, Float, Float) -> Unit>(
         { released, velocity, distanceThreshold, velocityThreshold ->
             if (dismissEnabled && motion.shouldDismiss(released, velocity, distanceThreshold, velocityThreshold)) {
+                var immediate = true
                 onRequestDismiss {
-                    if (!motion.closing) motion.dismiss(velocity) { latestDismiss() }
+                    if (immediate && !motion.closing) motion.dismiss(velocity) { latestDismiss() }
+                    else close()
                 }
+                immediate = false
             }
             if (!motion.closing) motion.settle(if (released) velocity else 0f)
         }
     )
-    val dragModifier = if (dragToDismiss && dismissEnabled) {
+    val dragModifier = if (dismissEnabled) {
         Modifier.pointerInput(motion) {
             val distanceThreshold = 88.dp.toPx()
             val velocityThreshold = 900.dp.toPx()
@@ -137,21 +201,44 @@ internal fun RexyPlayerSheet(
                         }
                     } else {
                         var trackedPointer = down.id
+                        var distance = Offset.Zero
+                        var canDragDirectly = true
+                        var draggingDirectly = false
+                        val onGrabber = down.position.y in 0f..RexySheetGrabberHeight.toPx()
+                        val slop = viewConfiguration.touchSlop
                         while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Final)
+                            val event = awaitPointerEvent(
+                                if (onGrabber || draggingDirectly) PointerEventPass.Initial else PointerEventPass.Final
+                            )
                             val change = event.changes.firstOrNull { it.id == trackedPointer } ?: break
                             if (!change.pressed) {
                                 val next = event.changes.firstOrNull { it.pressed }
                                 if (next != null) {
                                     trackedPointer = next.id
+                                    distance = Offset.Zero
+                                    if (draggingDirectly) change.consume()
                                     continue
                                 }
                                 // Compose delivers pointer cancellation as a consumed up.
                                 released = change.changedToUp()
+                                if (draggingDirectly) change.consume()
                                 break
                             }
-                            val delta = change.positionChangeIgnoreConsumed().y
-                            if (delta != 0f) tracker.addDelta(change.uptimeMillis, change.previousUptimeMillis, delta)
+                            val delta = change.positionChangeIgnoreConsumed()
+                            if (delta.y != 0f) tracker.addDelta(change.uptimeMillis, change.previousUptimeMillis, delta.y)
+                            if (draggingDirectly) {
+                                motion.pullBy(delta.y)
+                                change.consume()
+                            } else if (canDragDirectly) {
+                                // In the body, scrollable children get first claim. The grabber owns vertical slop.
+                                distance += delta
+                                if (change.isConsumed || abs(distance.x) > maxOf(slop, abs(distance.y)) || distance.y < -slop) {
+                                    canDragDirectly = false
+                                } else if (distance.y > slop && motion.pullBy(distance.y - slop) != Offset.Zero) {
+                                    draggingDirectly = true
+                                    change.consume()
+                                }
+                            }
                         }
                     }
                 } finally {
@@ -175,6 +262,11 @@ internal fun RexyPlayerSheet(
             dismissOnClickOutside = false
         )
     ) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            window?.setWindowAnimations(0)
+            window?.setDimAmount(0f)
+        }
         val keyboard = LocalSoftwareKeyboardController.current
         val closing = motion.closing
         var opened by remember(motion) { mutableStateOf(false) }
@@ -202,16 +294,21 @@ internal fun RexyPlayerSheet(
                 Modifier.matchParentSize()
                     .drawWithCache {
                         onDrawBehind {
-                            drawRect(colors.scrim.copy(alpha = 0.32f * (1f - motion.fraction)))
+                            drawRect(colors.scrim.copy(alpha = REXY_SHEET_SCRIM_ALPHA * (1f - motion.fraction)))
                         }
                     }
-                    .clickable(interactionSource = null, indication = null, enabled = dismissEnabled && !closing, onClick = requestDismiss)
-                    .semantics { contentDescription = "Dismiss sheet" }
+                    .focusProperties { canFocus = false }
+                    .clickable(
+                        interactionSource = null, indication = null,
+                        enabled = dismissOnOutsideTap && dismissEnabled && !closing,
+                        onClick = requestDismiss
+                    )
+                    .clearAndSetSemantics { hideFromAccessibility() }
             )
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .statusBarsPadding().navigationBarsPadding().imePadding()
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                    .padding(RexySheetEdgeSpacing),
                 contentAlignment = Alignment.BottomCenter
             ) {
                 Surface(
@@ -219,7 +316,7 @@ internal fun RexyPlayerSheet(
                         .onSizeChanged { motion.measure(it.height) }
                         .graphicsLayer { translationY = motion.fraction * (size.height + 24.dp.toPx()) }
                         .then(dragModifier),
-                    shape = RoundedCornerShape(38.dp),
+                    shape = RoundedCornerShape(RexySheetCornerRadius),
                     color = colors.surface,
                     contentColor = colors.onSurface
                 ) {
@@ -227,26 +324,18 @@ internal fun RexyPlayerSheet(
                         Modifier.drawWithCache {
                             val brush = artworkPanelGradient(panelTint.value.copy(alpha = 1f), colors.surface, size.height)
                             onDrawBehind { drawRect(brush) }
-                        }.padding(horizontal = 22.dp, vertical = 18.dp)
+                        }.padding(start = RexySheetHorizontalPadding, end = RexySheetHorizontalPadding, bottom = 18.dp)
                     ) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            RexySheetContent(title, Modifier.weight(1f)) { label ->
-                                Text(label, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold)
+                        RexySheetGrabber(requestDismiss, enabled = dismissEnabled && !closing)
+                        if (title != null) {
+                            RexySheetContent(title, Modifier.fillMaxWidth()) { label ->
+                                Text(
+                                    label, Modifier.semantics { heading() },
+                                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
+                                )
                             }
-                            if (showCloseButton) {
-                                RexyCircularPlayerButton("Close sheet", requestDismiss, enabled = dismissEnabled && !closing) {
-                                    Canvas(Modifier.size(18.dp)) {
-                                        val inset = 4.dp.toPx()
-                                        val end = size.width - inset
-                                        val stroke = 1.8.dp.toPx()
-                                        drawLine(colors.onSurface, Offset(inset, inset), Offset(end, end), stroke, StrokeCap.Round)
-                                        drawLine(colors.onSurface, Offset(end, inset), Offset(inset, end), stroke, StrokeCap.Round)
-                                    }
-                                }
-                            }
+                            Spacer(Modifier.height(12.dp))
                         }
-                        Spacer(Modifier.height(12.dp))
                         // Leave room for actions even when the IME constrains the available height.
                         Column(Modifier.weight(1f, fill = false)) { content(close) }
                         if (actions != null) {
@@ -264,14 +353,33 @@ internal fun RexyPlayerSheet(
 }
 
 
+/**
+ * Animates content within a single sheet. Pass a destination depth for reversible nested navigation,
+ * and use a null sheet title when the changing content supplies its own headers.
+ */
 @Composable
-internal fun <T> RexySheetContent(target: T, modifier: Modifier = Modifier, content: @Composable (T) -> Unit) {
+internal fun <T> RexySheetContent(
+    target: T,
+    modifier: Modifier = Modifier,
+    depth: ((T) -> Int)? = null,
+    content: @Composable (T) -> Unit
+) {
+    val layoutSign = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     AnimatedContent(
         targetState = target,
         modifier = modifier,
         transitionSpec = {
-            (fadeIn(tween(150, delayMillis = 35)) togetherWith fadeOut(tween(100)))
-                .using(SizeTransform { _, _ -> tween(185) })
+            val direction = depth?.let { (it(targetState) - it(initialState)).sign * layoutSign } ?: 0
+            if (direction == 0) {
+                (fadeIn(tween(150, delayMillis = 35)) togetherWith fadeOut(tween(100)))
+                    .using(SizeTransform { _, _ -> tween(185) })
+            } else {
+                val enter: EnterTransition = slideInHorizontally(tween(250)) { direction * it / 3 } +
+                    fadeIn(tween(175, delayMillis = 35))
+                val exit: ExitTransition = slideOutHorizontally(tween(250)) { -direction * it / 3 } +
+                    fadeOut(tween(125))
+                (enter togetherWith exit).using(SizeTransform { _, _ -> tween(250) })
+            }
         },
         label = "Sheet content"
     ) { content(it) }
@@ -334,30 +442,23 @@ private class SheetMotion(private val scope: CoroutineScope, private val exitPad
     override suspend fun onPreFling(available: Velocity): Velocity =
         if (ownsPointer && fraction > 0f) Velocity(0f, available.y) else Velocity.Zero
 
-    fun shouldDismiss(released: Boolean, velocity: Float, threshold: Float, fling: Float): Boolean {
-        val offset = fraction * travel
-        return released && offset > 0f && (
-            (offset + min(0f, velocity) * 0.12f >= min(threshold, height * 0.3f)) ||
-                (offset >= threshold / 3f && velocity > fling)
-            )
-    }
+    fun shouldDismiss(released: Boolean, velocity: Float, threshold: Float, fling: Float): Boolean =
+        shouldDismissRexySheet(released, fraction * travel, velocity, min(threshold, height * 0.3f), fling)
 
     fun open() {
         if (!closing && !dragging) {
-            animateTo(0f, 0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f))
+            animateTo(0f, 0f, RexySheetOpenSpring)
         }
     }
 
     fun settle(velocity: Float = 0f) {
-        animateTo(0f, velocity, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f))
+        animateTo(0f, velocity, RexySheetSettleSpring)
     }
 
     fun dismiss(velocity: Float? = null, finished: () -> Unit) {
         closing = true
         regrabbableExit = velocity != null
-        val spec = if (velocity == null) tween<Float>(190)
-        else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f)
-        animateTo(1f, velocity ?: 0f, spec, finished)
+        animateTo(1f, velocity ?: 0f, RexySheetSettleSpring, finished)
     }
 
     private fun animateTo(

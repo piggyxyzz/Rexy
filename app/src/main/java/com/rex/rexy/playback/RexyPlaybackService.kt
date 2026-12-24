@@ -30,6 +30,7 @@ import com.rex.rexy.data.local.ListeningStart
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.PlayEventStore
 import com.rex.rexy.data.local.hasMusicReadPermission
+import java.util.UUID
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class RexyPlaybackService : MediaSessionService() {
@@ -237,6 +238,7 @@ class RexyPlaybackService : MediaSessionService() {
 
         applyingRestore = true
         try {
+            val queueId = UUID.randomUUID()
             val items = saved.queue.map { entry ->
                 val listening = saved.listeningSongs[entry.queueIndex]
                 MediaItem.Builder()
@@ -248,6 +250,7 @@ class RexyPlaybackService : MediaSessionService() {
                             .setArtist(entry.artist)
                             .setAlbumTitle(listening?.album)
                             .setExtras(android.os.Bundle().apply {
+                                putString(PLAYBACK_QUEUE_ENTRY_ID, "$queueId:${entry.queueIndex}")
                                 entry.songKey?.let { putString(PLAYBACK_SONG_KEY, it) }
                                 entry.mediaVolume?.let { putString(PLAYBACK_MEDIA_VOLUME, it) }
                                 putString(PLAYBACK_SONG_URI, entry.uri)

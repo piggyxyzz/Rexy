@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.rexyEditorColors
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -209,6 +210,7 @@ internal fun SongMemoriesSheet(
                 }
                 lyric?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 OutlinedTextField(
+                    colors = rexyEditorColors(),
                     value = note,
                     onValueChange = { if (it.length <= SongMemoryStore.MAX_TEXT) note = it },
                     modifier = Modifier.fillMaxWidth(),

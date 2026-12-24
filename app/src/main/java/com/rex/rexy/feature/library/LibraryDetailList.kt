@@ -1,6 +1,5 @@
 package com.rex.rexy.feature.library
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -23,6 +22,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
+import com.rex.rexy.ui.navigation.RexyFloatingPage
+import com.rex.rexy.ui.navigation.topScrollOffset
 import com.rex.rexy.ui.player.RexyPlayPauseIcon
 
 @Composable
@@ -34,26 +35,31 @@ internal fun LibraryDetailList(
     contentReady: Boolean = true,
     content: LazyListScope.() -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
-    val insets = WindowInsets.safeDrawing.asPaddingValues()
-    Box(Modifier.fillMaxSize().background(colors.background).then(modifier)) {
-        // A header-only first layout would consume a restored position before the rows arrive.
-        if (contentReady) {
+    val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() + 60.dp
+    val clearance = LocalRexyBottomClearance.current
+    val padding = remember(top, clearance) {
+        object : PaddingValues by PaddingValues(start = 20.dp, end = 20.dp, top = top) {
+            override fun calculateBottomPadding() = clearance.value + 12.dp
+        }
+    }
+    RexyFloatingPage(
+        scrollOffset = { if (contentReady) state.topScrollOffset() else 0 },
+        modifier = modifier,
+        header = { RexyBackButton(onClick = onBack) }
+    ) {
+        // A header-only layout must never consume the restored list position.
+        if (contentReady || state.firstVisibleItemIndex == 0) {
+            val listState = if (contentReady) state else {
+                remember(state) { LazyListState(0, state.firstVisibleItemScrollOffset) }
+            }
             LazyColumn(
-                state = state,
+                state = listState,
                 modifier = Modifier.fillMaxSize().then(listModifier),
-                contentPadding = PaddingValues(
-                    start = 20.dp, end = 20.dp, top = insets.calculateTopPadding() + 60.dp,
-                    bottom = LocalRexyBottomClearance.current + 12.dp
-                ),
+                contentPadding = padding,
+                userScrollEnabled = contentReady,
                 content = content
             )
         }
-        RexyBackButton(
-            onClick = onBack,
-            modifier = Modifier.statusBarsPadding().displayCutoutPadding()
-                .padding(start = 16.dp, top = 4.dp)
-        )
     }
 }
 

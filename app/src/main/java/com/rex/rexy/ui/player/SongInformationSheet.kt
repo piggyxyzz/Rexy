@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.rexyEditorColors
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.SongListeningSummary
 import kotlinx.coroutines.flow.collect
@@ -280,7 +281,7 @@ internal fun SongInformationSheet(
 
     RexyPlayerSheet(
         page.label, panelTint, onDismiss, dismissEnabled = !saving,
-        showCloseButton = true, dragToDismiss = true, onBackRequest = ::back,
+        onRequestDismiss = ::back,
         actions = if (page == InformationPage.Details && !editable) null else { close ->
             RexySheetContent(page, Modifier.fillMaxWidth()) { current ->
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
@@ -419,7 +420,7 @@ internal fun SongInformationSheet(
 private fun SongField(label: String, value: String, enabled: Boolean, imeAction: ImeAction = ImeAction.Next, update: (String) -> Unit) {
     OutlinedTextField(value, { if (it.length <= 200 && it.none(Char::isISOControl)) update(it) },
         Modifier.fillMaxWidth(), enabled = enabled, singleLine = true, label = { Text(label) },
-        keyboardOptions = KeyboardOptions(imeAction = imeAction), shape = RoundedCornerShape(22.dp))
+        colors = rexyEditorColors(), keyboardOptions = KeyboardOptions(imeAction = imeAction), shape = RoundedCornerShape(22.dp))
 }
 
 

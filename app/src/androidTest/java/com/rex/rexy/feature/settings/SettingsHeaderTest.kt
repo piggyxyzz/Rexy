@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.data.settings.Appearance
 import com.rex.rexy.ui.navigation.RexyCollapsingPage
+import com.rex.rexy.ui.navigation.topScrollOffset
 import com.rex.rexy.ui.theme.RexyTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,8 +89,13 @@ class SettingsHeaderTest {
                 val density = LocalDensity.current
                 CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
                     Box(Modifier.width(320.dp).fillMaxHeight()) {
-                        RexyCollapsingPage(heading, navigationIcon = { SettingsBackButton(onClick = {}) }) { insets ->
-                            LazyColumn(Modifier.fillMaxSize().padding(insets).testTag("Page body")) {
+                        val listState = rememberLazyListState()
+                        RexyCollapsingPage(
+                            heading,
+                            navigationIcon = { SettingsBackButton(onClick = {}) },
+                            scrollOffset = listState::topScrollOffset
+                        ) { insets ->
+                            LazyColumn(Modifier.fillMaxSize().padding(insets).testTag("Page body"), state = listState) {
                                 items((1..30).toList()) { item ->
                                     Text("Item $item", Modifier.height(48.dp))
                                 }

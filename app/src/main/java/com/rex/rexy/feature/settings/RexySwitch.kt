@@ -30,7 +30,7 @@ internal fun RexySwitch(checked: Boolean, interactions: InteractionSource, modif
     val pressed by interactions.collectIsPressedAsState()
     val colors = MaterialTheme.colorScheme
     val position by animateFloatAsState(if (checked) 1f else 0f, thumbSpring, label = "Switch position")
-    val radius by animateFloatAsState(if (pressed) 11f else 9f, thumbSpring, label = "Switch press")
+    val radius by animateFloatAsState(if (pressed) 9.5f else 7.5f, thumbSpring, label = "Switch press")
     val track by animateColorAsState(
         if (checked) colors.primary else colors.surfaceContainerHighest, label = "Switch track"
     )
@@ -41,7 +41,7 @@ internal fun RexySwitch(checked: Boolean, interactions: InteractionSource, modif
         if (checked) colors.primary else colors.onSurfaceVariant, label = "Switch outline"
     )
 
-    Canvas(modifier.size(width = 48.dp, height = 28.dp)) {
+    Canvas(modifier.size(width = 42.dp, height = 24.dp)) {
         val inset = 0.5.dp.toPx()
         val corner = CornerRadius(size.height / 2f)
         drawRoundRect(track, cornerRadius = corner)

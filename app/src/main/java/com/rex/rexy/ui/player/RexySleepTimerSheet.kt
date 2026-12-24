@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.isLight
 import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -65,7 +66,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
@@ -97,13 +97,12 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.pointer.util.VelocityTracker
+import com.rex.rexy.ui.DragVelocityTracker
+import androidx.compose.ui.semantics.heading
 
 private const val MIN_MINUTES = 1
 private const val MAX_MINUTES = 120
@@ -111,17 +110,6 @@ private const val ARC_START = 135f
 private const val ARC_SWEEP = 270f
 
 private const val CONTENT_REVEAL_START = 0.70f
-
-private val panelOpenSpring = spring<Float>(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = 310f,
-    visibilityThreshold = 0.003f
-)
-private val panelCloseSpring = spring<Float>(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = 255f,
-    visibilityThreshold = 0.003f
-)
 
 private fun timerContainerBounds(source: Rect, destination: Size, progress: Float): Rect {
     val remaining = 1f - progress
@@ -191,7 +179,7 @@ internal fun RexySleepTimerSheet(
                     initialValue = progress,
                     targetValue = target,
                     initialVelocity = velocity,
-                    animationSpec = if (target == 1f) panelOpenSpring else panelCloseSpring
+                    animationSpec = if (target == 1f) RexySheetOpenSpring else RexySheetSettleSpring
                 ) { value, speed ->
                     progress = value.coerceIn(0f, 1f)
                     progressVelocity = if (value == progress) speed else 0f
@@ -222,11 +210,11 @@ internal fun RexySleepTimerSheet(
         }
     }
 
-    fun settleSheet(completed: Boolean, velocityY: Float, travel: Float) {
+    fun settleSheet(completed: Boolean, velocityY: Float, travel: Float, distance: Float, fling: Float) {
         if (!dragging) return
         dragging = false
         val velocity = (-velocityY / travel).coerceIn(-4f, 4f)
-        val shouldDismiss = completed && (progress < 0.78f || (velocityY > 1000f && progress < 0.97f))
+        val shouldDismiss = shouldDismissRexySheet(completed, (1f - progress) * travel, velocityY, distance, fling)
 
         if (shouldDismiss) {
             dismissSheet(initialVelocity = velocity)
@@ -316,7 +304,9 @@ internal fun RexySleepTimerSheet(
                     val intercept = !insideContainer || !contentInteractive
                     if (intercept) down.consume()
                     awaitPointerEvent(PointerEventPass.Main)
-                    if (!intercept && down.isConsumed) return@awaitEachGesture
+                    val onGrabber = panel != null &&
+                        (down.position.y + overlayOrigin.y - panel.top) < RexySheetGrabberHeight.toPx()
+                    if (!intercept && down.isConsumed && !onGrabber) return@awaitEachGesture
 
                     if (!insideContainer) {
                         waitForUpOrCancellation()?.let { up ->
@@ -345,67 +335,24 @@ internal fun RexySleepTimerSheet(
                     dragging = true
                     progressVelocity = 0f
 
-                    val tracker = VelocityTracker()
-                    var totalY = 0f
-                    var lastSample = start.uptimeMillis
+                    val tracker = DragVelocityTracker()
+                    tracker.addDelta(start.uptimeMillis, down.uptimeMillis, initialDelta)
                     var completed = false
-
-                    tracker.addPosition(
-                        down.uptimeMillis,
-                        Offset.Zero
-                    )
-
-                    fun moveBy(
-                        amount: Float,
-                        time: Long
-                    ) {
-                        totalY += amount
-                        lastSample = time
-
-                        tracker.addPosition(
-                            time,
-                            Offset(0f, totalY)
-                        )
-
-                        if (dragging) {
-                            progress = (progress - amount / travelPx).coerceIn(0f, 1f)
-                        }
-                    }
-
                     try {
-                        moveBy(
-                            initialDelta,
-                            start.uptimeMillis
-                        )
-
-                        completed = verticalDrag(
-                            start.id
-                        ) { change ->
-                            val amount =
-                                change.positionChange().y
-
+                        progress = (progress - initialDelta / travelPx).coerceIn(0f, 1f)
+                        completed = verticalDrag(start.id) { change ->
+                            val delta = change.positionChange().y
+                            tracker.addDelta(change.uptimeMillis, change.previousUptimeMillis, delta)
                             change.consume()
-
-                            moveBy(
-                                amount,
-                                change.uptimeMillis
-                            )
+                            progress = (progress - delta / travelPx).coerceIn(0f, 1f)
                         }
                     } finally {
-                        val velocityY = if (
-                            completed &&
-                            SystemClock.uptimeMillis() -
-                            lastSample <= 100L
-                        ) {
-                            tracker.calculateVelocity().y
-                        } else {
-                            0f
-                        }
-
                         settleSheet(
                             completed = completed,
-                            velocityY = velocityY,
-                            travel = travelPx
+                            velocityY = if (completed) tracker.velocity(currentEvent.changes.first().uptimeMillis) else 0f,
+                            travel = travelPx,
+                            distance = minOf(88.dp.toPx(), travelPx * 0.3f),
+                            fling = 900.dp.toPx()
                         )
                     }
                 }
@@ -414,20 +361,17 @@ internal fun RexySleepTimerSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawBehind { drawRect(Color.Black.copy(alpha = 0.32f * progress)) }
-                .semantics {
-                    onClick(label = "Dismiss sleep timer") {
-                        dismissSheet()
-                        true
-                    }
-                }
+                .drawBehind { drawRect(colors.scrim.copy(alpha = REXY_SHEET_SCRIM_ALPHA * progress)) }
         )
 
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 10.dp, bottom = bottomInset + 10.dp),
+                .padding(
+                    start = RexySheetEdgeSpacing, end = RexySheetEdgeSpacing,
+                    bottom = bottomInset + RexySheetEdgeSpacing
+                ),
             contentAlignment = Alignment.BottomCenter
         ) {
             Box(
@@ -444,7 +388,7 @@ internal fun RexySleepTimerSheet(
                         // The panel is measured at its final size. Only its outline is morphed.
                         val gradient = artworkPanelGradient(panelTint.value, colors.surface, size.height)
                         val clip = Path()
-                        val finalRadius = 38.dp.toPx()
+                        val finalRadius = RexySheetCornerRadius.toPx()
                         val iconSize = Size(24.dp.toPx(), 24.dp.toPx())
                         val iconFilter = ColorFilter.tint(sourceIconTint)
                         val borderWidth = 1.dp.toPx()
@@ -505,35 +449,15 @@ internal fun RexySleepTimerSheet(
                                     translationY = source.top * (1f - progress)
                                 }
                             }
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                            .padding(start = RexySheetHorizontalPadding, end = RexySheetHorizontalPadding, bottom = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(20.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(
-                                        width = 34.dp,
-                                        height = 4.dp
-                                    )
-                                    .background(
-                                        colors.onSurfaceVariant.copy(
-                                            alpha = 0.32f
-                                        ),
-                                        CircleShape
-                                    )
-                            )
-                        }
-
+                        RexySheetGrabber(onDismiss = { dismissSheet() }, enabled = contentInteractive)
                         Text(
-                            text = "Sleep timer",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.fillMaxWidth()
+                            "Sleep timer",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.fillMaxWidth().semantics { heading() }
                         )
 
                         Spacer(Modifier.height(4.dp))
@@ -575,7 +499,9 @@ internal fun RexySleepTimerSheet(
                                 listOf(15, 30, 60).forEach { preset ->
                                     val selected = !endOfSong && minutes == preset
                                     val chipColor by animateColorAsState(
-                                        targetValue = if (selected) {
+                                        targetValue = if (colors.isLight) {
+                                            if (selected) colors.surfaceContainerHighest else colors.background
+                                        } else if (selected) {
                                             colors.onSurface.copy(alpha = 0.15f)
                                         } else {
                                             colors.onSurface.copy(alpha = 0.05f)
@@ -596,7 +522,8 @@ internal fun RexySleepTimerSheet(
                                             .weight(1f)
                                             .height(38.dp),
                                         shape = CircleShape,
-                                        color = chipColor
+                                        color = chipColor,
+                                        contentColor = if (colors.isLight && !selected) colors.onSurfaceVariant else colors.onSurface
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
@@ -616,7 +543,9 @@ internal fun RexySleepTimerSheet(
                             Spacer(Modifier.height(8.dp))
 
                             val endOfSongColor by animateColorAsState(
-                                targetValue = if (endOfSong) {
+                                targetValue = if (colors.isLight) {
+                                    if (endOfSong) colors.surfaceContainerHighest else colors.surfaceContainer
+                                } else if (endOfSong) {
                                     colors.onSurface.copy(alpha = 0.11f)
                                 } else {
                                     colors.onSurface.copy(alpha = 0.045f)

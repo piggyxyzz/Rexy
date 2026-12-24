@@ -1,9 +1,11 @@
 package com.rex.rexy.feature.settings
 
+import android.view.KeyEvent
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.espresso.Espresso
+import androidx.test.platform.app.InstrumentationRegistry
 import com.rex.rexy.BuildConfig
 import com.rex.rexy.data.settings.Appearance
 import com.rex.rexy.ui.theme.RexyTheme
@@ -72,7 +74,7 @@ class SettingsInfoTest {
     @Test fun onlySevenConsecutiveVersionTapsOpenTheHiddenSheet() {
         showSettings(dark = true)
         val version = compose.onNodeWithText("Version ${BuildConfig.VERSION_NAME}")
-        val close = compose.onNodeWithContentDescription("Close sheet")
+        val close = compose.onNodeWithContentDescription("Dismiss sheet")
         version.performScrollTo().performTouchInput { repeat(6) { click() } }
         close.assertDoesNotExist()
 
@@ -112,7 +114,8 @@ class SettingsInfoTest {
         version.performTouchInput { repeat(6) { click() } }
         close.assertIsDisplayed()
         compose.onNodeWithText("You're not supposed to be here.").assertDoesNotExist()
-        Espresso.pressBack()
+        // The dialog owns window focus while the activity stays in Espresso's root list.
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         close.assertDoesNotExist()
     }
 

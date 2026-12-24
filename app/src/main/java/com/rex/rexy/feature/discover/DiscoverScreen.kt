@@ -83,7 +83,7 @@ internal fun DiscoverScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .then(if (permissionGranted) Modifier.verticalScroll(scrollState) else Modifier)
-            .padding(bottom = LocalRexyBottomClearance.current)
+            .padding(bottom = LocalRexyBottomClearance.current.value)
     ) {
         Spacer(Modifier.height(12.dp))
 

@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.isLight
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -360,6 +361,7 @@ private fun RexyPopupSurface(
                         val borderWidth = 1.dp.toPx()
                         val borderInset = borderWidth / 2f
                         val borderStyle = Stroke(borderWidth)
+                        val panelEdge = if (colors.isLight) colors.onSurface.copy(alpha = 0.14f) else colors.outline.copy(alpha = 0.55f)
                         val sourceFill = lerp(colors.background, colors.onSurface, 0.09f)
                         onDrawWithContent {
                             val source = sourceBounds
@@ -377,7 +379,7 @@ private fun RexyPopupSurface(
                             }
                             if (bounds.minDimension > borderWidth) {
                                 drawRoundRect(
-                                    color = lerp(colors.onSurface.copy(alpha = 0.07f), colors.outline.copy(alpha = 0.55f), amount),
+                                    color = lerp(colors.onSurface.copy(alpha = 0.07f), panelEdge, amount),
                                     topLeft = bounds.topLeft + Offset(borderInset, borderInset),
                                     size = Size(bounds.width - borderWidth, bounds.height - borderWidth),
                                     cornerRadius = CornerRadius((radius - borderInset).coerceAtLeast(0f)),

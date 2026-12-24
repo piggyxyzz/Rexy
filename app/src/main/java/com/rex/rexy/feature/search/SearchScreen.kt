@@ -1,5 +1,7 @@
 package com.rex.rexy.feature.search
 
+import com.rex.rexy.ui.theme.isLight
+import com.rex.rexy.ui.theme.raisedSurface
 import com.rex.rexy.ui.app.MusicAccessPrompt
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import android.content.Context
@@ -429,7 +431,7 @@ internal fun SearchScreen(
                 "permission" -> MusicAccessPrompt(
                     "Searching for the inaccessible.",
                     onRequestMusicPermission,
-                    Modifier.padding(horizontal = 20.dp).padding(bottom = LocalRexyBottomClearance.current)
+                    Modifier.padding(horizontal = 20.dp).padding(bottom = LocalRexyBottomClearance.current.value)
                 )
 
                 "loading" -> {
@@ -520,7 +522,7 @@ internal fun SearchScreen(
                         contentPadding = PaddingValues(
                             start = 20.dp,
                             end = 20.dp,
-                            bottom = LocalRexyBottomClearance.current
+                            bottom = LocalRexyBottomClearance.current.value
                         )
                     ) {
                         if (artistMatches.isNotEmpty()) {
@@ -566,18 +568,20 @@ internal fun SearchScreen(
                                     "Songs · ${matches.size}"
                                 )
 
+                                val colors = MaterialTheme.colorScheme
+                                val enabled = matches.isNotEmpty() && canPlay
                                 Text(
                                     text = "Play all",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme
-                                        .onSurfaceVariant,
+                                    color = if (colors.isLight && !enabled) colors.onSurface.copy(alpha = 0.38f)
+                                        else colors.onSurfaceVariant,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
                                         .background(
-                                            MaterialTheme.colorScheme
-                                                .onSurface.copy(alpha = 0.045f)
+                                            if (colors.isLight) colors.raisedSurface
+                                            else colors.onSurface.copy(alpha = 0.045f)
                                         )
-                                        .clickable(enabled = matches.isNotEmpty() && canPlay) {
+                                        .clickable(enabled = enabled) {
                                             playResults(displayed.term, matches)
                                         }
                                         .padding(
@@ -643,7 +647,7 @@ private fun DeveloperNote() {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)
-            .padding(top = 8.dp, bottom = LocalRexyBottomClearance.current),
+            .padding(top = 8.dp, bottom = LocalRexyBottomClearance.current.value),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
@@ -706,7 +710,7 @@ private fun BrowseContent(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scroll)
-            .padding(bottom = LocalRexyBottomClearance.current)
+            .padding(bottom = LocalRexyBottomClearance.current.value)
     ) {
         var exiting by remember { mutableStateOf<List<String>>(emptyList()) }
         fun remove(items: List<String>) {

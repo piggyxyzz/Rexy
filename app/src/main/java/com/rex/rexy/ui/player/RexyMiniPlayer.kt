@@ -1,5 +1,8 @@
 package com.rex.rexy.ui.player
 
+import com.rex.rexy.ui.theme.floatingSurface
+import com.rex.rexy.ui.theme.floatingEdge
+import com.rex.rexy.ui.theme.isLight
 import com.rex.rexy.ui.navigation.RexyBottomChrome
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
@@ -58,10 +61,10 @@ fun RexyMiniPlayer(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(30.dp),
-        color = colors.surface,
+        color = colors.floatingSurface,
         border = BorderStroke(
             1.dp,
-            colors.outline.copy(alpha = 0.7f)
+            if (colors.isLight) colors.floatingEdge else colors.outline.copy(alpha = 0.7f)
         ),
         shadowElevation = RexyBottomChrome.miniPlayerShadow(colors)
     ) {
