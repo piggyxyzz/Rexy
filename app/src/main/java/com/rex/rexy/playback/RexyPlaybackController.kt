@@ -117,7 +117,7 @@ class RexyPlaybackController internal constructor(
 
                 val artworkSong = item.playbackUri()?.let { uri ->
                     LocalSong(
-                        id = item.mediaId.toLongOrNull() ?: 0L,
+                        id = item.sourceSongId ?: 0L,
                         title = title,
                         artist = artist,
                         durationMs = item.mediaMetadata.extras?.getLong(LISTENING_DURATION_MS) ?: 0L,
@@ -243,10 +243,10 @@ class RexyPlaybackController internal constructor(
         val player = controller ?: return
 
         val item = player.currentMediaItem
-        val id = item?.mediaId?.toLongOrNull()
+        val id = item?.sourceSongId
 
-        val duration = player.duration
-            .takeIf { it > 0L } ?: 0L
+        val segment = item?.memorySegment()
+        val duration = player.duration.takeIf { it > 0L } ?: segment?.durationMs ?: 0L
 
         val song = if (item != null && id != null) {
             LocalSong(
@@ -291,6 +291,10 @@ class RexyPlaybackController internal constructor(
             ) && player.hasNextMediaItem(),
             queue = queueSnapshot,
             currentIndex = player.currentMediaItemIndex,
+            memorySegment = segment?.let {
+                if (usesLocalService) it.copy(note = RexyPlaybackService.instance?.memoryNote(it.memoryId).orEmpty())
+                else it
+            },
             currentQueueEntryId = item?.queueEntryId,
             collectionId = item?.mediaMetadata?.extras?.getString(COLLECTION_ID)
                 ?.takeUnless { player.playbackState == Player.STATE_ENDED }
@@ -370,7 +374,7 @@ class RexyPlaybackController internal constructor(
         }
 
         // Tapping the current song still toggles playback.
-        if (player.currentMediaItem?.matches(song) == true) {
+        if (player.currentMediaItem?.isMemorySegment != true && player.currentMediaItem?.matches(song) == true) {
             togglePlayback()
             return
         }
@@ -398,7 +402,7 @@ class RexyPlaybackController internal constructor(
             return
         }
         val index = (0 until player.mediaItemCount).firstOrNull {
-            player.getMediaItemAt(it).matches(song)
+            player.getMediaItemAt(it).let { item -> !item.isMemorySegment && item.matches(song) }
         }
         if (index != null && player.isCommandAvailable(Player.COMMAND_SEEK_TO_MEDIA_ITEM)) {
             player.seekTo(index, start)
@@ -486,6 +490,45 @@ class RexyPlaybackController internal constructor(
 
     fun releasePlaybackFadeHold(id: Long) = RexyManualFade.releaseHold(id)
 
+    fun startMemoryRadio() = startMemoryRadio(DEFAULT_MEMORY_RADIO_ID, null)
+
+    internal fun toggleMemoryCollection(collectionId: String, orderedMemoryIds: List<String>, shuffle: Boolean = false) {
+        if (controller?.currentMediaItem?.mediaMetadata?.extras?.getString(COLLECTION_ID) == collectionId &&
+            controller?.playbackState != Player.STATE_ENDED
+        ) togglePlayback()
+        else startMemoryRadio(collectionId, orderedMemoryIds, shuffle)
+    }
+
+    private fun startMemoryRadio(collectionId: String, orderedMemoryIds: List<String>?, shuffle: Boolean = false) {
+        cancelQueuePreparation()
+        if (!usesLocalService) return
+        val service = RexyPlaybackService.instance ?: run {
+            pendingPlaybackRequest = { startMemoryRadio(collectionId, orderedMemoryIds, shuffle) }
+            return
+        }
+        queuePreparation = scope.launch {
+            try {
+                val ids = if (shuffle && orderedMemoryIds != null) withContext(Dispatchers.Default) {
+                    shuffledQueue(orderedMemoryIds).let {
+                        if (it == orderedMemoryIds && it.size > 1) it.drop(1) + it.first() else it
+                    }
+                } else orderedMemoryIds
+                service.startMemoryRadio(collectionId, ids)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                Log.w("RexyPlayback", "Memory Radio unavailable", failure)
+                Toast.makeText(appContext, if (failure is IllegalArgumentException) "No playable saved moments."
+                    else "Could not start Memory Radio. Try again.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun exitMemoryRadio() {
+        cancelQueuePreparation()
+        RexyPlaybackService.instance?.exitMemoryRadio()
+    }
+
     fun togglePlaybackWithFade() {
         cancelQueuePreparation()
         val player = controller ?: return
@@ -496,7 +539,7 @@ class RexyPlaybackController internal constructor(
 
     fun togglePlayback() {
         cancelQueuePreparation()
-        val player = controller ?: return
+        val player = transportPlayer() ?: return
         if (RexyManualFade.interceptToggle()) return
 
         if (player.playerError != null) {
@@ -515,31 +558,42 @@ class RexyPlaybackController internal constructor(
         updateState()
     }
 
-    /** Called on the main thread at the exact moment a lyric is marked. */
+    /** Reads the exact position on the main thread for lyric and memory actions. */
     fun lyricPosition(song: LocalSong): Long? {
-        val player = controller ?: return null
+        val player = transportPlayer() ?: return null
         val item = player.currentMediaItem ?: return null
         if (!item.matches(song) || player.duration <= 0L) return null
-        return player.currentPosition.coerceIn(0L, player.duration)
+        val relative = player.currentPosition.coerceIn(0L, player.duration)
+        return item.memorySegment()?.songPosition(relative) ?: relative
+    }
+
+    fun seekTo(positionMs: Long, expectedMemoryId: String?) {
+        if (transportPlayer()?.currentMediaItem?.memorySegment()?.memoryId == expectedMemoryId) seekTo(positionMs)
     }
 
     fun seekTo(positionMs: Long) {
-        val player = controller ?: return
+        val player = transportPlayer() ?: return
 
         if (!player.isCommandAvailable(
                 Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM
             )
         ) return
 
-        val duration = player.duration
-            .takeIf { it > 0L } ?: return
+        val duration = player.duration.takeIf { it > 0L }
+            ?: player.currentMediaItem?.memorySegment()?.durationMs ?: return
 
         player.seekTo(positionMs.coerceIn(0L, duration))
         updateState()
     }
 
+    // A second tap may arrive before MediaController receives the new item's command set.
+    private fun transportPlayer(): Player? {
+        val session = if (usesLocalService && controller != null) RexyPlaybackService.connectPlayer else null
+        return session?.takeIf { it.currentMediaItem?.isMemorySegment == true } ?: controller
+    }
+
     fun skipPrevious(): Int? {
-        val player = controller ?: return null
+        val player = transportPlayer() ?: return null
 
         if (!player.isCommandAvailable(
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
@@ -555,7 +609,7 @@ class RexyPlaybackController internal constructor(
     }
 
     fun skipNext(): Int? {
-        val player = controller ?: return null
+        val player = transportPlayer() ?: return null
 
         if (!player.isCommandAvailable(
                 Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
@@ -593,7 +647,7 @@ class RexyPlaybackController internal constructor(
         return true
     }
     fun playFromQueue(index: Int): Boolean {
-        val player = controller ?: return false
+        val player = transportPlayer() ?: return false
 
         if (index !in 0 until player.mediaItemCount ||
             (index == player.currentMediaItemIndex && player.playerError == null)) return false

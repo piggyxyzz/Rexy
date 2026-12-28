@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -55,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.data.local.LocalArtworkReader
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.ui.components.RexyConfirmationDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -294,30 +294,30 @@ internal fun LyricShareSheet(
         }
     }
     if (confirmRights && card != null) {
-        AlertDialog(
-            onDismissRequest = { confirmRights = false },
-            title = { Text("Permission to share") },
-            text = { Text("Only share lyrics and images you have permission to share.") },
-            dismissButton = { TextButton(onClick = { confirmRights = false }) { Text("Cancel") } },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (sharing || !confirmRights) return@TextButton
-                    confirmRights = false
-                    sharing = true
-                    scope.launch {
-                        try {
-                            val intent = lyricShareIntent(app, card)
-                            context.startActivity(Intent.createChooser(intent, null))
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            android.util.Log.w("LyricShare", "Could not share card", e)
-                            Toast.makeText(context, "Couldn’t share this card. Try again.", Toast.LENGTH_SHORT).show()
-                        } finally {
-                            sharing = false
-                        }
+        RexyConfirmationDialog(
+            title = "Permission to share",
+            message = "Only share lyrics and images you have permission to share.",
+            action = "I have permission",
+            destructive = false,
+            panelTint = panelTint,
+            onDismiss = { confirmRights = false },
+            onConfirm = {
+                if (sharing || !confirmRights) return@RexyConfirmationDialog
+                confirmRights = false
+                sharing = true
+                scope.launch {
+                    try {
+                        val intent = lyricShareIntent(app, card)
+                        context.startActivity(Intent.createChooser(intent, null))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.util.Log.w("LyricShare", "Could not share card", e)
+                        Toast.makeText(context, "Couldn’t share this card. Try again.", Toast.LENGTH_SHORT).show()
+                    } finally {
+                        sharing = false
                     }
-                }) { Text("I have permission") }
+                }
             }
         )
     }

@@ -39,6 +39,12 @@ interface SongMemoryDao {
     @Query("SELECT * FROM song_memories ORDER BY createdAtMs ASC, id ASC")
     fun readAll(): List<SongMemory>
 
+    @Query("SELECT * FROM song_memories WHERE playbackPositionMs IS NOT NULL ORDER BY createdAtMs DESC, id ASC")
+    fun observeTimestamped(): Flow<List<SongMemory>>
+
+    @Query("SELECT * FROM song_memories WHERE playbackPositionMs IS NOT NULL ORDER BY createdAtMs DESC, id ASC")
+    fun timestamped(): List<SongMemory>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun insert(memory: SongMemory): Long
 
@@ -60,6 +66,12 @@ object SongMemoryStore {
                 SongKey.normalize(it.artist) == SongKey.normalize(song.artist) &&
                 (song.durationMs <= 0 || kotlin.math.abs(it.durationMs - song.durationMs) <= 1000L)
         }
+    }
+
+    internal fun observeTimestamped(context: Context) = RexyDatabase.create(context).memories().observeTimestamped()
+
+    internal suspend fun timestamped(context: Context) = withContext(Dispatchers.IO) {
+        RexyDatabase.create(context).memories().timestamped()
     }
 
     fun observe(context: Context, key: String) = RexyDatabase.create(context).memories().observe(key)
@@ -95,6 +107,7 @@ object SongMemoryStore {
             playbackPositionMs, lyricText?.trim()?.take(MAX_LYRIC)?.takeIf(String::isNotEmpty)
         )
         check(RexyDatabase.create(context).memories().insert(entry) != -1L) { "Could not save entry." }
+        entry
     }
 
     suspend fun edit(context: Context, memory: SongMemory, text: String) = withContext(Dispatchers.IO) {

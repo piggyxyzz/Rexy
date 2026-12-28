@@ -77,6 +77,7 @@ internal fun RexyOverflowMenu(
     panelTint: State<Color>,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    enabled: Boolean = true,
     content: @Composable RexyPopupActions.() -> Unit
 ) {
     val state = rememberRexyPopupState()
@@ -84,6 +85,7 @@ internal fun RexyOverflowMenu(
     RexyCircularPlayerButton(
         description = description,
         onClick = state::open,
+        enabled = enabled,
         modifier = modifier,
         faceVisible = { !state.visible || !state.anchorReady },
         overlay = { RexyAnimatedPopup(state, panelTint, compact = compact, content = content) }

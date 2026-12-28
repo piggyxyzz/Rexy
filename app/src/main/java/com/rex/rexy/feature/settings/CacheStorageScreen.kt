@@ -20,6 +20,7 @@ import com.rex.rexy.data.artist.ArtistProfileRepository
 import com.rex.rexy.data.local.LocalArtworkReader
 import com.rex.rexy.data.lyrics.LyricsRepository
 import com.rex.rexy.data.lyrics.LyricsRepository.SavedLyricsEntry
+import com.rex.rexy.ui.components.RexyConfirmationDialog
 import com.rex.rexy.ui.navigation.RexyCollapsingPage
 import com.rex.rexy.ui.navigation.topScrollOffset
 import kotlinx.coroutines.CancellationException
@@ -154,7 +155,8 @@ fun CacheStorageScreen(onBack: () -> Unit) {
     }
 
     if (confirmClearArtists) {
-        LyricsRemovalDialog(
+        RexyConfirmationDialog(
+            destructive = true,
             title = "Clear artist profiles?",
             message = "Rexy will remove downloaded portraits and their credits from this device.",
             action = "Clear artist profiles",
@@ -167,7 +169,8 @@ fun CacheStorageScreen(onBack: () -> Unit) {
     }
 
     if (confirmClear) {
-        LyricsRemovalDialog(
+        RexyConfirmationDialog(
+            destructive = true,
             title = "Clear downloaded lyrics?",
             message = "Downloaded lyrics for all songs will be removed. Your own lyrics, drafts, timing adjustments, and music files will remain.",
             action = "Clear all",
@@ -280,26 +283,4 @@ private fun StorageOverview(
             }
         }
     }
-}
-
-@Composable
-internal fun LyricsRemovalDialog(
-    title: String,
-    message: String,
-    action: String,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(message) },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-            ) { Text(action) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
 }

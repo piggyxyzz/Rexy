@@ -11,6 +11,10 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.rex.rexy.data.local.LocalArtworkReader
+import com.rex.rexy.playback.MemorySegment
+import com.rex.rexy.playback.memorySegment
+import com.rex.rexy.playback.isMemorySegment
+import com.rex.rexy.playback.sourceSongId
 import com.rex.rexy.playback.RexyPlaybackService
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
@@ -141,11 +145,13 @@ internal class ConnectPlayback(private val context: Context) {
                 player.seekTo(position.toLong().coerceAtMost(player.duration))
             }
             "shuffle" -> {
+                require(player.currentMediaItem?.isMemorySegment != true) { "Memory Radio plays in sequence" }
                 requireCommand(Player.COMMAND_SET_SHUFFLE_MODE)
                 player.shuffleModeEnabled = request.get("enabled") as? Boolean
                     ?: throw IllegalArgumentException("Expected shuffle boolean")
             }
             "repeat" -> {
+                require(player.currentMediaItem?.isMemorySegment != true) { "Memory Radio plays in sequence" }
                 requireCommand(Player.COMMAND_SET_REPEAT_MODE)
                 player.repeatMode = when (request.getString("mode")) {
                     "off" -> Player.REPEAT_MODE_OFF
@@ -168,23 +174,32 @@ internal class ConnectPlayback(private val context: Context) {
         val item = player.currentMediaItem
         val metadata = player.mediaMetadata
         return Snapshot(
-            item?.mediaId, metadata.title?.toString()?.take(512), metadata.artist?.toString()?.take(512),
+            item?.sourceSongId?.toString() ?: item?.mediaId, metadata.title?.toString()?.take(512), metadata.artist?.toString()?.take(512),
             metadata.albumTitle?.toString()?.take(512), item?.localConfiguration?.uri,
             player.currentPosition.coerceAtLeast(0), player.duration.takeIf { it >= 0 },
             player.isPlaying, player.playWhenReady, player.playbackParameters.speed, player.shuffleModeEnabled,
-            player.repeatMode, player.playbackState
+            player.repeatMode, player.playbackState, item?.memorySegment()
         )
     }
 
     private data class Snapshot(
         val id: String?, val title: String?, val artist: String?, val album: String?, val source: Uri?,
         val position: Long, val duration: Long?, val playing: Boolean, val playWhenReady: Boolean,
-        val speed: Float, val shuffle: Boolean, val repeat: Int, val state: Int
+        val speed: Float, val shuffle: Boolean, val repeat: Int, val state: Int, val segment: MemorySegment?
     ) {
         fun json(): JSONObject = JSONObject()
             .put("track", if (id == null) JSONObject.NULL else JSONObject()
                 .put("id", id).put("title", title ?: JSONObject.NULL)
                 .put("artist", artist ?: JSONObject.NULL).put("album", album ?: JSONObject.NULL))
+            .apply {
+                segment?.let {
+                    put("memory_id", it.memoryId)
+                    put("source_position_ms", it.songPosition(position))
+                    put("segment_start_ms", it.startMs)
+                    put("segment_end_ms", it.endMs)
+                }
+            }
+            .put("playback_mode", if (segment == null) "normal" else "memory_radio")
             .put("position_ms", position).put("duration_ms", duration ?: JSONObject.NULL)
             .put("playing", playing).put("play_when_ready", playWhenReady)
             .put("speed", speed.toDouble()).put("shuffle", shuffle)

@@ -1,7 +1,6 @@
 package com.rex.rexy.feature.settings
 
 import android.text.format.Formatter
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -11,18 +10,17 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.data.lyrics.LyricsRepository.SavedLyricsEntry
+import com.rex.rexy.ui.components.RexyConfirmationDialog
 import com.rex.rexy.ui.components.RexySearchField
+import com.rex.rexy.ui.components.rememberRexySearchInteractions
 import com.rex.rexy.ui.navigation.RexyCollapsingPage
 import com.rex.rexy.ui.navigation.topScrollOffset
+import com.rex.rexy.ui.player.RexyOverflowMenu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -37,9 +35,10 @@ internal fun DownloadedLyricsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val keyboard = LocalSoftwareKeyboardController.current
     val colors = MaterialTheme.colorScheme
     var query by rememberSaveable { mutableStateOf("") }
+    val changeQuery: (String) -> Unit = { query = it }
+    val search = rememberRexySearchInteractions(query, changeQuery)
     var pendingRemoval by remember { mutableStateOf<SavedLyricsEntry?>(null) }
     val term = query.trim()
     val entries = lyrics?.entries.orEmpty()
@@ -60,7 +59,13 @@ internal fun DownloadedLyricsScreen(
     val listState = rememberLazyListState()
     RexyCollapsingPage(
         "Downloaded Lyrics",
-        navigationIcon = { SettingsBackButton(onBack) },
+        modifier = search.pageModifier,
+        navigationIcon = {
+            SettingsBackButton(onClick = {
+                search.dismiss()
+                if (query.isNotEmpty()) changeQuery("") else onBack()
+            })
+        },
         scrollOffset = listState::topScrollOffset
     ) { insets ->
         LazyColumn(
@@ -77,7 +82,14 @@ internal fun DownloadedLyricsScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
-                RexySearchField(query, { query = it }, "Search downloaded lyrics", onSearch = { keyboard?.hide() })
+                RexySearchField(
+                    query = query,
+                    onQueryChange = changeQuery,
+                    placeholder = "Songs or artists",
+                    onSearch = search.dismiss,
+                    modifier = search.fieldModifier,
+                    showCancel = true
+                )
                 Spacer(Modifier.height(8.dp))
             }
             items(visible, key = { "lyrics:${it.songUri}" }) { entry ->
@@ -102,7 +114,8 @@ internal fun DownloadedLyricsScreen(
     }
 
     pendingRemoval?.let { entry ->
-        LyricsRemovalDialog(
+        RexyConfirmationDialog(
+            destructive = true,
             title = "Remove lyrics?",
             message = "Remove downloaded lyrics for ${entry.title}? You can download them again later.",
             action = "Remove",
@@ -124,7 +137,6 @@ private fun DownloadedLyricsRow(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -141,28 +153,13 @@ private fun DownloadedLyricsRow(
                 color = colors.onSurfaceVariant
             )
         }
-        Box {
-            IconButton(
-                onClick = { menuOpen = true },
-                enabled = !busy,
-                modifier = Modifier.semantics { contentDescription = "Options for ${entry.title}" }
-            ) {
-                Canvas(Modifier.size(20.dp)) {
-                    for (index in -1..1) {
-                        drawCircle(colors.onSurfaceVariant, 1.5.dp.toPx(), center + Offset(0f, index * 5.dp.toPx()))
-                    }
-                }
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text("Remove", color = colors.error) },
-                    enabled = !busy,
-                    onClick = {
-                        menuOpen = false
-                        onRemove()
-                    }
-                )
-            }
+        RexyOverflowMenu(
+            description = "Options for ${entry.title}",
+            panelTint = rememberUpdatedState(colors.surfaceContainerHigh),
+            compact = true,
+            enabled = !busy
+        ) {
+            RexyPopupItem(enabled = !busy, text = { Text("Remove", color = colors.error) }, onClick = onRemove)
         }
     }
 }

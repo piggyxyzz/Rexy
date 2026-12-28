@@ -1,8 +1,9 @@
 package com.rex.rexy.ui.player
 
-import com.rex.rexy.ui.theme.isLight
 import com.rex.rexy.ui.theme.rexyEditorColors
 import com.rex.rexy.R
+import com.rex.rexy.ui.components.RexyDialog
+import com.rex.rexy.ui.components.RexyDialogAction
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,7 +23,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -57,7 +57,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
@@ -69,7 +68,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -107,12 +105,10 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.lyrics.LyricLine
 import com.rex.rexy.data.lyrics.LyricsFailure
@@ -152,7 +148,8 @@ internal fun RexyLyrics(
     onTogglePlayback: () -> Unit,
     readPosition: () -> Long?,
     onSaveMoment: (MomentSelection) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    memoryNote: String? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -451,6 +448,18 @@ internal fun RexyLyrics(
     Box(modifier = modifier) {
 
         Column(Modifier.fillMaxSize().padding(top = 76.dp)) {
+            if (!memoryNote.isNullOrBlank() && selection == null) {
+                Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                    Text("Memory note", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                    Text(
+                        memoryNote,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             selection?.let { selected ->
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp).semantics {
@@ -460,8 +469,8 @@ internal fun RexyLyrics(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    LyricsTimingAction("Cancel", onClick = { selection = null })
-                    LyricsTimingAction("Continue", onClick = { customizationOpen = true }, prominent = true)
+                    RexyDialogAction("Cancel", onClick = { selection = null })
+                    RexyDialogAction("Continue", onClick = { customizationOpen = true }, prominent = true)
                 }
             }
 
@@ -769,7 +778,7 @@ internal fun RexyLyrics(
             dismissEnabled = !importing,
             actions = { close ->
                 TextButton(onClick = close, enabled = !importing) { Text("Cancel") }
-                LyricsTimingAction(
+                RexyDialogAction(
                     text = "Import",
                     enabled = !importing && text.isNotBlank(),
                     prominent = true,
@@ -1579,336 +1588,151 @@ private fun LyricsTimingDialog(
     onSave: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(24.dp)
+    RexyDialog(
+        title = "Adjust synchronization",
+        action = "Done",
+        panelTint = panelTint,
+        onDismiss = onDismiss,
+        onConfirm = onSave
+    ) { enabled ->
+        Spacer(Modifier.height(6.dp))
 
-    val progress = remember {
-        Animatable(0f)
-    }
-
-    var closeAction by remember {
-        mutableStateOf<Boolean?>(null)
-    }
-
-    fun close(save: Boolean) {
-        if (closeAction == null) {
-            closeAction = save
-        }
-    }
-
-    LaunchedEffect(closeAction) {
-        val action = closeAction
-
-        if (action == null) {
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(190)
-            )
-        } else {
-            progress.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(150)
-            )
-
-            if (action) {
-                onSave()
-            } else {
-                onDismiss()
-            }
-        }
-    }
-
-    Dialog(
-        onDismissRequest = { close(false) },
-        properties = DialogProperties(
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false,
-            usePlatformDefaultWidth = false
-        )
-    ) {
-        val window = (
-                LocalView.current.parent
-                        as? DialogWindowProvider
-                )?.window
-
-        // Use Rexy's animation instead of the window animation.
-        SideEffect {
-            window?.setWindowAnimations(0)
-            window?.setDimAmount(0f)
-        }
-
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Color.Black.copy(
-                            alpha = 0.48f * progress.value
-                        )
-                    )
-                    .clickable(
-                        interactionSource = null,
-                        indication = null
-                    ) {
-                        close(false)
-                    }
-            )
-
-            Surface(
-                modifier = Modifier
-                    .padding(24.dp)
-                    .widthIn(max = 380.dp)
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        alpha = progress.value
-
-                        val scale =
-                            0.97f + 0.03f * progress.value
-
-                        scaleX = scale
-                        scaleY = scale
-                    },
-                shape = shape,
-                color = colors.surface,
-                contentColor = colors.onSurface,
-                tonalElevation = 0.dp,
-                shadowElevation = if (colors.isLight) 3.dp else 12.dp,
-                border = BorderStroke(
-                    1.dp,
-                    colors.outline
-                )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .artworkPanelSurface(panelTint, colors.surface)
-                        .verticalScroll(rememberScrollState())
-                        .padding(22.dp),
-                    horizontalAlignment =
-                        Alignment.CenterHorizontally,
-                    verticalArrangement =
-                        Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Adjust synchronization",
-                        fontFamily = RexyFontFamily,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Text(
-                        text = formatLyricsOffset(offsetMs),
-                        fontFamily = RexyFontFamily,
-                        fontSize = 38.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.onSurface
-                    )
-
-                    Text(
-                        text = when {
-                            offsetMs > 0 ->
-                                "Lyrics appear later"
-
-                            offsetMs < 0 ->
-                                "Lyrics appear earlier"
-
-                            else ->
-                                "Original timing"
-                        },
-                        fontFamily = RexyFontFamily,
-                        fontSize = 13.sp,
-                        color = colors.onSurfaceVariant
-                    )
-
-                    Slider(
-                        value = offsetMs.toFloat(),
-                        onValueChange = { value ->
-                            onOffsetChange(
-                                (value / 100f)
-                                    .roundToInt() * 100
-                            )
-                        },
-                        valueRange = -5000f..5000f,
-                        enabled = closeAction == null,
-
-                        thumb = {
-                            Box(
-                                modifier = Modifier.size(24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .background(
-                                            colors.onSurface,
-                                            CircleShape
-                                        )
-                                )
-                            }
-                        },
-
-                        track = {
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(12.dp)
-                            ) {
-                                val middle = size.width / 2f
-
-                                val fraction =
-                                    (offsetMs + 5000f) / 10000f
-
-                                val thumbX =
-                                    size.width * fraction
-
-                                val y = size.height / 2f
-
-                                drawLine(
-                                    color = colors.onSurface
-                                        .copy(alpha = 0.16f),
-                                    start = Offset(0f, y),
-                                    end = Offset(size.width, y),
-                                    strokeWidth = 4.dp.toPx(),
-                                    cap = StrokeCap.Round
-                                )
-
-                                if (offsetMs != 0) {
-                                    drawLine(
-                                        color = colors.onSurface
-                                            .copy(alpha = 0.85f),
-                                        start = Offset(middle, y),
-                                        end = Offset(thumbX, y),
-                                        strokeWidth = 4.dp.toPx(),
-                                        cap = StrokeCap.Round
-                                    )
-                                }
-
-                                drawCircle(
-                                    color = colors.onSurface
-                                        .copy(alpha = 0.45f),
-                                    radius = 2.dp.toPx(),
-                                    center = Offset(middle, y)
-                                )
-                            }
-                        }
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement =
-                            Arrangement.SpaceBetween
-                    ) {
-                        LyricsTimingAction(
-                            text = "−0.1s",
-                            enabled = closeAction == null &&
-                                    offsetMs > -5000,
-                            onClick = {
-                                onOffsetChange(offsetMs - 100)
-                            }
-                        )
-
-                        LyricsTimingAction(
-                            text = "Reset",
-                            enabled = closeAction == null,
-                            onClick = {
-                                onOffsetChange(0)
-                            }
-                        )
-
-                        LyricsTimingAction(
-                            text = "+0.1s",
-                            enabled = closeAction == null &&
-                                    offsetMs < 5000,
-                            onClick = {
-                                onOffsetChange(offsetMs + 100)
-                            }
-                        )
-                    }
-
-                    Text(
-                        text = "Changes apply live while music plays.\nSaved for this song only.",
-                        fontFamily = RexyFontFamily,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        color = colors.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement =
-                            Arrangement.spacedBy(10.dp)
-                    ) {
-                        LyricsTimingAction(
-                            text = "Cancel",
-                            modifier = Modifier.weight(1f),
-                            enabled = closeAction == null,
-                            onClick = {
-                                close(false)
-                            }
-                        )
-
-                        LyricsTimingAction(
-                            text = "Done",
-                            modifier = Modifier.weight(1f),
-                            enabled = closeAction == null,
-                            prominent = true,
-                            onClick = {
-                                close(true)
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LyricsTimingAction(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    prominent: Boolean = false
-) {
-    val colors = MaterialTheme.colorScheme
-
-    TextButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.textButtonColors(
-            containerColor = if (prominent) {
-                colors.onSurface
-            } else {
-                colors.onSurface.copy(alpha = 0.07f)
-            },
-            contentColor = if (prominent) {
-                colors.surface
-            } else {
-                colors.onSurface
-            },
-            disabledContentColor =
-                colors.onSurface.copy(alpha = 0.3f)
-        ),
-        contentPadding = PaddingValues(
-            horizontal = 12.dp,
-            vertical = 10.dp
-        )
-    ) {
         Text(
-            text = text,
+            text = formatLyricsOffset(offsetMs),
+            fontFamily = RexyFontFamily,
+            fontSize = 38.sp,
+            fontWeight = FontWeight.Bold,
+            color = colors.onSurface
+        )
+
+        Text(
+            text = when {
+                offsetMs > 0 ->
+                    "Lyrics appear later"
+
+                offsetMs < 0 ->
+                    "Lyrics appear earlier"
+
+                else ->
+                    "Original timing"
+            },
             fontFamily = RexyFontFamily,
             fontSize = 13.sp,
-            fontWeight = FontWeight.Medium
+            color = colors.onSurfaceVariant
+        )
+
+        Slider(
+            value = offsetMs.toFloat(),
+            onValueChange = { value ->
+                onOffsetChange(
+                    (value / 100f)
+                        .roundToInt() * 100
+                )
+            },
+            valueRange = -5000f..5000f,
+            enabled = enabled,
+
+            thumb = {
+                Box(
+                    modifier = Modifier.size(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .background(
+                                colors.onSurface,
+                                CircleShape
+                            )
+                    )
+                }
+            },
+
+            track = {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(12.dp)
+                ) {
+                    val middle = size.width / 2f
+
+                    val fraction =
+                        (offsetMs + 5000f) / 10000f
+
+                    val thumbX =
+                        size.width * fraction
+
+                    val y = size.height / 2f
+
+                    drawLine(
+                        color = colors.onSurface
+                            .copy(alpha = 0.16f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 4.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+
+                    if (offsetMs != 0) {
+                        drawLine(
+                            color = colors.onSurface
+                                .copy(alpha = 0.85f),
+                            start = Offset(middle, y),
+                            end = Offset(thumbX, y),
+                            strokeWidth = 4.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+
+                    drawCircle(
+                        color = colors.onSurface
+                            .copy(alpha = 0.45f),
+                        radius = 2.dp.toPx(),
+                        center = Offset(middle, y)
+                    )
+                }
+            }
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement =
+                Arrangement.SpaceBetween
+        ) {
+            RexyDialogAction(
+                text = "−0.1s",
+                enabled = enabled &&
+                        offsetMs > -5000,
+                onClick = {
+                    onOffsetChange(offsetMs - 100)
+                }
+            )
+
+            RexyDialogAction(
+                text = "Reset",
+                enabled = enabled,
+                onClick = {
+                    onOffsetChange(0)
+                }
+            )
+
+            RexyDialogAction(
+                text = "+0.1s",
+                enabled = enabled &&
+                        offsetMs < 5000,
+                onClick = {
+                    onOffsetChange(offsetMs + 100)
+                }
+            )
+        }
+
+        Text(
+            text = "Changes apply live while music plays.\nSaved for this song only.",
+            fontFamily = RexyFontFamily,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center
         )
     }
 }

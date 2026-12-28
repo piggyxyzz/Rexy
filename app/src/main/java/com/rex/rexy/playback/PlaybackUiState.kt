@@ -20,5 +20,6 @@ data class PlaybackUiState(
     val queue: List<QueueTrack> = emptyList(),
     val currentIndex: Int = -1,
     val collectionId: String? = null,
-    val currentQueueEntryId: String? = null
+    val currentQueueEntryId: String? = null,
+    val memorySegment: MemorySegment? = null
 )

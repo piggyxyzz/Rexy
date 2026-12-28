@@ -31,6 +31,12 @@ import java.util.Date
 
 internal data class MomentSelection(val positionMs: Long, val lyric: String? = null)
 
+internal data class SongMemoriesRequest(
+    val song: LocalSong,
+    val moment: MomentSelection? = null,
+    val savedMoment: SongMemory? = null
+)
+
 @Composable
 internal fun NowPlayingMenu(
     librarySong: LocalSong?,
@@ -41,7 +47,9 @@ internal fun NowPlayingMenu(
     panelTint: State<Color>,
     onOpenMemories: () -> Unit,
     onSaveMoment: () -> Unit,
-    onRexyConnect: () -> Unit
+    onRexyConnect: () -> Unit,
+    memoryRadioActive: Boolean = false,
+    onMemoryRadio: (() -> Unit)? = null
 ) {
     val artist = remember(librarySong) {
         librarySong?.displayArtist?.takeIf { com.rex.rexy.data.metadata.knownTag(it, "unknown artist") }
@@ -58,6 +66,10 @@ internal fun NowPlayingMenu(
         ) { librarySong?.let(onAdd) }
         RexyPopupItem("Save moment", leadingIcon = R.drawable.rexy_bookmark, onClick = onSaveMoment)
         RexyPopupItem("Song memories", divider = true, leadingIcon = R.drawable.rexy_library_history, onClick = onOpenMemories)
+        if (onMemoryRadio != null) RexyPopupItem(
+            if (memoryRadioActive) "Exit Memory Radio" else "Play Memory Radio",
+            leadingIcon = R.drawable.rexy_library_history, onClick = onMemoryRadio
+        )
         if (librarySong != null) RexyPopupItem(
             "Show in library",
             divider = artist == null && album == null,
@@ -80,22 +92,27 @@ private data class MemoryEditor(val entry: SongMemory? = null, val moment: Momen
 
 @Composable
 internal fun SongMemoriesSheet(
-    song: LocalSong,
-    initialMoment: MomentSelection?,
+    request: SongMemoriesRequest,
     panelTint: State<Color>,
     onDismiss: () -> Unit,
     onRelive: (LocalSong, Long) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var resolved by remember { mutableStateOf<LocalSong?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var editor by remember { mutableStateOf(initialMoment?.let { MemoryEditor(moment = it) }) }
+    val song = request.song
+    val initialEditor = remember(request) {
+        request.savedMoment?.let { MemoryEditor(entry = it) }
+            ?: request.moment?.let { MemoryEditor(moment = it) }
+    }
+    var resolved by remember { mutableStateOf(song.takeIf { request.savedMoment != null }) }
+    var loading by remember { mutableStateOf(resolved == null) }
+    var editor by remember { mutableStateOf(initialEditor) }
     var deleteEntry by remember { mutableStateOf<SongMemory?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(song) {
+        if (request.savedMoment != null) return@LaunchedEffect
         try {
             resolved = SongMemoryStore.resolve(context, song)
         } catch (failure: CancellationException) {
@@ -126,7 +143,7 @@ internal fun SongMemoriesSheet(
     }
 
     fun closeEditor(close: () -> Unit) {
-        if (initialMoment != null) close() else {
+        if (initialEditor != null) close() else {
             editor = null
             error = null
         }
@@ -139,6 +156,7 @@ internal fun SongMemoriesSheet(
     val lyric = editing?.moment?.lyric ?: editing?.entry?.lyricText
     var note by remember(editing) { mutableStateOf(editing?.entry?.text.orEmpty()) }
     val title = when {
+        request.savedMoment != null -> "Add a note"
         editing?.entry != null -> if (position == null) "Edit memory" else "Edit moment"
         editing != null -> if (position == null) "Add memory" else "Save moment"
         deleting != null -> if (deleting.playbackPositionMs == null) "Delete memory?" else "Delete moment?"

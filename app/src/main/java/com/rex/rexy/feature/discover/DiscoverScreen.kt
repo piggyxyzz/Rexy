@@ -64,7 +64,8 @@ internal fun DiscoverScreen(
     onMostPlayedSongSelected: (LocalSong) -> Unit,
     scrollState: ScrollState,
     statisticsLoading: Boolean = picks == null,
-    statisticsUnavailable: Boolean = false
+    statisticsUnavailable: Boolean = false,
+    memoryRadio: (@Composable () -> Unit)? = null
 ) {
     val ready = remember(picks, mostPlayed) {
         (picks as? DiscoverPicks.Ready)?.preferOutsideRankedPreview(mostPlayed.take(MOST_PLAYED_PREVIEW_LIMIT))
@@ -106,6 +107,11 @@ internal fun DiscoverScreen(
                 Modifier.padding(horizontal = 20.dp)
             )
             return@Column
+        }
+
+        if (memoryRadio != null) {
+            memoryRadio()
+            Spacer(Modifier.height(28.dp))
         }
 
         AnimatedContent(

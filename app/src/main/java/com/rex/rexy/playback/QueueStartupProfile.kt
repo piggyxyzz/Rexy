@@ -7,7 +7,7 @@ import android.util.Log
 internal object QueueStartupProfile {
     @Volatile var enabled = false
 
-    inline fun <T> measure(stage: String, count: Int, work: () -> T): T {
+    inline fun <T> measure(stage: String, count: Int = 0, work: () -> T): T {
         if (!enabled) return work()
         val start = SystemClock.elapsedRealtimeNanos()
         val cpu = Debug.threadCpuTimeNanos()

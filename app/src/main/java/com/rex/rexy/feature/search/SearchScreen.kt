@@ -5,7 +5,6 @@ import com.rex.rexy.ui.theme.raisedSurface
 import com.rex.rexy.ui.app.MusicAccessPrompt
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -23,20 +22,15 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -66,16 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -89,6 +74,7 @@ import com.rex.rexy.feature.library.LocalSongRow
 import com.rex.rexy.ui.components.ArtistPortrait
 import com.rex.rexy.ui.components.LocalSongArtwork
 import com.rex.rexy.ui.components.RexySearchField
+import com.rex.rexy.ui.components.rememberRexySearchInteractions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -184,7 +170,6 @@ private fun albumEntries(songs: List<LocalSong>): List<AlbumEntry> =
         }
         .sortedBy { it.title.lowercase() }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SearchScreen(
     songs: List<LocalSong>,
@@ -202,13 +187,6 @@ internal fun SearchScreen(
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    val dismissSearch: () -> Unit = {
-        focusManager.clearFocus()
-        keyboard?.hide()
-    }
-    val latestDismissSearch by rememberUpdatedState(dismissSearch)
     val latestQuery by rememberUpdatedState(query.trim())
     val latestActive by rememberUpdatedState(active)
     val latestPermission by rememberUpdatedState(permissionGranted)
@@ -216,8 +194,6 @@ internal fun SearchScreen(
     val latestSongSelected by rememberUpdatedState(onSongSelected)
     val playbackScope = rememberCoroutineScope()
     var playbackRequest by remember { mutableStateOf<Job?>(null) }
-    var searchBounds by remember { mutableStateOf(Rect.Zero) }
-    var screenOrigin by remember { mutableStateOf(Offset.Zero) }
 
     var recent by remember {
         mutableStateOf(loadRecent(context))
@@ -230,11 +206,8 @@ internal fun SearchScreen(
         onQueryChange(value)
     }
 
-    // Let the system dismiss the IME before Search handles Back.
-    BackHandler(enabled = active && query.isNotEmpty() && !WindowInsets.isImeVisible) {
-        dismissSearch()
-        changeQuery("")
-    }
+    val search = rememberRexySearchInteractions(query, changeQuery, active)
+    val latestDismissSearch by rememberUpdatedState(search.dismiss)
 
     val commitSearch: (String) -> Unit = { raw ->
         val term = raw.trim()
@@ -320,23 +293,7 @@ internal fun SearchScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .onGloballyPositioned { screenOrigin = it.positionInRoot() }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
-                    if (!searchBounds.contains(screenOrigin + down.position)) {
-                        var isTap = true
-                        do {
-                            val event = awaitPointerEvent(PointerEventPass.Final)
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (event.changes.count { it.pressed } > 1 ||
-                                (change.position - down.position).getDistance() > viewConfiguration.touchSlop
-                            ) isTap = false
-                            if (!change.pressed && isTap) latestDismissSearch()
-                        } while (change.pressed)
-                    }
-                }
-            }
+            .then(search.pageModifier)
     ) {
         Spacer(Modifier.height(12.dp))
 
@@ -355,7 +312,7 @@ internal fun SearchScreen(
                 query = query,
                 onQueryChange = changeQuery,
                 placeholder = "Songs, artists, or albums",
-                modifier = Modifier.onGloballyPositioned { searchBounds = it.boundsInRoot() },
+                modifier = search.fieldModifier,
                 showCancel = true,
                 onSearch = submit@{
                     if (query.isBackgroundCommand()) {
@@ -369,7 +326,7 @@ internal fun SearchScreen(
                         developerNoteRequested = false
                         commitSearch(query)
                     }
-                    dismissSearch()
+                    search.dismiss()
                 }
             )
         }
@@ -469,7 +426,7 @@ internal fun SearchScreen(
                         artists = browse?.artists.orEmpty(),
                         albums = browse?.albums.orEmpty(),
                         onRecentSelected = {
-                            dismissSearch()
+                            search.dismiss()
                             changeQuery(it)
                         },
                         onRecentRemoved = { item ->
@@ -481,12 +438,12 @@ internal fun SearchScreen(
                             saveRecent(context, recent)
                         },
                         onArtistSelected = {
-                            dismissSearch()
+                            search.dismiss()
                             changeQuery(it)
                             commitSearch(it)
                         },
                         onAlbumSelected = {
-                            dismissSearch()
+                            search.dismiss()
                             changeQuery(it)
                             commitSearch(it)
                         }
@@ -545,7 +502,7 @@ internal fun SearchScreen(
                                             showCount = true,
                                             onClick = {
                                                 if (!latestActive || latestQuery != displayed.term) return@ArtistBubble
-                                                dismissSearch()
+                                                search.dismiss()
                                                 changeQuery(artist.name)
                                                 commitSearch(artist.name)
                                             }

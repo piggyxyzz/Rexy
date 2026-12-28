@@ -1,5 +1,7 @@
 package com.rex.rexy.ui.player
 
+import android.os.SystemClock
+import android.util.Log
 import com.rex.rexy.ui.theme.floatingSurface
 import com.rex.rexy.ui.theme.floatingEdge
 import com.rex.rexy.ui.theme.isLight
@@ -41,12 +43,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -90,6 +99,7 @@ import androidx.compose.ui.unit.sp
 import com.rex.rexy.data.local.FavoritesStore
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.SongMemoryStore
 import com.rex.rexy.playback.PlaybackUiState
 import com.rex.rexy.playback.RexySleepTimer
 import com.rex.rexy.playback.RexyManualFade
@@ -99,6 +109,7 @@ import kotlinx.coroutines.flow.map
 import com.rex.rexy.ui.components.LocalSongArtwork
 import com.rex.rexy.ui.theme.RexyFontFamily
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -111,6 +122,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import kotlin.math.roundToInt
+
+private const val MEMORY_DROP_COOLDOWN_MS = 750L
 
 @Composable
 fun RexyPlayerHost(
@@ -137,16 +150,23 @@ fun RexyPlayerHost(
     onFadeHoldStart: (() -> Long?)? = null,
     onFadeHoldEnd: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier,
-    hideCompact: Boolean = false
+    hideCompact: Boolean = false,
+    onStartMemoryRadio: (() -> Unit)? = null,
+    onExitMemoryRadio: (() -> Unit)? = null
 ) {
+    val segment = state.memorySegment
+    val songPosition = remember(segment, playbackPosition) {
+        if (segment == null) playbackPosition else androidx.compose.runtime.derivedStateOf {
+            segment.songPosition(playbackPosition.value)
+        }
+    }
     val song = librarySong ?: state.song ?: return
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     var playlistSong by remember { mutableStateOf<LocalSong?>(null) }
     var informationSong by remember { mutableStateOf<LocalSong?>(null) }
-    var memoriesSong by remember { mutableStateOf<LocalSong?>(null) }
+    var memoriesRequest by remember { mutableStateOf<SongMemoriesRequest?>(null) }
     var showRexyConnect by remember { mutableStateOf(false) }
-    var momentSelection by remember { mutableStateOf<MomentSelection?>(null) }
     val artworkAccent = rememberArtworkAccent(song)
     val panelTintTarget = remember(colors.surface, colors.onSurfaceVariant, artworkAccent) {
         artworkPanelTint(colors.surface, colors.onSurfaceVariant, artworkAccent)
@@ -269,6 +289,63 @@ fun RexyPlayerHost(
     val queueProgressProvider = remember { { queueProgress } }
     val visiblePlayerDetail = 1f - queueProgress
 
+    val memoryFeedback = remember { SnackbarHostState() }
+    var memoryFeedbackJob by remember { mutableStateOf<Job?>(null) }
+    var savingMemoryDrop by remember { mutableStateOf(false) }
+    var lastDropSong by remember { mutableStateOf<LocalSong?>(null) }
+    var lastDropAt by remember { mutableStateOf(0L) }
+
+    fun showMemoryFeedback(message: String, noteRequest: SongMemoriesRequest? = null) {
+        memoryFeedbackJob?.cancel()
+        memoryFeedbackJob = scope.launch {
+            val result = memoryFeedback.showSnackbar(
+                message = message,
+                actionLabel = noteRequest?.let { "Add note" },
+                duration = if (noteRequest == null) SnackbarDuration.Short else SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) memoriesRequest = noteRequest
+        }
+    }
+
+    fun dropMemory() {
+        if (savingMemoryDrop || !canUseExpandedControls() || showLyrics) return
+        val capturedSong = song
+        if (SystemClock.elapsedRealtime() - lastDropAt < MEMORY_DROP_COOLDOWN_MS &&
+            lastDropSong?.let { it.uri == capturedSong.uri && it.stableKey == capturedSong.stableKey } == true
+        ) return
+
+        val capturedPosition = readLyricPosition(capturedSong)
+        if (capturedPosition == null) {
+            showMemoryFeedback("Playback position is unavailable. Try again in a moment.")
+            return
+        }
+
+        savingMemoryDrop = true
+        scope.launch {
+            try {
+                val local = SongMemoryStore.resolve(context, capturedSong)?.takeIf {
+                    capturedSong.persistentKey == null || it.stableKey == capturedSong.stableKey
+                }
+                if (local == null) {
+                    showMemoryFeedback("This song is unavailable in your library.")
+                } else {
+                    val entry = SongMemoryStore.add(context, local, "", capturedPosition)
+                    lastDropSong = capturedSong
+                    lastDropAt = SystemClock.elapsedRealtime()
+                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                    showMemoryFeedback("Moment saved", SongMemoriesRequest(local, savedMoment = entry))
+                }
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                Log.w("RexyMemories", "Could not save Memory Drop", failure)
+                showMemoryFeedback("Could not save moment. Try again.")
+            } finally {
+                savingMemoryDrop = false
+            }
+        }
+    }
+
     fun animateQueue(open: Boolean, velocity: Float = queueVelocity) {
         if (open && (showLyrics || isLyricsDragging || renderedLyrics > 0f)) animateLyrics(false)
         queueMotionJob?.cancel()
@@ -369,7 +446,7 @@ fun RexyPlayerHost(
         }
     }
 
-    var previewPositionMs by remember(song.uri) {
+    var previewPositionMs by remember(song.uri, segment?.memoryId) {
         mutableStateOf<Long?>(null)
     }
 
@@ -875,16 +952,16 @@ fun RexyPlayerHost(
                     RexyLyrics(
                         song = song,
                         panelTint = panelTint,
-                        playbackPosition = playbackPosition,
+                        playbackPosition = songPosition,
                         isOpen = showLyrics && expanded,
-                        durationMs = state.durationMs,
-                        onSeek = onSeek,
+                        memoryNote = segment?.note,
+                        durationMs = if (segment == null) state.durationMs else state.song?.durationMs ?: song.durationMs,
+                        onSeek = { onSeek(segment?.segmentPosition(it) ?: it) },
                         isPlaying = state.isPlaying,
                         onTogglePlayback = onTogglePlayback,
                         readPosition = { readLyricPosition(song) },
                         onSaveMoment = { selection ->
-                            momentSelection = selection
-                            memoriesSong = song
+                            memoriesRequest = SongMemoriesRequest(song, moment = selection)
                         },
                         modifier = Modifier
                             .offset(
@@ -1022,10 +1099,11 @@ fun RexyPlayerHost(
                     expansion
                 )
 
-                key(song.uri) {
+                key(song.uri, segment?.memoryId) {
                     RexySeekBar(
                         playbackPosition = playbackPosition,
                         durationMs = state.durationMs,
+                        sourceOffsetMs = segment?.startMs ?: 0L,
                         expansion = expansion * visiblePlayerDetail,
                         enabled = expandedControlsEnabled,
                         onSeek = onSeek,
@@ -1063,11 +1141,11 @@ fun RexyPlayerHost(
                         horizontalArrangement =
                             Arrangement.SpaceBetween
                     ) {
-                        ElapsedPlaybackTime(playbackPosition) { previewPositionMs }
+                        ElapsedPlaybackTime(songPosition) { previewPositionMs?.let { segment?.songPosition(it) ?: it } }
 
                         Text(
                             text = formatPlaybackTime(
-                                state.durationMs
+                                segment?.endMs ?: state.durationMs
                             ),
                             color = colors.onSurfaceVariant,
                             style =
@@ -1224,7 +1302,30 @@ fun RexyPlayerHost(
                             modifier = Modifier.size(20.dp).rotate(90f)
                         )
                     }
+                    TextButton(
+                        onClick = ::dropMemory,
+                        enabled = !savingMemoryDrop,
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface),
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .padding(top = topInset)
+                            .widthIn(max = (screenWidth - 128.dp).coerceAtLeast(48.dp))
+                    ) {
+                        Text("Memory Drop", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (segment != null) {
+                        val note = segment.note.takeIf { it.isNotBlank() }
+                        Text(
+                            text = "Memory Radio · ${state.currentIndex + 1} of ${state.queue.size}" +
+                                (note?.let { " · $it" } ?: ""),
+                            modifier = Modifier.offset(x = 28.dp, y = fullTitleTop + 50.dp)
+                                .width(screenWidth - 56.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     NowPlayingMenu(
+                        memoryRadioActive = segment != null,
+                        onMemoryRadio = if (segment == null) onStartMemoryRadio else onExitMemoryRadio,
                         librarySong = librarySong,
                         onAdd = { playlistSong = it },
                         onInformation = { informationSong = librarySong ?: song },
@@ -1235,8 +1336,7 @@ fun RexyPlayerHost(
                         panelTint = panelTint,
                         modifier = Modifier.align(Alignment.TopEnd).padding(top = topInset, end = headerButtonInset),
                         onOpenMemories = {
-                            momentSelection = null
-                            memoriesSong = song
+                            memoriesRequest = SongMemoriesRequest(song)
                         },
                         onRexyConnect = { showRexyConnect = true },
                         onSaveMoment = {
@@ -1244,8 +1344,7 @@ fun RexyPlayerHost(
                             if (position == null) {
                                 android.widget.Toast.makeText(context, "Playback position is unavailable.", android.widget.Toast.LENGTH_SHORT).show()
                             } else {
-                                momentSelection = MomentSelection(position)
-                                memoriesSong = song
+                                memoriesRequest = SongMemoriesRequest(song, moment = MomentSelection(position))
                             }
                         }
                     )
@@ -1285,6 +1384,14 @@ fun RexyPlayerHost(
                 }
             }
         }
+        if (expandedControlsEnabled && !showLyrics && lyricsProgress < 0.01f) {
+            // The snackbar needs its own accessibility pane outside the mini-player click target.
+            SnackbarHost(
+                hostState = memoryFeedback,
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(top = topInset + 48.dp, start = 16.dp, end = 16.dp)
+            )
+        }
         val timerButtonBounds = sleepTimerButtonBounds
         if (showSleepTimer && expanded && timerButtonBounds != null) {
             RexySleepTimerSheet(
@@ -1313,14 +1420,15 @@ fun RexyPlayerHost(
         SongInformationSheet(current ?: it, panelTint, editable = current != null, onTagsSaved = onTagsSaved) { informationSong = null }
     }
     if (showRexyConnect) RexyConnectSheet(panelTint) { showRexyConnect = false }
-    memoriesSong?.let { selectedSong ->
-        SongMemoriesSheet(
-            song = selectedSong,
-            initialMoment = momentSelection,
-            panelTint = panelTint,
-            onDismiss = { memoriesSong = null },
-            onRelive = onReliveMoment
-        )
+    memoriesRequest?.let { request ->
+        key(request) {
+            SongMemoriesSheet(
+                request = request,
+                panelTint = panelTint,
+                onDismiss = { memoriesRequest = null },
+                onRelive = onReliveMoment
+            )
+        }
     }
 
 }

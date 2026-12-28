@@ -101,7 +101,7 @@ internal class PlaybackQueueSnapshot(val timeline: Timeline) {
             for (i in 0 until timeline.windowCount) {
                 val item = timeline.getWindow(i, window).mediaItem
                 val uri = item.localConfiguration?.uri
-                if (uri == null || item.mediaId.toLongOrNull() == null) {
+                if (item.isMemorySegment || uri == null || item.mediaId.toLongOrNull() == null) {
                     Log.w("RexyPlaybackStore", "Queue contains an unsupported item")
                     return@measure null
                 }
@@ -206,19 +206,20 @@ internal object PlaybackPersistence {
 
     fun save(context: Context, snapshot: SavedPlayback) = enqueueSave(context) { snapshot }
 
-    fun save(context: Context, queue: PlaybackQueueSnapshot, index: Int, positionMs: Long) =
-        enqueueSave(context) {
+    fun save(context: Context, queue: PlaybackQueueSnapshot, index: Int, positionMs: Long,
+             onSaved: ((Boolean) -> Unit)? = null) =
+        enqueueSave(context, onSaved) {
             val entries = queue.entries ?: return@enqueueSave null
             if (entries.isEmpty()) SavedPlayback.Empty else SavedPlayback(entries, index, positionMs)
         }
 
-    private fun enqueueSave(context: Context, materialize: () -> SavedPlayback?) {
+    private fun enqueueSave(context: Context, onSaved: ((Boolean) -> Unit)? = null, materialize: () -> SavedPlayback?) {
         val app = context.applicationContext
         worker.execute {
             try {
-                val snapshot = materialize() ?: return@execute
+                val snapshot = materialize() ?: run { onSaved?.invoke(false); return@execute }
                 val previous = committed
-                if (previous == snapshot) return@execute
+                if (previous == snapshot) { onSaved?.invoke(true); return@execute }
 
                 val db = RexyDatabase.create(app)
                 val dao = db.playback()
@@ -253,7 +254,9 @@ internal object PlaybackPersistence {
                     })
                 }
                 committed = snapshot
+                onSaved?.invoke(true)
             } catch (e: Exception) {
+                onSaved?.invoke(false)
                 Log.e(TAG, "Unable to save playback", e)
             }
         }

@@ -40,6 +40,14 @@ internal class ListeningCommandPlayer(player: Player, private val tracker: PlayE
             super.setMediaItems(mediaItems, startIndex, startPositionMs)
         }
 
+    override fun setRepeatMode(repeatMode: Int) {
+        if (currentMediaItem?.isMemorySegment != true) super.setRepeatMode(repeatMode)
+    }
+
+    override fun setShuffleModeEnabled(enabled: Boolean) {
+        if (currentMediaItem?.isMemorySegment != true) super.setShuffleModeEnabled(enabled)
+    }
+
     override fun seekToNext() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToNext() }
     override fun seekToNextMediaItem() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToNextMediaItem() }
     override fun seekToPrevious() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToPrevious() }
@@ -202,7 +210,7 @@ internal class PlayEventTracker(
     }
 
     private fun MediaItem.listeningSong(): ListeningSong? {
-        if (mediaId.toLongOrNull() == null) return null
+        if (isMemorySegment || mediaId.toLongOrNull() == null) return null
         val title = mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Unknown title"
         val artist = mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() } ?: "Unknown artist"
         val album = mediaMetadata.albumTitle?.toString()?.takeIf { it.isNotBlank() } ?: "Unknown album"

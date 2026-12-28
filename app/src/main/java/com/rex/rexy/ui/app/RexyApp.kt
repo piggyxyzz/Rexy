@@ -50,6 +50,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -95,6 +96,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.feature.discover.DiscoverScreen
+import com.rex.rexy.feature.discover.MemoryRadioSection
+import com.rex.rexy.feature.discover.rememberMemoryRadioContent
+import com.rex.rexy.feature.discover.MemoryCollectionKind
 import com.rex.rexy.feature.home.HomeScreen
 import com.rex.rexy.feature.home.rememberHomeShortcuts
 import com.rex.rexy.feature.home.rememberHomeMixes
@@ -404,6 +408,16 @@ fun RexyApp(
     }
 
     var showMostPlayed by rememberSaveable { mutableStateOf(false) }
+    val discoverVisible = !onboardingActive && selectedTab == RexyTab.Discover && !showMostPlayed
+    var discoverVisited by remember { mutableStateOf(false) }
+    LaunchedEffect(discoverVisible) {
+        if (discoverVisible) discoverVisited = true
+    }
+    val memoryRadioContent = rememberMemoryRadioContent(
+        enabled = musicPermissionGranted && (discoverVisible || discoverVisited),
+        visible = discoverVisible,
+        lifecycle = libraryLifecycle
+    )
     var showRecentlyAdded by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable {
         mutableStateOf(false)
@@ -554,7 +568,7 @@ fun RexyApp(
                             entryRoute = homeShortcutEntry,
                             overviewContent = {
                                 val playRecentlyAdded: (LocalSong, List<LocalSong>) -> Unit = { song, queue ->
-                                    if (song.uri != playbackState.song?.uri || !playbackState.isPlaying) {
+                                    if (playbackState.memorySegment != null || song.uri != playbackState.song?.uri || !playbackState.isPlaying) {
                                         playbackController.playOrPause(song, queue)
                                     }
                                 }
@@ -654,14 +668,12 @@ fun RexyApp(
                         val discoverPicks = rankings?.picks
                         val mostPlayed = if (musicPermissionGranted) rankings?.mostPlayed.orEmpty() else emptyList()
                         val playRankedSong: (LocalSong) -> Unit = { song ->
-                            if (song.uri != playbackState.song?.uri || !playbackState.isPlaying) {
+                            if (playbackState.memorySegment != null || song.uri != playbackState.song?.uri || !playbackState.isPlaying) {
                                 playbackController.playOrPause(song, mostPlayed)
                             }
                         }
-                        val savedScroll = rememberScrollState()
-                        val scrollState = if (musicPermissionGranted && rankings != null) {
-                            savedScroll
-                        } else rememberScrollState()
+                        val scrollState = rememberScrollState()
+                        val memoryRadioScroll = rememberLazyListState()
                         AnimatedContent(
                             targetState = showMostPlayed,
                             modifier = Modifier.fillMaxSize(),
@@ -694,7 +706,22 @@ fun RexyApp(
                                     onMostPlayedSongSelected = playRankedSong,
                                     scrollState = scrollState,
                                     statisticsLoading = rankings?.loading ?: true,
-                                    statisticsUnavailable = rankings?.unavailable == true
+                                    statisticsUnavailable = rankings?.unavailable == true,
+                                    memoryRadio = {
+                                        MemoryRadioSection(
+                                            content = memoryRadioContent.value,
+                                            railState = memoryRadioScroll,
+                                            activeCollectionId = playbackState.collectionId,
+                                            isPlaying = playbackState.isPlaying,
+                                            onCollectionSelected = { collection ->
+                                                playbackController.toggleMemoryCollection(
+                                                    collection.id,
+                                                    collection.memoryIds,
+                                                    shuffle = collection.kind == MemoryCollectionKind.Shuffle
+                                                )
+                                            }
+                                        )
+                                    }
                                 )
                             }
                         }
@@ -795,8 +822,10 @@ fun RexyApp(
                 onFadePlayback = playbackController::togglePlaybackWithFade,
                 onFadeHoldStart = playbackController::startPlaybackFadeHold,
                 onFadeHoldEnd = playbackController::releasePlaybackFadeHold,
-                onSeek = playbackController::seekTo,
+                onSeek = { playbackController.seekTo(it, displayedPlayerState.memorySegment?.memoryId) },
                 onReliveMoment = playbackController::reliveMoment,
+                onStartMemoryRadio = playbackController::startMemoryRadio,
+                onExitMemoryRadio = playbackController::exitMemoryRadio,
                 readLyricPosition = playbackController::lyricPosition,
                 onSkipPrevious = playbackController::skipPrevious,
                 onSkipNext = playbackController::skipNext,

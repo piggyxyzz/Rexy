@@ -51,7 +51,8 @@ fun RexySeekBar(
     onSeek: (Long) -> Unit,
     onScrubPreview: (Long?) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    sourceOffsetMs: Long = 0L
 ) {
     val colors = MaterialTheme.colorScheme
     val progress = playbackProgress(playbackPosition.value, durationMs)
@@ -129,12 +130,12 @@ fun RexySeekBar(
             .semantics {
                 contentDescription = "Playback position"
                 progressBarRangeInfo = ProgressBarRangeInfo(
-                    (previewPositionMs ?: playbackPosition.value).coerceIn(0L, durationMs).toFloat(),
-                    0f..durationMs.toFloat()
+                    (sourceOffsetMs + (previewPositionMs ?: playbackPosition.value).coerceIn(0L, durationMs)).toFloat(),
+                    sourceOffsetMs.toFloat()..(sourceOffsetMs + durationMs).toFloat()
                 )
                 setProgress { target ->
                     if (!target.isFinite()) false else {
-                        commitSeek(target.roundToLong())
+                        commitSeek(target.roundToLong() - sourceOffsetMs)
                         true
                     }
                 }

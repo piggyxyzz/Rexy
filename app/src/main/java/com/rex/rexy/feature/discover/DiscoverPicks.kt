@@ -66,17 +66,17 @@ internal fun observeDiscoverPicks(
     })
 }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
-internal enum class DaySlot(val greeting: String, val mixName: String) {
-    Morning("Good morning", "Morning mix"),
-    Afternoon("Good afternoon", "Afternoon mix"),
-    Evening("Good evening", "Evening mix"),
-    Night("Still up?", "Late night mix")
+internal enum class DaySlot(val startHour: Int, val greeting: String, val mixName: String) {
+    Morning(5, "Good morning", "Morning mix"),
+    Afternoon(12, "Good afternoon", "Afternoon mix"),
+    Evening(17, "Good evening", "Evening mix"),
+    Night(22, "Still up?", "Late night mix")
 }
 
 internal fun slotFor(hour: Int): DaySlot = when (hour) {
-    in 5..11 -> DaySlot.Morning
-    in 12..16 -> DaySlot.Afternoon
-    in 17..21 -> DaySlot.Evening
+    in DaySlot.Morning.startHour until DaySlot.Afternoon.startHour -> DaySlot.Morning
+    in DaySlot.Afternoon.startHour until DaySlot.Evening.startHour -> DaySlot.Afternoon
+    in DaySlot.Evening.startHour until DaySlot.Night.startHour -> DaySlot.Evening
     else -> DaySlot.Night
 }
 

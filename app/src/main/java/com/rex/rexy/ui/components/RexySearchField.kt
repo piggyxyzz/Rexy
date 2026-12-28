@@ -1,8 +1,6 @@
 package com.rex.rexy.ui.components
 
-import com.rex.rexy.ui.theme.focusEdge
-import com.rex.rexy.ui.theme.isLight
-import com.rex.rexy.ui.theme.recessedSurface
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -13,13 +11,18 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -35,9 +38,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -45,9 +55,59 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.R
 import com.rex.rexy.ui.theme.RexyIndication
+import com.rex.rexy.ui.theme.focusEdge
+import com.rex.rexy.ui.theme.isLight
+import com.rex.rexy.ui.theme.recessedSurface
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun rememberRexySearchInteractions(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    active: Boolean = true
+): RexySearchInteractions {
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val search = remember(focusManager, keyboard) {
+        RexySearchInteractions {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+    }
+    // Let the system dismiss the IME before clearing the query or leaving the page.
+    BackHandler(enabled = active && query.isNotEmpty() && !WindowInsets.isImeVisible) {
+        search.dismiss()
+        onQueryChange("")
+    }
+    return search
+}
+
+internal class RexySearchInteractions(val dismiss: () -> Unit) {
+    private var fieldBounds = Rect.Zero
+    private var pageOrigin = Offset.Zero
+
+    val fieldModifier = Modifier.onGloballyPositioned { fieldBounds = it.boundsInRoot() }
+    val pageModifier = Modifier.onGloballyPositioned { pageOrigin = it.positionInRoot() }
+        .pointerInput(this) {
+            // Observe taps without taking clicks or scroll gestures from the page.
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+                if (fieldBounds.contains(pageOrigin + down.position)) return@awaitEachGesture
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Final)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (event.changes.size > 1 ||
+                        (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                    ) break
+                    if (!change.pressed) dismiss()
+                } while (change.pressed)
+            }
+        }
+}
 
 @Composable
 internal fun RexySearchField(
@@ -80,7 +140,7 @@ internal fun RexySearchField(
                 )
                 .indication(interaction, RexyIndication),
             interactionSource = interaction,
-            placeholder = { Text(placeholder) },
+            placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(painterResource(R.drawable.baseline_search_24), contentDescription = null) },
             trailingIcon = if (query.isNotEmpty()) {
                 {

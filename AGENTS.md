@@ -47,7 +47,12 @@ The shared components live in `app/src/main/java/com/rex/rexy/feature/settings/`
 
 - Use `RexyCollapsingPage` in `app/src/main/java/com/rex/rexy/ui/navigation/RexyCollapsingPage.kt` for scrollable detail pages that need a large title and pinned back control. Supply the navigation icon, use the provided content padding for the scrolling body, and let the scaffold own the system bar insets and collapse behavior. Settings pages should supply `SettingsBackButton`. Pass the body scroll offset so the shared top protection can follow the scrolling content.
 - Use `RexyFloatingPage` in `app/src/main/java/com/rex/rexy/ui/navigation/RexyTopProtection.kt` for stationary controls over an edge-to-edge scrolling page. Supply header controls and a scroll offset provider, and give the content initial clearance for the header.
-- Use `RexySearchField` in `app/src/main/java/com/rex/rexy/ui/components/RexySearchField.kt` for the search field shared by Search and Downloaded Lyrics. The caller owns the query, matching and IME action.
+- Use `RexySearchField` in `app/src/main/java/com/rex/rexy/ui/components/RexySearchField.kt` for the search field shared by Search and Downloaded Lyrics. The caller owns the query, matching and IME action. For full-page search, use `rememberRexySearchInteractions` in the same file with the page and field modifiers, and enable `showCancel` to match Search.
+
+## Confirmation dialogs
+
+- Use `RexyConfirmationDialog` in `app/src/main/java/com/rex/rexy/ui/components/RexyDialog.kt` for centered confirmations. Specify whether the action is destructive and perform it only in `onConfirm`. Pass the player’s panel tint when available.
+- Use `RexyDialog` and `RexyDialogAction` in the same file for centered dialogs with custom controls such as lyrics timing. Keep menus, pickers and bottom sheets in their existing roles.
 
 ## Atmospheric Home cards
 

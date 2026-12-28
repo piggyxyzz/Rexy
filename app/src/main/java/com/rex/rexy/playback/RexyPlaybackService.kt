@@ -30,6 +30,12 @@ import com.rex.rexy.data.local.ListeningStart
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.PlayEventStore
 import com.rex.rexy.data.local.hasMusicReadPermission
+import androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -37,6 +43,8 @@ class RexyPlaybackService : MediaSessionService() {
     internal companion object {
         // The app and service share the main application looper. Sources are built
         // independently before handing them to the live player here.
+        var instance: RexyPlaybackService? = null
+            private set
         private var localPlayer: ExoPlayer? = null
         // Accessed only on the player application looper after a local MediaController binds.
         var connectPlayer: Player? = null
@@ -51,6 +59,126 @@ class RexyPlaybackService : MediaSessionService() {
             player.play()
             return true
         }
+    }
+
+    private data class NormalQueue(
+        val items: List<MediaItem>,
+        val index: Int,
+        val position: Long,
+        val repeat: Int,
+        val shuffle: Boolean,
+        val shuffleOrder: IntArray?
+    )
+
+    private var queueRevision = 0L
+    private var normalQueue: NormalQueue? = null
+    private val transportPreferences by lazy { getSharedPreferences("normal_transport", MODE_PRIVATE) }
+
+    private var memoryRequest = 0L
+    private var memoryNotes = emptyMap<String, String>()
+
+    internal fun memoryNote(memoryId: String): String = memoryNotes[memoryId].orEmpty()
+
+    internal suspend fun startMemoryRadio(
+        collectionId: String = DEFAULT_MEMORY_RADIO_ID,
+        orderedMemoryIds: List<String>? = null
+    ) {
+        val player = checkNotNull(localPlayer)
+        val request = ++memoryRequest
+        val revision = queueRevision
+        val original = normalQueue
+        val moments = MemoryRadioCatalog.get(applicationContext).forPlayback(orderedMemoryIds)
+        require(moments.isNotEmpty()) { "No playable saved moments." }
+        val sources = memoryRadioSources(applicationContext, collectionId, moments)
+        val notes = withContext(Dispatchers.Default) {
+            moments.associate { it.segment.memoryId to it.segment.note }
+        }
+
+        fun checkRequest() {
+            check(!destroyed && !restoration.pending && request == memoryRequest && normalQueue === original &&
+                (original != null || revision == queueRevision)) { "The queue changed. Try again." }
+        }
+
+        checkRequest()
+        if (original == null) {
+            val queue = preserveNormalQueue(player)
+            currentCoroutineContext().ensureActive()
+            checkRequest()
+            check(player.currentMediaItemIndex == queue.index && player.repeatMode == queue.repeat &&
+                player.shuffleModeEnabled == queue.shuffle) { "The queue changed. Try again." }
+            normalQueue = queue
+        }
+
+        memoryNotes = notes
+        applyingRestore = true
+        try {
+            player.repeatMode = Player.REPEAT_MODE_OFF
+            player.shuffleModeEnabled = false
+            QueueStartupProfile.measure("memory_apply_timeline", sources.size) {
+                player.setMediaSources(sources)
+            }
+            player.prepare()
+            player.play()
+        } catch (failure: RuntimeException) {
+            exitMemoryRadio()
+            throw failure
+        } finally {
+            applyingRestore = false
+        }
+    }
+
+    private suspend fun preserveNormalQueue(player: ExoPlayer): NormalQueue {
+        val timeline = player.currentTimeline
+        val index = player.currentMediaItemIndex
+        val position = player.currentPosition
+        val repeat = player.repeatMode
+        val shuffle = player.shuffleModeEnabled
+        val saved = CompletableDeferred<Boolean>()
+        PlaybackPersistence.save(this, PlaybackQueueSnapshot(timeline), index, position) { saved.complete(it) }
+        val queue = withContext(Dispatchers.Default) {
+            val window = Timeline.Window()
+            val items = List(timeline.windowCount) { timeline.getWindow(it, window).mediaItem }
+            var next = timeline.getFirstWindowIndex(true)
+            val order = if (shuffle && items.size > 1) IntArray(items.size) {
+                val current = next
+                next = timeline.getNextWindowIndex(current, Player.REPEAT_MODE_OFF, true)
+                current
+            } else null
+            NormalQueue(items, index, position, repeat, shuffle, order)
+        }
+        check(saved.await()) { "Could not preserve the current queue." }
+        return queue
+    }
+
+    internal fun exitMemoryRadio() {
+        memoryRequest++
+        val queue = normalQueue ?: return
+        val player = localPlayer ?: return
+        applyingRestore = true
+        try {
+            player.pause()
+            if (queue.items.isEmpty()) {
+                player.clearMediaItems()
+                player.stop()
+            } else {
+                player.setMediaItems(queue.items, queue.index, queue.position)
+            }
+            queue.shuffleOrder?.let { player.setShuffleOrder(DefaultShuffleOrder(it, System.nanoTime())) }
+            restoreNormalModes(player)
+            if (queue.items.isNotEmpty()) player.prepare()
+            captureQueue(player)
+        } finally {
+            applyingRestore = false
+        }
+        savePosition(player)
+    }
+
+    private fun restoreNormalModes(player: Player) {
+        val queue = normalQueue ?: return
+        normalQueue = null
+        memoryNotes = emptyMap()
+        player.repeatMode = queue.repeat
+        player.shuffleModeEnabled = queue.shuffle
     }
 
     private var mediaSession: MediaSession? = null
@@ -101,9 +229,9 @@ class RexyPlaybackService : MediaSessionService() {
                 if (destroyed || player.playerError !== error ||
                     player.currentMediaItemIndex != failedIndex || player.currentMediaItem != failedItem
                 ) return@post
-                if (error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND &&
-                    player.mediaItemCount > 1
-                ) {
+                val skipFailure = if (failedItem.isMemorySegment) failedIndex < player.mediaItemCount - 1
+                    else error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND && player.mediaItemCount > 1
+                if (skipFailure) {
                     player.removeMediaItem(failedIndex)
                     player.seekToDefaultPosition(failedIndex.coerceAtMost(player.mediaItemCount - 1))
                     player.prepare()
@@ -113,8 +241,13 @@ class RexyPlaybackService : MediaSessionService() {
             }
         }
 
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) queueRevision++
+        }
+
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                queueRevision++
                 playlistChanged = true
             }
         }
@@ -125,6 +258,20 @@ class RexyPlaybackService : MediaSessionService() {
                     player.mediaItemCount != queueSnapshot?.timeline?.windowCount)
             playlistChanged = false
             if (applyingRestore || destroyed) return
+
+            if (player.currentMediaItem?.isMemorySegment == true) {
+                if (player.playbackState == Player.STATE_ENDED && player.playWhenReady) player.pause()
+                return
+            }
+            if (normalQueue != null && player.mediaItemCount == 0) {
+                exitMemoryRadio()
+                return
+            }
+            if (normalQueue != null) restoreNormalModes(player)
+            if (events.contains(Player.EVENT_REPEAT_MODE_CHANGED) || events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
+                transportPreferences.edit().putInt("repeat", player.repeatMode)
+                    .putBoolean("shuffle", player.shuffleModeEnabled).apply()
+            }
 
             // A user's new queue takes precedence over a pending cold restore.
             if (restoration.pending) {
@@ -156,7 +303,7 @@ class RexyPlaybackService : MediaSessionService() {
     }
 
     private fun savePosition(player: Player) {
-        if (restoration.pending || applyingRestore) return
+        if (normalQueue != null || player.currentMediaItem?.isMemorySegment == true || restoration.pending || applyingRestore) return
         val queue = queueSnapshot ?: return
         val timeline = queue.timeline
         // Never pair the old queue with a new player's position.
@@ -285,6 +432,7 @@ class RexyPlaybackService : MediaSessionService() {
         override fun onEvents(player: Player, events: Player.Events) {
             if (!player.isPlaying) return
             val item = player.currentMediaItem ?: return
+            if (item.isMemorySegment) return
             val id = item.mediaId.toLongOrNull() ?: return
             val uri = item.localConfiguration?.uri ?: return
             val key = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY)
@@ -311,17 +459,11 @@ class RexyPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                true
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .build()
+        val player = createPlaybackPlayer(this)
 
+        instance = this
+        player.repeatMode = transportPreferences.getInt("repeat", Player.REPEAT_MODE_OFF)
+        player.shuffleModeEnabled = transportPreferences.getBoolean("shuffle", false)
         player.addAnalyticsListener(EventLogger())
         // Keep the CPU available during active screen-off playback.
         player.setWakeMode(C.WAKE_MODE_LOCAL)
@@ -355,6 +497,7 @@ class RexyPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         destroyed = true
+        if (instance === this) instance = null
         stopObservingRestore()
         saveHandler.removeCallbacksAndMessages(null)
         mediaSession?.run {
@@ -386,3 +529,16 @@ class RexyPlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 }
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun createPlaybackPlayer(context: android.content.Context): ExoPlayer =
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .build()
