@@ -25,7 +25,6 @@ import java.io.InputStream
 import java.nio.charset.CodingErrorAction
 import java.util.Locale
 import java.util.concurrent.Callable
-import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
 /** Reads current and legacy interchange formats. Inspection only writes disposable staging files. */
@@ -367,9 +366,8 @@ object RexyBackupRestorer {
     }
 
     private fun readEvent(row: Map<String, Any?>, version: Long, editedKeys: Set<String>): PlayEvent {
-        val sessionId = if (version >= 7 && "sessionId" in row) row.str("sessionId", 36, false).also {
-            require(UUID.fromString(it).toString() == it) { "Invalid listening session identity." }
-        } else null
+        // Session IDs are opaque database keys. Older writers can supply non-UUID values.
+        val sessionId = if (version >= 7 && "sessionId" in row) row.str("sessionId", 128, false) else null
         // The captured identity can outlive the file and its current tags.
         val s = row.song(editedKeys, historicalSession = sessionId != null)
         val started = row.num("startedAtMs", max = MAX_TIME)

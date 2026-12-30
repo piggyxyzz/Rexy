@@ -75,7 +75,7 @@ class LargeListeningHistoryTest {
     fun invalidGeneratedBackupPreservesDestination() = runBlocking<Unit>(Dispatchers.IO) {
         check(app.packageName == "com.rex.rexy.instrumented")
         val db = RexyDatabase.create(app)
-        val id = db.playEvents().insert(event(now).copy(sessionId = "invalid-fixture-session"))
+        val id = db.playEvents().insert(event(now).copy(sessionId = "   "))
         val file = File.createTempFile("phase5-existing-", ".rexybackup", app.cacheDir)
         try {
             file.writeText("existing destination")

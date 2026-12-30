@@ -103,6 +103,69 @@ class ListeningBackupTest {
     }
 
     @Test
+    fun failedLegacyPassRollsBackSessionUpgradeAndInsert() {
+        val db = Room.inMemoryDatabaseBuilder(app, RexyDatabase::class.java).build()
+        try {
+            val dao = db.playEvents()
+            val original = event.copy(id = dao.insert(event))
+            var pass = 0
+            val failure = IllegalStateException("Interrupted backup read")
+            val result = runCatching {
+                db.runInTransaction(java.util.concurrent.Callable {
+                    mergeListeningEvents(db, hasLegacy = true) { consume ->
+                        if (++pass == 2) {
+                            assertTrue(dao.containsSession("ride7"))
+                            assertTrue(dao.containsSession("ride8"))
+                            throw failure
+                        }
+                        consume(event.copy(sessionId = "ride7"))
+                        consume(event.copy(sessionId = "ride8"))
+                        consume(event)
+                    }
+                })
+            }
+            assertEquals(failure, result.exceptionOrNull())
+            assertEquals(listOf(original), dao.readAllForBackup())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun localNonUuidSessionSurvivesSafetyBackupAndRepeatedImport() = runBlocking<Unit>(Dispatchers.IO) {
+        check(app.packageName == "com.rex.rexy.instrumented")
+        val db = RexyDatabase.create(app)
+        val dao = db.playEvents()
+        val local = event.copy(sessionId = "ride7", behavior = ListeningBehavior(
+            ListeningDepth.SUBSTANTIAL, 25_000, 42_000, ListeningStart.MANUAL_REPLAY,
+            ListeningEnd.MANUAL_SKIP, 2, 46_000
+        ))
+        val file = File.createTempFile("session-", ".rexybackup", app.cacheDir)
+        val uri = Uri.fromFile(file)
+        fun removeFixture() = db.openHelper.writableDatabase.execSQL(
+            "DELETE FROM play_events WHERE sessionId = ? AND songKey = ?", arrayOf("ride7", key)
+        )
+        check(!dao.containsSession("ride7"))
+        try {
+            RexyBackupExporter.export(app, uri)
+            dao.insert(local)
+            RexyBackupRestorer.inspect(app, uri).use { preview ->
+                RexyBackupRestorer.restore(app, preview)
+            }
+            RexyBackupExporter.export(app, uri)
+            removeFixture()
+            RexyBackupRestorer.inspect(app, uri).use { preview ->
+                assertEquals(local, preview.readEvents().single { it.sessionId == "ride7" })
+                repeat(2) { RexyBackupRestorer.restore(app, preview) }
+            }
+            assertEquals(local, dao.findSessions(listOf("ride7")).single().copy(id = 0L))
+        } finally {
+            removeFixture()
+            file.delete()
+        }
+    }
+
+    @Test
     fun fullBackupDrainsFinalEventsAndBothVersionsRead() = runBlocking<Unit>(Dispatchers.IO) {
         val sessionId = UUID.randomUUID().toString()
         val song = ListeningSong(event.songKey, event.title, event.artist, event.album, event.durationMs)
