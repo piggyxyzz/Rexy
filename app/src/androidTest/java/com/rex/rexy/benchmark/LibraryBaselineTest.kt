@@ -84,6 +84,20 @@ class LibraryBaselineTest {
         sample("title_sort") { check(songs.sortedForLibrary(LibrarySort.Title).size == songs.size) }
     }
 
+    @Test fun savedTagsRefreshTheIndexWithoutMutatingThePreviousLibrary() {
+        val (first, second) = baselineSongs(2)
+        val original = first.copy(mediaPath = "/fixtures/original.mp3")
+        val library = IndexedLibrary(listOf(original, second))
+        val edited = original.copy(title = "Edited", uri = Uri.parse("file:///fixtures/reindexed.mp3"))
+        val refreshed = library.withSavedTags(edited)
+        check(refreshed[0] === edited && refreshed[1] === second)
+        check(refreshed.songsByUri() === refreshed.byUri)
+        check(refreshed.byUri[edited.uri] === edited && original.uri !in refreshed.byUri)
+        check(library.byUri[original.uri] === original)
+        check(refreshed.withSavedTags(edited) === refreshed)
+        check(refreshed.withSavedTags(second.copy(title = "No path")) === refreshed)
+    }
+
     @Test fun libraryUriLookup() {
         for (count in requestedBaselineSizes()) {
             val songs = baselineSongs(count)

@@ -55,6 +55,8 @@ The literal query already has normalized word boundaries. String search avoids r
 
 ## Targeted player experiments
 
+The [second pass on Merlin](second-pass-performance.md) adds isolated device-clock transitions, rapid query edits and accepted Media3 reorders through UI reconciliation.
+
 ### Queue and shared library index
 
 PlayerWorkBaselineTest opens 50,000 entries ten rows from the end. The first change moved library matching off the UI thread, resolved metadata only for composed rows, used entry IDs directly and represented a preview as two indices. Only legacy tracks without IDs require occurrence counting. The preview alternates cancelled drags and rejected releases. LargeQueueStartupTest separately selects entry 997 of 1,000, moves it, checks persistence and supersedes playback.

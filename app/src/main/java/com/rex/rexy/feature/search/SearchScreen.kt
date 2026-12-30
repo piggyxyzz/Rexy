@@ -133,7 +133,8 @@ internal class SearchSession {
     var index: SearchIndex? = null
 }
 
-private data class SearchContentState(
+// AnimatedContent keys its bookkeeping by target. Avoid hashing every matching song per frame.
+private class SearchContentState(
     val page: String,
     val term: String,
     val matches: List<LocalSong>,
@@ -331,6 +332,7 @@ internal fun SearchScreen(
         }
     }
 
+    val resultsScroll = key(term.isEmpty()) { rememberLazyListState() }
     val cachedMatches = session.matches?.takeIf { term.isNotEmpty() }
     val currentMatches = cachedMatches?.takeIf { it.term == term && it.library == songs }
     LaunchedEffect(songs, term, active, permissionGranted) {
@@ -353,6 +355,7 @@ internal fun SearchScreen(
             index to index.match(term) { ensureActive() }
         }
         session.index = index
+        if (cachedMatches != null && cachedMatches.term != term) resultsScroll.requestScrollToItem(0)
         session.matches = matches
     }
 
@@ -368,7 +371,6 @@ internal fun SearchScreen(
 
     // Defer the command until results can confirm that no library item matches.
     val browseScroll = rememberScrollState()
-    val resultsScroll = key(term) { rememberLazyListState() }
     val showDeveloperNote = developerNoteRequested && term == DEVELOPER_COMMAND &&
         currentMatches?.isEmpty == true
     LaunchedEffect(developerNoteRequested, currentMatches, term) {
@@ -437,6 +439,10 @@ internal fun SearchScreen(
 
         Spacer(Modifier.height(20.dp))
 
+        // Keep the same list mounted between keystrokes. Old metadata is inert until matching finishes.
+        val visibleMatches = currentMatches ?: cachedMatches?.takeIf {
+            it.library === songs && !it.isEmpty && active && permissionGranted && !isLoading && !hasError
+        }
         val waitingForLyricsOnly = currentMatches?.isEmpty == true && lyricsPending
         val page = when {
             showDeveloperNote -> "developerNote"
@@ -445,20 +451,20 @@ internal fun SearchScreen(
             hasError -> "error"
             songs.isEmpty() -> "empty"
             term.isEmpty() || (cachedMatches == null && browse != null) -> "browse"
-            currentMatches == null -> "pending"
+            visibleMatches == null -> "pending"
             waitingForLyricsOnly -> "pending"
             lyricsResults?.matches?.isNotEmpty() == true -> "results"
-            currentMatches.isEmpty -> "noResults"
+            visibleMatches.isEmpty -> "noResults"
             else -> "results"
         }
 
+        val visibleTerm = visibleMatches?.term ?: term
         AnimatedContent(
-            targetState = SearchContentState(
-                page = page,
-                term = term,
-                matches = currentMatches?.songs.orEmpty(),
-                artistMatches = currentMatches?.artists.orEmpty()
-            ),
+            targetState = remember(page, visibleTerm, visibleMatches) {
+                SearchContentState(
+                    page, visibleTerm, visibleMatches?.songs.orEmpty(), visibleMatches?.artists.orEmpty()
+                )
+            },
             contentKey = { if (it.page == "pending") "results" else it.page },
             modifier = Modifier.weight(1f).fillMaxWidth(),
             transitionSpec = {
@@ -618,6 +624,7 @@ internal fun SearchScreen(
                                         ArtistBubble(
                                             artist = artist,
                                             showCount = true,
+                                            enabled = active && displayed.term == latestQuery && currentMatches != null,
                                             onClick = {
                                                 if (!latestActive || latestQuery != displayed.term) return@ArtistBubble
                                                 search.dismiss()
@@ -1014,12 +1021,13 @@ private fun ArtistBubble(
     artist: ArtistEntry,
     showCount: Boolean = false,
     showPortrait: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .width(84.dp)
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {

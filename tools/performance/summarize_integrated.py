@@ -12,17 +12,25 @@ def percentile(values, fraction):
     return sorted(values)[math.ceil(len(values) * fraction) - 1] / 1e6
 
 
-def summarize(path):
+def read_samples(path):
     if path.suffix == ".gz":
         with gzip.open(path, "rt") as samples:
-            text = samples.read()
-    else:
-        text = path.read_text()
+            return samples.read()
+    return path.read_text()
+
+
+def summarize(paths, pool_warm=False):
+    text = "\n".join(map(read_samples, paths))
     frames = defaultdict(list)
     for count, stage, batch in re.findall(r"integrated_frames count=(\d+) stage=(\w+) ns=([\d,;-]+)", text):
-        frames[count, stage].extend(tuple(map(int, frame.split(","))) for frame in batch.split(";"))
+        if pool_warm and not stage.startswith("warm_"):
+            continue
+        rows = [tuple(map(int, frame.split(","))) for frame in batch.split(";")]
+        frames[count, stage].extend(rows)
+        if pool_warm:
+            frames[count, "all warm"].extend(rows)
 
-    print(f"\n{path}")
+    print("\n" + ", ".join(map(str, paths)))
     timeouts = re.findall(r"integrated_(?:tab_retry|first_tap_timeout) count=\d+ control=([^\n]+)", text)
     print(f"First taps without a destination within 1500 ms: {len(timeouts)} ({', '.join(timeouts) or 'none'})")
     print("| Tracks | Stage | Frames | p50 ms | p90 ms | p95 ms | p99 ms | Missed / with deadline | GPU p95 ms | Layout p95 ms | Draw p95 ms | >1/60 s | >50 ms |")
@@ -48,8 +56,14 @@ def summarize(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("samples", nargs="+", type=Path)
-    for path in parser.parse_args().samples:
-        summarize(path)
+    parser.add_argument("--pool-warm", action="store_true",
+                        help="Pool warm frames across comparable runs by stage and track count")
+    args = parser.parse_args()
+    if args.pool_warm:
+        summarize(args.samples, pool_warm=True)
+    else:
+        for path in args.samples:
+            summarize([path])
 
 
 if __name__ == "__main__":

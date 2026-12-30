@@ -29,6 +29,29 @@ import java.util.concurrent.atomic.AtomicBoolean
 class SearchHistoryAnimationTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun matchingEditsKeepTheListMountedAndResetItsPosition() {
+        val songs = List(100) { LocalSong(it.toLong(), "Fixture $it", "Artist", 1000,
+            Uri.parse("file:///search/$it.mp3")) }
+        val query = mutableStateOf("Fix")
+        val session = SearchSession()
+        compose.setContent {
+            RexyTheme(darkTheme = false) {
+                SearchScreen(songs, true, false, false, {}, query.value, { query.value = it },
+                    { _, _ -> }, session = session)
+            }
+        }
+        compose.waitUntil(5000) { session.matches?.term == "Fix" }
+        val results = compose.onNode(hasScrollToIndexAction())
+        val initial = results.fetchSemanticsNode().id
+        results.performScrollToIndex(40)
+        for (term in listOf("Fixture", "Fixture 1", "Fix")) {
+            compose.runOnIdle { query.value = term }
+            compose.waitUntil(5000) { session.matches?.term == term }
+            assertEquals(initial, results.fetchSemanticsNode().id)
+            compose.onNodeWithText("Play all").assertIsDisplayed().assertIsEnabled()
+        }
+    }
+
     @Test fun failedRefreshDisablesStalePlaybackAndRetryRecoversTheCurrentQuery() {
         val removed = LocalSong(1, "Fixture removed", "Artist", 1000,
             Uri.parse("content://media/external/audio/media/1"))

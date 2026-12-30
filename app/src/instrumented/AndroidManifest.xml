@@ -3,5 +3,7 @@
     <application
         android:allowBackup="false"
         tools:replace="android:allowBackup"
-        tools:remove="android:dataExtractionRules,android:fullBackupContent" />
+        tools:remove="android:dataExtractionRules,android:fullBackupContent">
+        <profileable android:shell="true" />
+    </application>
 </manifest>

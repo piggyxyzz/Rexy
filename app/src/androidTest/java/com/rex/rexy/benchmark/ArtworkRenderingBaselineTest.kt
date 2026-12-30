@@ -68,7 +68,7 @@ class ArtworkRenderingBaselineTest {
     @Test fun realArtworkPipeline() = runBlocking<Unit>(Dispatchers.IO) {
         val directory = fixtureDirectory()
         try {
-            val songs = writeFixtures(directory, 24)
+            val songs = writeArtworkFixtures(directory, 24)
             LocalArtworkReader.clear(app)
             enableBaselineArtworkCounters(app)
             val sources = songs.map { LocalArtworkReader.Source(it.uri, null) }
@@ -155,7 +155,7 @@ class ArtworkRenderingBaselineTest {
     @Test fun realArtworkRendering() {
         val directory = fixtureDirectory()
         val sessions = HandlerThread("artwork-frame-metrics").apply { start() }
-        val songs = writeFixtures(directory, 48)
+        val songs = writeArtworkFixtures(directory, 48)
         runBlocking { LocalArtworkReader.clear(app); enableBaselineArtworkCounters(app) }
         RexySettings.setAutoFetchLyrics(app, false)
         val tab = mutableStateOf(RexyTab.Search)
@@ -310,28 +310,6 @@ class ArtworkRenderingBaselineTest {
         return kotlin.io.path.createTempDirectory(app.cacheDir.toPath(), "artwork-benchmark-").toFile()
     }
 
-    private fun writeFixtures(directory: File, count: Int): List<LocalSong> {
-        val audio = instrumentation.context.assets.open("artwork/without-cover.mp3").use { it.readBytes() }
-        val tagSize = (6..9).fold(0) { current, i -> (current shl 7) or (audio[i].toInt() and 127) }
-        val audioOffset = 10 + tagSize
-        return List(count) { i ->
-            val picture = baselineEmbeddedPicture(i)
-            val file = File(directory, "cover-$i.mp3")
-            DataOutputStream(file.outputStream().buffered()).use { output ->
-                output.writeBytes("ID3")
-                output.write(byteArrayOf(3, 0, 0))
-                val size = picture.size + 10
-                for (shift in (21 downTo 0 step 7)) output.writeByte((size shr shift) and 127)
-                output.writeBytes("APIC")
-                output.writeInt(picture.size)
-                output.writeShort(0)
-                output.write(picture)
-                repeat(8) { output.write(audio, audioOffset, audio.size - audioOffset) }
-            }
-            LocalSong(i.toLong(), "Cover ${i.toString().padStart(2, '0')}", "Fixture", 2_000, Uri.fromFile(file))
-        }.also { Log.i(TAG, "fixture tracks=$count fileBytes=${directory.listFiles().orEmpty().sumOf { it.length() }}") }
-    }
-
     private fun cacheStats(before: Map<Diagnostic, Long>): String {
         val changes = LocalArtworkReader.diagnostics().map { (name, count) -> "$name=${count - before.getValue(name)}" }
         return changes.joinToString(" ") + " bitmapKiB=${LocalArtworkReader.cacheSizeBytes() / 1024}"
@@ -367,4 +345,26 @@ internal fun baselineEmbeddedPicture(i: Int, noise: Boolean = true): ByteArray {
 internal suspend fun enableBaselineArtworkCounters(app: Context) {
     LocalArtworkReader.diskSizeBytes(app)
     LocalArtworkReader.javaClass.getDeclaredField("debug").apply { isAccessible = true }.setBoolean(null, true)
+}
+
+internal fun writeArtworkFixtures(directory: File, count: Int): List<LocalSong> {
+    val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("artwork/without-cover.mp3").use { it.readBytes() }
+    val tagSize = (6..9).fold(0) { current, i -> (current shl 7) or (audio[i].toInt() and 127) }
+    val audioOffset = 10 + tagSize
+    return List(count) { i ->
+        val picture = baselineEmbeddedPicture(i)
+        val file = File(directory, "cover-$i.mp3")
+        DataOutputStream(file.outputStream().buffered()).use { output ->
+            output.writeBytes("ID3")
+            output.write(byteArrayOf(3, 0, 0))
+            val size = picture.size + 10
+            for (shift in (21 downTo 0 step 7)) output.writeByte((size shr shift) and 127)
+            output.writeBytes("APIC")
+            output.writeInt(picture.size)
+            output.writeShort(0)
+            output.write(picture)
+            repeat(8) { output.write(audio, audioOffset, audio.size - audioOffset) }
+        }
+        LocalSong(i.toLong(), "Cover ${i.toString().padStart(2, '0')}", "Fixture", 2_000, Uri.fromFile(file))
+    }.also { Log.i("RexyArtworkBench", "fixture tracks=$count fileBytes=${directory.listFiles().orEmpty().sumOf { it.length() }}") }
 }

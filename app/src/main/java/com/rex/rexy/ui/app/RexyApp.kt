@@ -38,6 +38,7 @@ import com.rex.rexy.data.local.SongFileIdentities
 import com.rex.rexy.data.local.LocalArtworkReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -64,9 +65,11 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -173,7 +176,8 @@ fun RexyApp(
     var musicPermissionGranted by remember(context) {
         mutableStateOf(context.hasMusicReadPermission())
     }
-    var musicSongs by remember(context) { mutableStateOf<List<LocalSong>?>(null) }
+    val libraryScope = rememberCoroutineScope()
+    var musicSongs by remember(context) { mutableStateOf<IndexedLibrary?>(null, referentialEqualityPolicy()) }
     var musicRevision by remember(context) { mutableIntStateOf(0) }
     var sourceRevision by remember(context) { mutableIntStateOf(0) }
     val libraryRead = remember(context) { MusicLibraryReadStatus() }
@@ -302,7 +306,7 @@ fun RexyApp(
                         generation to previous
                     } else {
                         val fresh = LocalSongReader.read(app)
-                        generation to if (previous is IndexedLibrary && fresh == previous) previous else IndexedLibrary(fresh)
+                        generation to if (previous != null && fresh == previous) previous else IndexedLibrary(fresh)
                     }
                 }
             } ?: return@collect
@@ -839,10 +843,18 @@ fun RexyApp(
                 hideCompact = keyboardCoversChrome,
                 interactive = miniPlayerVisible && miniPlayerPresent,
                 onTagsSaved = { updated ->
-                    musicSongs = musicSongs?.map {
-                        if (it.mediaPath == updated.mediaPath && it.mediaPath != null) updated else it
-                    }?.also { FavoritesStore.updateLibrary(context.applicationContext, it) }
-                    sourceRevision++
+                    libraryScope.launch {
+                        val previous = musicSongs
+                        if (previous != null) {
+                            val edited = withContext(Dispatchers.Default) { previous.withSavedTags(updated) }
+                            // A newer scan or permission loss takes precedence over this optimistic edit.
+                            if (musicPermissionGranted && musicSongs === previous && edited !== previous) {
+                                musicSongs = edited
+                                FavoritesStore.updateLibrary(context.applicationContext, edited)
+                            }
+                        }
+                        sourceRevision++
+                    }
                 },
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer { alpha = miniPlayerProgress.value }
