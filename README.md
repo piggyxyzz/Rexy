@@ -62,9 +62,25 @@ Rexy Connect integrates with Linux media controls through
 MPRIS. It does not require Wi-Fi, Bluetooth or USB debugging.
 A separate desktop companion is required.
 
+## Optional online lookups
+
+Local playback works offline. All three online lookups are enabled by
+default. You can turn each one off in **Settings**.
+
+| Setting | Service | What Rexy sends |
+| --- | --- | --- |
+| Lyrics → Automatically fetch lyrics | LRCLIB | Track title and artist, plus album and duration when available. |
+| Library & Data → Automatically enrich music library | MusicBrainz | Track title, duration range, and artist or album when available. |
+| Library & Data → Download artist profiles | Wikidata and Wikimedia Commons | Artist and album names or a MusicBrainz artist ID to find a portrait, then the image filename for the portrait and credits. |
+
+You can still request lyrics or metadata manually when automatic lookup
+is off. The repository sets `rexyMusicBrainzContact` in `gradle.properties`.
+Rexy includes this contact in the MusicBrainz User-Agent. Builds with an
+empty or invalid contact pause MusicBrainz lookups.
+
 ## Installation
 
-**Requirements:** Android 8.0 or newer.
+Rexy requires Android 8.0 (API 26) or newer.
 
 The first public release is currently in preparation.
 
@@ -72,10 +88,14 @@ The first public release is currently in preparation.
 
 ### Requirements
 
-- Android Studio
-- Android SDK 37
-- JDK 25 (development environment)
 - Git
+- JDK 25 for the [Gradle daemon](gradle/gradle-daemon-jvm.properties)
+- Android SDK Platform 37 (compile and target API 37) and Build Tools 36.0.0
+- Android NDK 29.0.14206865 (r29) and CMake 4.1.2 for the bundled TagLib library
+
+Install the Android packages with Android Studio's SDK Manager or
+`sdkmanager`. Set `ANDROID_HOME` to the SDK directory or configure
+`sdk.dir` in `local.properties`. Use the included Gradle wrapper.
 
 ### Build
 
@@ -87,8 +107,8 @@ cd Rexy
 
 The debug APK is generated in `app/build/outputs/apk/debug/`.
 
-For details about the bundled TagLib dependency, see
-[TagLib build documentation](docs/taglib-build.md).
+The [TagLib build guide](docs/taglib-build.md) covers the pinned native
+sources, build verification and corresponding source for releases.
 
 ## Contributing
 
@@ -97,5 +117,9 @@ Bug reports, suggestions and contributions are welcome through
 
 ## License
 
-Rexy is licensed under the
-[GNU General Public License v3.0](LICENSE).
+Rexy is licensed under the [GNU General Public License, version 3 only](LICENSE)
+(`GPL-3.0-only`).
+
+See [asset provenance](docs/asset-provenance.md) for artwork, fonts,
+screenshots and test fixtures, and the [bundled notices](app/src/main/assets/licenses/)
+for third-party license texts.

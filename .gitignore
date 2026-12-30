@@ -22,12 +22,47 @@ local.properties
 
 # Generated build outputs
 **/build/
+*.apk
+*.idsig
+*.aab
+*.apks
 
 # Private credentials and signing keys
 *.jks
+*.jceks
 *.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.pk8
 keystore.properties
+key.properties
+signing.properties
+credentials.properties
 secrets.properties
 .env
 .env.*
 /work-access-test.txt
+
+# Personal Rexy backups, databases and SQLite sidecars
+*.rexybackup
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Local logs, crash reports, heap dumps and performance traces
+*.log
+*.log.gz
+*.logcat
+logcat*.txt
+bugreport-*.zip
+*.dmp
+*.dump
+*.hprof
+*.heapdump
+*.trace
+*.perfetto-trace
