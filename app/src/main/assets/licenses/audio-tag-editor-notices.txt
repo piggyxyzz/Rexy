@@ -11,11 +11,16 @@ Native source: https://github.com/taglib/taglib/tree/78298769de7485850613b0589d7
 The upstream MPL 1.1 text is retained in taglib-mpl-1.1.txt.
 
 TagLib uses UTF8-CPP under the Boost Software License 1.0.
+Copyright 2006 Nemanja Trifunovic
+Copyright 2006-2016 Nemanja Trifunovic
+Copyright 2018 Nemanja Trifunovic
 License: utfcpp-boost-1.0.txt
 Source: https://github.com/nemtrif/utfcpp/tree/df857efc5bbc2aa84012d865f7d7e9cccdc08562
 
-The native build uses the Android NDK r29 C++ runtime.
-See the accompanying LLVM runtime license and notices.
+The Android NDK r29 build links libc++, libc++abi, libunwind and
+compiler-rt builtins into libtaglib.so. See llvm-runtime-notices.txt
+for the Apache License 2.0 with LLVM Exceptions and related notices.
+See third-party-notices.txt for the Android Bionic startup notices.
 
 The upstream links identify the input revisions. The corresponding source
 for a Rexy release includes Rexy's exact source tree, these vendored sources,

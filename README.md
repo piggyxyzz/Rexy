@@ -5,6 +5,10 @@
 <h1 align="center">Rexy</h1>
 
 <p align="center">
+  Rexy started with a simple idea: listening to your own music should feel special.
+</p>
+
+<p align="center">
   An offline-first music player for Android.
 </p>
 
@@ -120,6 +124,8 @@ Bug reports, suggestions and contributions are welcome through
 Rexy is licensed under the [GNU General Public License, version 3 only](LICENSE)
 (`GPL-3.0-only`).
 
-See [asset provenance](docs/asset-provenance.md) for artwork, fonts,
-screenshots and test fixtures, and the [bundled notices](app/src/main/assets/licenses/)
-for third-party license texts.
+The [third-party inventory](docs/third-party.md) lists release dependencies,
+native components, licensing evidence and open distribution questions.
+See the [bundled notices](app/src/main/assets/licenses/) for license texts
+and [asset provenance](docs/asset-provenance.md) for artwork, fonts,
+screenshots and test fixtures.

@@ -1,0 +1,182 @@
+Rexy 1.0 third-party notices
+
+These acknowledgements cover release dependencies, including transitive
+libraries and native components. The versioned inventory and source links
+are in docs/third-party.md and docs/licensing/release-1.0.csv in the source
+distribution. The accompanying license files are in assets/licenses/.
+
+AndroidX and Media3
+
+The Android Open Source Project and contributors, including JetBrains
+contributors to AndroidX. Apache License 2.0 (apache-2.0.txt).
+https://android.googlesource.com/platform/frameworks/support/
+https://github.com/androidx/media/tree/1.11.1
+
+Media3 audio processing includes Sonic.
+Copyright (C) 2017 The Android Open Source Project
+Copyright (C) 2010 Bill Cox, Sonic Library
+
+AndroidX Graphics Path 1.0.1 includes libandroidx.graphics.path.so.
+The native implementation and its bundled math headers carry Android
+Open Source Project notices from 2006, 2013, 2017 and 2022.
+https://android.googlesource.com/platform/frameworks/support/+/8a05a22af450d589ef911d772a001a49dcb05b71/graphics/graphics-path/src/main/cpp/
+
+Kotlin and JetBrains annotations
+
+Kotlin standard library 2.2.10
+Copyright 2010-2024 JetBrains s.r.o. and Kotlin Programming Language contributors.
+JetBrains Java Annotations 23.0.0
+Copyright 2000-2021 JetBrains s.r.o.
+Apache License 2.0 (apache-2.0.txt).
+https://github.com/JetBrains/kotlin/tree/v2.2.10/libraries/stdlib
+https://github.com/JetBrains/java-annotations/tree/23.0.0
+
+Kotlin collections incorporate GWT code, Copyright 2007-08 Google Inc.
+Kotlin's JVM unsigned operations use code derived from Guava's UnsignedLongs,
+Copyright 2011 The Guava Authors. Both use the Apache License 2.0.
+Inverse hyperbolic functions in MathJVM.kt derive from Boost special math
+functions, Copyright Eric Ford & Hubert Holin 2001. See the Boost Software
+License 1.0 in utfcpp-boost-1.0.txt.
+
+Kotlin time code derived from ThreeTenBP
+
+Copyright (c) 2007-present, Stephen Colebourne & Michael Nascimento Santos.
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice,
+  this list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of JSR-310 nor the names of its contributors
+  may be used to endorse or promote products derived from this software
+  without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+kotlinx.coroutines 1.9.0
+https://github.com/Kotlin/kotlinx.coroutines/blob/1.9.0/license/NOTICE.txt
+
+=========================================================================
+==  NOTICE file corresponding to the section 4 d of                    ==
+==  the Apache License, Version 2.0,                                   ==
+==  in this case for the kotlinx.coroutines library.                   ==
+=========================================================================
+
+kotlinx.coroutines library.
+Copyright 2016-2024 JetBrains s.r.o and contributors
+
+kotlinx.serialization 1.7.3
+https://github.com/Kotlin/kotlinx.serialization/blob/v1.7.3/license/NOTICE.txt
+
+   =========================================================================
+   ==  NOTICE file corresponding to the section 4 d of                    ==
+   ==  the Apache License, Version 2.0,                                   ==
+   ==  in this case for the kotlix.serialization library.                 ==
+   =========================================================================
+
+   kotlinx.serialization library.
+   Copyright 2017-2019 JetBrains s.r.o and respective authors and developers
+
+Guava and JSpecify
+
+Guava 33.3.1-android and failureaccess 1.0.2
+The Guava Authors and Google Inc. Apache License 2.0 (apache-2.0.txt).
+Guava's sources acknowledge public-domain contributions from Austin
+Appleby and from Doug Lea and the JSR-166 Expert Group.
+https://github.com/google/guava/tree/v33.3.1
+https://github.com/google/guava/tree/failureaccess-v1.0.2
+
+JSpecify 1.0.0
+The JSpecify Authors (Google LLC and SpotBugs Team).
+Apache License 2.0 (apache-2.0.txt).
+https://github.com/jspecify/jspecify/blob/v1.0.0/AUTHORS
+
+Android native startup code
+
+Rexy's TagLib build uses NDK r29. The AndroidX Graphics Path binaries
+identify NDK r25c. The LLVM notices are in llvm-runtime-notices.txt.
+The following notices cover Android Bionic startup sources and headers
+from the two toolchains, including crtbegin_so.c, __dso_handle_so.h,
+atexit.h, crtend_so.S, crtbrand.S and bionic_asm_note.h.
+The pthread_atfork.h header is Copyright (C) 2015 The Android Open Source
+Project, licensed under Apache License 2.0 (apache-2.0.txt).
+
+Copyright (C) 2012 The Android Open Source Project
+Copyright (C) 2013 The Android Open Source Project
+Copyright (C) 2015 The Android Open Source Project
+Copyright (C) 2021 The Android Open Source Project
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+ * Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+ * Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in
+   the documentation and/or other materials provided with the
+   distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
+OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
+AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
+OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+
+Bionic arm64 assembly definitions (bionic_asm_arm64.h)
+
+Copyright (c) 1990 The Regents of the University of California.
+All rights reserved.
+
+This code is derived from software contributed to Berkeley by
+William Jolitz.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the University nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+
+	from: @(#)asm.h	5.5 (Berkeley) 5/7/91

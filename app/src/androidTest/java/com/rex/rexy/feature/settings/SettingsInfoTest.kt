@@ -79,6 +79,25 @@ class SettingsInfoTest {
         openAndVerifyRexyLicense()
     }
 
+    @Test fun thirdPartyNoticesOpenInLightAppearance() = verifyThirdPartyNotices(dark = false)
+
+    @Test fun thirdPartyNoticesOpenInDarkAppearance() = verifyThirdPartyNotices(dark = true)
+
+    private fun verifyThirdPartyNotices(dark: Boolean) {
+        showSettings(dark)
+        compose.onNode(hasText("Open-source licenses") and hasClickAction()).performScrollTo().performClick()
+        val notices = compose.onNode(hasText("Third-party notices") and hasClickAction())
+        notices.performScrollTo().performClick()
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithText("third-party notices", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        val startup = hasText("Bionic arm64 assembly definitions", substring = true)
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(startup)
+        compose.onNode(startup).assertIsDisplayed()
+        Espresso.pressBack()
+        notices.performScrollTo().assertIsDisplayed()
+    }
+
     private fun openAndVerifyRexyLicense() {
         compose.onNode(hasText("GNU General Public License v3.0 only (GPL-3.0-only)") and hasClickAction())
             .performClick()

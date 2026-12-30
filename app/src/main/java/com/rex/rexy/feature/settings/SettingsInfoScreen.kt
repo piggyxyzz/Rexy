@@ -64,7 +64,13 @@ internal enum class SettingsInfoPage(
             "llvm-runtime-notices.txt"
         )
     ),
-    Inter("Inter", R.drawable.rexy_clipboard, "SIL Open Font License 1.1", listOf("inter-ofl-1.1.txt"));
+    Inter("Inter", R.drawable.rexy_clipboard, "SIL Open Font License 1.1", listOf("inter-ofl-1.1.txt")),
+    ThirdPartyNotices(
+        "Third-party notices",
+        R.drawable.rexy_clipboard,
+        "Attributions for libraries and native components",
+        listOf("third-party-notices.txt")
+    );
 
     val parent: SettingsInfoPage?
         get() = if (licenseAssets.isEmpty()) null else Licenses
@@ -132,7 +138,7 @@ internal fun SettingsInfoScreen(page: SettingsInfoPage, onBack: () -> Unit, onOp
                 SettingsInfoPage.Licenses -> item {
                     SettingsPanel {
                         androidx.compose.foundation.layout.Column {
-                            listOf(SettingsInfoPage.RexyLicense, SettingsInfoPage.Apache, SettingsInfoPage.TagLib, SettingsInfoPage.Inter)
+                            SettingsInfoPage.entries.filter { it.parent == SettingsInfoPage.Licenses }
                                 .forEachIndexed { index, entry ->
                                     if (index > 0) SettingsDivider()
                                     SettingsInfoRow(entry, onOpen)
@@ -141,7 +147,8 @@ internal fun SettingsInfoScreen(page: SettingsInfoPage, onBack: () -> Unit, onOp
                     }
                 }
                 SettingsInfoPage.Credits -> item { Credits() }
-                SettingsInfoPage.RexyLicense, SettingsInfoPage.Apache, SettingsInfoPage.TagLib, SettingsInfoPage.Inter -> when (val text = license) {
+                SettingsInfoPage.RexyLicense, SettingsInfoPage.Apache, SettingsInfoPage.TagLib,
+                SettingsInfoPage.Inter, SettingsInfoPage.ThirdPartyNotices -> when (val text = license) {
                     null -> item { InfoParagraph("Loading license…") }
                     LicenseText.Unavailable -> item { InfoParagraph("The bundled license couldn’t be opened.") }
                     is LicenseText.Ready -> items(text.blocks) { block ->

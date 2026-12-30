@@ -68,7 +68,9 @@ def main():
         export(arguments.repository, TAGLIB, taglib, "AUTHORS", "README.md", "COPYING.LGPL", "COPYING.MPL",
                "CMakeLists.txt", "ConfigureChecks.cmake", "Doxyfile.cmake", "cmake", "cmake_uninstall.cmake.in",
                "config.h.cmake", "taglib-config.cmake", "taglib-config.cmake.in", "taglib-config.cmd.cmake",
-               "taglib.pc.cmake", "taglib")
+               "taglib.pc.cmake", "taglib",
+               # The standalone specification has no verified redistribution grant.
+               ":(exclude)taglib/ape/ape-tag-format.txt")
         export(arguments.repository, UTFCPP, taglib / "3rdparty/utfcpp", "LICENSE", "source")
         elect_gpl([*native.glob("fileref_ext.*"), *(p for p in (taglib / "taglib").rglob("*") if p.is_file())])
         subprocess.run(["patch", "--batch", "-p1", "-i", MODULE / "android-build.patch"], cwd=output, check=True)
