@@ -38,7 +38,8 @@ class RexyOnboardingTest {
 
         compose.onNodeWithText("Welcome to Rexy.").assertIsDisplayed()
         compose.onNodeWithText("Allow music access").assertIsDisplayed()
-        compose.onNodeWithText("Allow access to music on your device.").assertIsDisplayed()
+        compose.onNodeWithText("By default, Rexy sends song details online", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("turn off lookups in Settings first", substring = true).assertIsDisplayed()
         compose.onNodeWithText("No ads. No accounts. Just music.").assertDoesNotExist()
         compose.onNodeWithText("Midnight in Violet").assertDoesNotExist()
         compose.onNodeWithText("Get started").assertDoesNotExist()

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -25,6 +26,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.util.EventLogger
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.rex.rexy.BuildConfig
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.ListeningStart
 import com.rex.rexy.data.local.LocalSong
@@ -227,7 +229,7 @@ class RexyPlaybackService : MediaSessionService() {
             val player = (mediaSession?.player as? ForwardingPlayer)?.wrappedPlayer ?: return
             val failedIndex = player.currentMediaItemIndex
             val failedItem = player.currentMediaItem ?: return
-            Log.w("RexyPlayback", "Playback failed: ${error.errorCodeName}", error)
+            if (BuildConfig.DEBUG) Log.w("RexyPlayback", "Playback failed: ${error.errorCodeName}")
             // Run after Media3 has finished dispatching the error and idle transition.
             saveHandler.post {
                 if (destroyed || player.playerError !== error ||
@@ -395,19 +397,18 @@ class RexyPlaybackService : MediaSessionService() {
                 MediaItem.Builder()
                     .setMediaId(entry.mediaId)
                     .setUri(Uri.parse(entry.uri))
+                    .setTag(Bundle().apply {
+                        putString(PLAYBACK_QUEUE_ENTRY_ID, "$queueId:${entry.queueIndex}")
+                        entry.songKey?.let { putString(PLAYBACK_SONG_KEY, it) }
+                        entry.mediaVolume?.let { putString(PLAYBACK_MEDIA_VOLUME, it) }
+                        listening?.let { putListeningSong(it) }
+                        if (entry.queueIndex == saved.currentIndex) putListeningStart(ListeningStart.RESUMED)
+                    })
                     .setMediaMetadata(
                         MediaMetadata.Builder()
                             .setTitle(entry.title)
                             .setArtist(entry.artist)
                             .setAlbumTitle(listening?.album)
-                            .setExtras(android.os.Bundle().apply {
-                                putString(PLAYBACK_QUEUE_ENTRY_ID, "$queueId:${entry.queueIndex}")
-                                entry.songKey?.let { putString(PLAYBACK_SONG_KEY, it) }
-                                entry.mediaVolume?.let { putString(PLAYBACK_MEDIA_VOLUME, it) }
-                                putString(PLAYBACK_SONG_URI, entry.uri)
-                                listening?.let { putListeningSong(it) }
-                                if (entry.queueIndex == saved.currentIndex) putListeningStart(ListeningStart.RESUMED)
-                            })
                             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                             .build()
                     )
@@ -439,7 +440,7 @@ class RexyPlaybackService : MediaSessionService() {
             if (item.isMemorySegment) return
             val id = item.mediaId.toLongOrNull() ?: return
             val uri = item.localConfiguration?.uri ?: return
-            val key = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY)
+            val key = item.playbackExtras?.getString(PLAYBACK_SONG_KEY)
             val identity = uri to key
             if (identity == lastRecordedSong) return
             lastRecordedSong = identity
@@ -450,7 +451,7 @@ class RexyPlaybackService : MediaSessionService() {
                     ?.takeIf { it.isNotBlank() } ?: "Unknown title",
                 artist = item.mediaMetadata.artist?.toString()
                     ?.takeIf { it.isNotBlank() } ?: "Unknown artist",
-                durationMs = item.mediaMetadata.extras?.getLong(LISTENING_DURATION_MS)?.takeIf { it > 0L }
+                durationMs = item.playbackExtras?.getLong(LISTENING_DURATION_MS)?.takeIf { it > 0L }
                     ?: player.duration.coerceAtLeast(0L),
                 uri = uri,
                 album = item.mediaMetadata.albumTitle?.toString() ?: "Unknown album",
@@ -468,7 +469,7 @@ class RexyPlaybackService : MediaSessionService() {
         instance = this
         player.repeatMode = transportPreferences.getInt("repeat", Player.REPEAT_MODE_OFF)
         player.shuffleModeEnabled = transportPreferences.getBoolean("shuffle", false)
-        player.addAnalyticsListener(EventLogger())
+        if (BuildConfig.DEBUG) player.addAnalyticsListener(EventLogger())
         // Keep the CPU available during active screen-off playback.
         player.setWakeMode(C.WAKE_MODE_LOCAL)
         RexyPlaybackGain.attach(player)
@@ -480,7 +481,9 @@ class RexyPlaybackService : MediaSessionService() {
         playEventTracker = tracker
         player.addListener(tracker)
         player.addListener(persistenceListener)
-        mediaSession = MediaSession.Builder(this, ListeningCommandPlayer(player, tracker) { memoryRequest++ }).build()
+        mediaSession = MediaSession.Builder(this, ListeningCommandPlayer(player, tracker) { memoryRequest++ })
+            .setCallback(PlaybackSessionCallback)
+            .build()
         localPlayer = player
         connectPlayer = mediaSession?.player
 
@@ -497,7 +500,10 @@ class RexyPlaybackService : MediaSessionService() {
 
     override fun onGetSession(
         controllerInfo: MediaSession.ControllerInfo
-    ): MediaSession? = mediaSession
+    ): MediaSession? = mediaSession?.takeIf {
+        // Media buttons and legacy browsers use placeholders here. onConnectAsync checks real clients.
+        controllerInfo.isTrusted || controllerInfo.uid < 0
+    }
 
     override fun onDestroy() {
         destroyed = true

@@ -185,11 +185,13 @@ class ListeningSessionTest {
                 }
             } as Player
             fun item(id: String, snapshot: ListeningSong, start: ListeningStart) = MediaItem.Builder().setMediaId(id)
+                .setUri("content://media/test/$id")
+                .setTag(Bundle().apply {
+                    putListeningSong(snapshot)
+                    putListeningStart(start)
+                })
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(snapshot.title).setArtist(snapshot.artist)
-                    .setAlbumTitle(snapshot.album).setExtras(Bundle().apply {
-                        putListeningSong(snapshot)
-                        putListeningStart(start)
-                    }).build())
+                    .setAlbumTitle(snapshot.album).build())
                 .build()
             val writes = mutableListOf<ListeningCheckpoint>()
             val tracker = PlayEventTracker(player, ListenAccumulator({ now }, { 1_000_000 + now }), writes::add)

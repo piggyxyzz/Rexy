@@ -118,7 +118,7 @@ class UsbConnectService : Service() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Log.w("RexyConnect", "USB transport closed", error)
+                Log.w("RexyConnect", "USB transport closed: ${error.javaClass.simpleName}")
                 if (ConnectControl.canAttach() && usb.rexyAccessory() != null) {
                     ConnectControl.phase(ConnectControl.Phase.Error, "Couldn’t keep the Android USB accessory open. Tap Connect, or replug the cable and check Rexy Connect on Linux.")
                 }
@@ -253,7 +253,7 @@ class UsbConnectService : Service() {
         } catch (_: EOFException) {
             // Normal client shutdown.
         } catch (error: IOException) {
-            Log.d("RexyConnect", "USB session closed: ${error.javaClass.simpleName}: ${error.message}")
+            Log.d("RexyConnect", "USB session closed: ${error.javaClass.simpleName}")
         } catch (_: JSONException) {
             // Invalid frame. Close without executing anything.
         } finally {

@@ -25,7 +25,7 @@ internal class MusicBrainzClient(
     suspend fun identify(query: MetadataQuery): MusicMetadata? {
         val result = search(query)
         if (result.truncated) return null
-        return matchMusicBrainz(query, result.recordings) { metadataDiagnostic(query, it) }
+        return matchMusicBrainz(query, result.recordings, ::metadataDiagnostic)
     }
 
     data class Search(val recordings: List<MusicBrainzRecording>, val truncated: Boolean)
@@ -42,7 +42,7 @@ internal class MusicBrainzClient(
         val encoded = URLEncoder.encode(terms.joinToString(" AND "), "UTF-8")
         val json = JSONObject(read(URL("https://musicbrainz.org/ws/2/recording?fmt=json&limit=25&query=$encoded")))
         if (json.optInt("count", -1) == 0) {
-            metadataDiagnostic(query, "no candidates in the title/artist/duration search")
+            metadataDiagnostic("no candidates in the title/artist/duration search")
             return Search(emptyList(), false)
         }
         val results = json.getJSONArray("recordings")
@@ -87,9 +87,9 @@ internal class MusicBrainzClient(
         else (0 until length()).mapNotNull(::optJSONObject)
 }
 
-internal fun metadataDiagnostic(query: MetadataQuery, outcome: String) {
-    if (Log.isLoggable("RexyMetadata", Log.DEBUG)) {
-        Log.d("RexyMetadata", "${query.title} | ${query.artist.orEmpty()} | ${query.durationMs}: $outcome")
+internal fun metadataDiagnostic(outcome: String) {
+    if (BuildConfig.DEBUG && Log.isLoggable("RexyMetadata", Log.DEBUG)) {
+        Log.d("RexyMetadata", outcome)
     }
 }
 

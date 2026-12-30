@@ -26,6 +26,8 @@ internal class ConnectIdentity(context: Context) {
         synchronized(keyLock) {
             store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             if (!store.containsAlias(ALIAS)) {
+                // A newly generated phone identity has never approved a desktop.
+                revoke()
                 KeyPairGenerator.getInstance("EC", "AndroidKeyStore").apply {
                     initialize(
                         KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
@@ -63,7 +65,8 @@ internal class ConnectIdentity(context: Context) {
             file.failWrite(output)
             throw error
         }
-        return true
+        // AtomicFile can report a failed rename only through the system log.
+        return trusted() == pin
     }
 
     @Synchronized fun revoke() {

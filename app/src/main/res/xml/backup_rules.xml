@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <exclude domain="database" path="rexy.db" />
-    <exclude domain="database" path="rexy.db-wal" />
-    <exclude domain="database" path="rexy.db-shm" />
-    <exclude domain="database" path="rexy.db-journal" />
-    <exclude domain="file" path="restore-safety" />
-    <exclude domain="sharedpref" path="rexy_listening_history.xml" />
+    <!-- Keep in sync with both Android 12+ modes. Other preferences can identify music. -->
+    <include domain="sharedpref" path="rexy_settings.xml" />
+    <include domain="sharedpref" path="normal_transport.xml" />
 </full-backup-content>

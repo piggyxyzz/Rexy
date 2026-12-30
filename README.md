@@ -66,10 +66,31 @@ Rexy Connect integrates with Linux media controls through
 MPRIS. It does not require Wi-Fi, Bluetooth or USB debugging.
 A separate desktop companion is required.
 
+Pair only when the codes match on both screens. A trusted computer can
+control playback and request the current track, artwork and Memory Radio
+clip details over USB. The phone keeps its private key in Android Keystore
+and the computer's certificate fingerprint outside Android backup.
+Revoke access in **Now Playing → Rexy Connect → Trusted computer**.
+
+## Local data and backups
+
+Android and trusted media controllers can see your playback queue and
+control playback. Memory notes are kept out of media controls and Connect.
+
+Rexy allows Android cloud backup and device transfer only for appearance,
+online lookup, screen awake, repeat and shuffle preferences. To move your
+music library, copy your audio separately. Manual backups made through
+**Settings → Backup & Restore** can include listening history, searches,
+saved lyrics and memory notes. They are unencrypted. Choose a private
+location, including when using a cloud storage provider.
+
 ## Optional online lookups
 
 Local playback works offline. All three online lookups are enabled by
-default. You can turn each one off in **Settings**.
+default. Choose **Not now** on the welcome screen to turn them off in
+**Settings** before granting music access. Each service receives the
+lookup terms below and connection information such as your IP address.
+Lookup requests do not include audio files or memory notes.
 
 | Setting | Service | What Rexy sends |
 | --- | --- | --- |
@@ -77,8 +98,10 @@ default. You can turn each one off in **Settings**.
 | Library & Data → Automatically enrich music library | MusicBrainz | Track title, duration range, and artist or album when available. |
 | Library & Data → Download artist profiles | Wikidata and Wikimedia Commons | Artist and album names or a MusicBrainz artist ID to find a portrait, then the image filename for the portrait and credits. |
 
-You can still request lyrics or metadata manually when automatic lookup
-is off. The repository sets `rexyMusicBrainzContact` in `gradle.properties`.
+Turning off a lookup keeps its cached results. You can still request
+lyrics or metadata manually. **Find metadata** uses the title and artist
+in the editor, including unsaved changes, and a duration range.
+The repository sets `rexyMusicBrainzContact` in `gradle.properties`.
 Rexy includes this contact in the MusicBrainz User-Agent. Builds with an
 empty or invalid contact pause MusicBrainz lookups.
 

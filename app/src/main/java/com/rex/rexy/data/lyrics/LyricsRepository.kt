@@ -653,7 +653,7 @@ object LyricsRepository {
         song: LocalSong,
         durationMs: Long,
         forceRefresh: Boolean = false,
-        allowNetwork: Boolean = true
+        allowNetwork: Boolean
     ): LyricsResult = withContext(Dispatchers.IO) {
 
         val canonical = canonicalSong(context, song)
@@ -702,12 +702,14 @@ object LyricsRepository {
         var connection: HttpURLConnection? = null
 
         try {
+            ensureActive()
             val http = URL(request.toString())
                 .openConnection() as HttpURLConnection
 
             connection = http
 
             http.requestMethod = "GET"
+            http.instanceFollowRedirects = false
             http.connectTimeout = 8_000
             http.readTimeout = 8_000
             http.setRequestProperty(

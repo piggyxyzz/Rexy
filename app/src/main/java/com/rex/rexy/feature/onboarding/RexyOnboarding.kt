@@ -48,7 +48,11 @@ import com.rex.rexy.R
 import com.rex.rexy.ui.theme.RexyTheme
 
 private enum class OnboardingPage(val headline: String, val detail: String) {
-    Welcome("Welcome to Rexy.", "Allow access to music on your device."),
+    Welcome(
+        "Welcome to Rexy.",
+        "Allow access to music on your device. By default, Rexy sends song details online for lyrics, " +
+            "metadata and artist photos. Choose “Not now” to turn off lookups in Settings first."
+    ),
     Preparing("Welcome to Rexy.", "Finding your music…"),
     ScanFailed("Music unavailable", "Rexy couldn’t read your music library. You can try again or continue to Home.")
 }

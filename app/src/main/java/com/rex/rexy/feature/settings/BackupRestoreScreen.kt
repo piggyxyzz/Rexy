@@ -323,7 +323,7 @@ fun BackupRestoreScreen(onBack: () -> Unit) {
                 Text("What's included in a backup", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Favorites, playlists, saved lyrics, timing adjustments, listening history and supported preferences.",
+                    "Favorites, playlists, saved lyrics, timing adjustments, listening history, recent searches, song memories and supported preferences.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

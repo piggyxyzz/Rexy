@@ -1,0 +1,14 @@
+# Storage and player exceptions can include file paths, media URIs and lookup URLs.
+-maximumremovedandroidloglevel 6 class com.rex.rexy.** { *; }
+-maximumremovedandroidloglevel 6 class androidx.media3.** { *; }
+
+# R8's log-level rule leaves Throwable overloads in the APK. A single exception
+# can also pass through library code before reaching Rexy's error handlers.
+-assumenosideeffects class android.util.Log {
+    public static int v(java.lang.String, java.lang.String, java.lang.Throwable);
+    public static int d(java.lang.String, java.lang.String, java.lang.Throwable);
+    public static int i(java.lang.String, java.lang.String, java.lang.Throwable);
+    public static int w(java.lang.String, java.lang.String, java.lang.Throwable);
+    public static int w(java.lang.String, java.lang.Throwable);
+    public static int e(java.lang.String, java.lang.String, java.lang.Throwable);
+}

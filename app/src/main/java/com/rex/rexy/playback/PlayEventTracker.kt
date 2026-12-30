@@ -146,7 +146,7 @@ internal class PlayEventTracker(
             Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> ListeningStart.AUTOMATIC_REPEAT
             Player.MEDIA_ITEM_TRANSITION_REASON_SEEK ->
                 if (command == ListeningEnd.MANUAL_SKIP) ListeningStart.MANUAL_SKIP else ListeningStart.MANUAL_SELECTION
-            else -> mediaItem?.mediaMetadata?.extras?.getString(LISTENING_START)?.let { tag ->
+            else -> mediaItem?.playbackExtras?.getString(LISTENING_START)?.let { tag ->
                 ListeningStart.entries.firstOrNull { it.name == tag }
             }
         }
@@ -255,8 +255,8 @@ internal class PlayEventTracker(
         val title = mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Unknown title"
         val artist = mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() } ?: "Unknown artist"
         val album = mediaMetadata.albumTitle?.toString()?.takeIf { it.isNotBlank() } ?: "Unknown album"
-        val duration = mediaMetadata.extras?.getLong(LISTENING_DURATION_MS)?.coerceAtLeast(0) ?: 0
-        val key = mediaMetadata.extras?.getString(LISTENING_SONG_KEY)
+        val duration = playbackExtras?.getLong(LISTENING_DURATION_MS)?.coerceAtLeast(0) ?: 0
+        val key = playbackExtras?.getString(LISTENING_SONG_KEY)
             ?: SongKey.of(title, artist, album, duration)
         return ListeningSong(key, title, artist, album, duration)
     }

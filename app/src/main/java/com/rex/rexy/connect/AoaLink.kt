@@ -28,6 +28,12 @@ internal class AoaLink(private val descriptor: ParcelFileDescriptor) {
         var server: Job? = null
 
         fun close() {
+            // Closing the sockets alone cannot wake a pending phone approval.
+            server?.cancel()
+            closeSockets()
+        }
+
+        fun closeSockets() {
             runCatching { bridge.close() }
             runCatching { tls.close() }
         }
@@ -81,7 +87,6 @@ internal class AoaLink(private val descriptor: ParcelFileDescriptor) {
                         }
                         val peer = socketPair(id)
                         synchronized(this) {
-                            active?.server?.cancel()
                             active?.close()
                             active = peer
                         }
@@ -90,7 +95,7 @@ internal class AoaLink(private val descriptor: ParcelFileDescriptor) {
                             try {
                                 serve(peer.tls)
                             } finally {
-                                peer.close()
+                                peer.closeSockets()
                             }
                         }
                         scope.launch { pumpToUsb(peer) }

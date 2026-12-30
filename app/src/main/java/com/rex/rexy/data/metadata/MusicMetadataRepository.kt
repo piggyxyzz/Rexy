@@ -90,17 +90,17 @@ internal class MusicMetadataRepository(
                 val entry = try {
                     val match = identify(query)
                     if (match != null) {
-                        metadataDiagnostic(query, "matched ${match.recordingId}, album=${match.album}")
+                        metadataDiagnostic("matched")
                         MusicMetadataEntry.matched(key, match)
                     } else MusicMetadataEntry.retry(key, now() + TimeUnit.DAYS.toMillis(14))
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: MusicBrainzBackoff) {
-                    metadataDiagnostic(query, "rate limited, retry after ${error.delayMs} ms")
+                    metadataDiagnostic("rate limited")
                     pause = error.delayMs
                     MusicMetadataEntry.retry(key, now() + pause)
-                } catch (error: Exception) {
-                    metadataDiagnostic(query, "temporary failure: ${error.javaClass.simpleName}: ${error.message}")
+                } catch (_: Exception) {
+                    metadataDiagnostic("temporary failure")
                     pause = TimeUnit.MINUTES.toMillis(1)
                     MusicMetadataEntry.retry(key, now() + TimeUnit.MINUTES.toMillis(15))
                 }

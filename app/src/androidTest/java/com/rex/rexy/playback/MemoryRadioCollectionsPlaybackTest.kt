@@ -31,6 +31,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -105,7 +106,11 @@ class MemoryRadioCollectionsPlaybackTest {
         withContext(Dispatchers.Main) {
             val published = requireNotNull(RexyPlaybackService.connectPlayer)
             repeat(published.mediaItemCount) { index ->
-                val extras = requireNotNull(published.getMediaItemAt(index).mediaMetadata.extras)
+                val item = published.getMediaItemAt(index)
+                assertNull(item.mediaMetadata.extras)
+                assertNull(item.requestMetadata.extras)
+                assertFalse(item.mediaId.contains(requireNotNull(item.memorySegment()).memoryId))
+                val extras = requireNotNull(item.playbackExtras)
                 @Suppress("DEPRECATION")
                 val values = extras.keySet().map(extras::get)
                 assertFalse(values.any { it.toString().contains("private ") })

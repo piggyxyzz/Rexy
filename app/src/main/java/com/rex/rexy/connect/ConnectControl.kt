@@ -113,13 +113,16 @@ internal object ConnectControl {
     }
 
     @Synchronized fun authenticate(candidate: Session, pin: String): Boolean {
-        if (suspended || session !== candidate || identity?.trusted() != pin) return false
+        if (!isCurrent(candidate) || identity?.trusted() != pin) return false
         candidate.authorize()
         phase(Phase.Connected)
         return true
     }
 
-    fun isAuthorized(candidate: Session): Boolean = session === candidate && candidate.authorized && !suspended
+    private fun isCurrent(candidate: Session): Boolean =
+        !suspended && session === candidate && !candidate.socket.isClosed
+
+    fun isAuthorized(candidate: Session): Boolean = isCurrent(candidate) && candidate.authorized
 
     suspend fun beginComparison(candidate: Session, pin: String): Boolean {
         // The USB permission dialog can still be closing when Linux starts pairing.
@@ -157,7 +160,7 @@ internal object ConnectControl {
 
     private fun canCompare(candidate: Session, pin: String): Boolean {
         val trusted = state.value.trusted
-        return !suspended && session === candidate && pairingViews.value > 0 &&
+        return isCurrent(candidate) && pairingViews.value > 0 &&
             (trusted == null || trusted == pin)
     }
 
@@ -221,6 +224,7 @@ internal object ConnectControl {
     @Synchronized fun detach() = observeAccessory(false)
 
     @Synchronized fun revoke(acknowledge: Session? = null) {
+        if (acknowledge != null && !isAuthorized(acknowledge)) return
         identity?.revoke()
         clearApproval()
         val current = session

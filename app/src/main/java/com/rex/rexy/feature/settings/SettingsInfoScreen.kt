@@ -200,14 +200,28 @@ private fun PrivacyStorage() {
     SettingsSection("On your device") {
         InfoParagraph(
             "Rexy uses Android’s audio permission to read your local music. It stores settings, favorites, " +
-                "playlists, listening history, saved lyrics and timing, and song memories on your device. " +
+                "playlists, searches, listening history, saved lyrics and timing, and song memories on your device. " +
                 "Artwork and online lookup results may be cached for offline use."
         )
         SettingsDivider(afterIcon = false)
         InfoParagraph(
             "Confirmed tag edits update the selected file, and Android may ask for write access. " +
-                "Rexy saves app exports to the location you choose. Android may also back up eligible app data, " +
-                "depending on your system backup and transfer settings."
+                "Rexy allows Android to back up or transfer only appearance, online lookup, screen awake, " +
+                "repeat and shuffle preferences."
+        )
+        SettingsDivider(afterIcon = false)
+        InfoParagraph(
+            "Manual backups can include listening history, searches, lyrics and memory notes. " +
+                "Rexy saves them without encryption to the location you choose. Keep them private.",
+            "Backup & Restore"
+        )
+        SettingsDivider(afterIcon = false)
+        InfoParagraph(
+            "Android and trusted media controllers can access your queue and control playback. " +
+                "A paired Rexy Connect computer can also receive current track details, artwork and " +
+                "Memory Radio clip details over USB. Memory notes stay private. " +
+                "You can revoke computer access in Now Playing.",
+            "Playback controls"
         )
     }
 }
@@ -216,20 +230,26 @@ private fun PrivacyStorage() {
 private fun PrivacyServices() {
     SettingsSection("Optional online lookups") {
         InfoParagraph(
+            "All three lookups are on by default. You can turn each one off in Settings under Lyrics or " +
+                "Library & Data. Saved results remain available offline."
+        )
+        SettingsDivider(afterIcon = false)
+        InfoParagraph(
             "Looks up lyrics using the track title, artist, and any available album and duration. " +
                 "You can turn off automatic fetching or request lyrics manually.",
             "LRCLIB"
         )
         SettingsDivider(afterIcon = false)
         InfoParagraph(
-            "Searches using the title, artist or album, and a duration range when library enrichment is enabled " +
-                "or you choose Find metadata.",
+            "Library enrichment searches by title, artist or album, and a duration range. " +
+                "Find metadata sends the title and artist you entered and a duration range, " +
+                "even when automatic enrichment is off.",
             "MusicBrainz"
         )
         SettingsDivider(afterIcon = false)
         InfoParagraph(
-            "Looks up artist and album names or MusicBrainz artist IDs through Wikidata, then retrieves portraits " +
-                "and credits from Wikimedia Commons when artist profile downloads are enabled.",
+            "Wikidata receives artist and album names or a MusicBrainz artist ID. Rexy requests the " +
+                "portrait and credits from Wikimedia Commons by image filename.",
             "Wikimedia"
         )
         SettingsDivider(afterIcon = false)

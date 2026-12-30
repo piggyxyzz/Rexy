@@ -29,7 +29,6 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
 internal const val PLAYBACK_SONG_KEY = "rexy.playback.songKey"
-internal const val PLAYBACK_SONG_URI = "rexy.playback.songUri"
 internal const val PLAYBACK_MEDIA_VOLUME = "rexy.playback.mediaVolume"
 
 internal data class SavedPlayback(
@@ -112,8 +111,8 @@ internal class PlaybackQueueSnapshot(val timeline: Timeline) {
                         uri = uri.toString(),
                         title = item.mediaMetadata.title?.toString().orEmpty(),
                         artist = item.mediaMetadata.artist?.toString().orEmpty(),
-                        songKey = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY),
-                        mediaVolume = item.mediaMetadata.extras?.getString(PLAYBACK_MEDIA_VOLUME)
+                        songKey = item.playbackExtras?.getString(PLAYBACK_SONG_KEY),
+                        mediaVolume = item.playbackExtras?.getString(PLAYBACK_MEDIA_VOLUME)
                     )
                 )
             }

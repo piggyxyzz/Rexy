@@ -41,12 +41,12 @@ internal fun memoryBounds(timestamp: Long, duration: Long): LongRange? {
     return (timestamp - 5000L).coerceAtLeast(0L)..(timestamp + minOf(10000L, duration - timestamp))
 }
 
-internal val MediaItem.isMemorySegment get() = mediaMetadata.extras?.containsKey(MEMORY_ID) == true
+internal val MediaItem.isMemorySegment get() = playbackExtras?.containsKey(MEMORY_ID) == true
 internal val MediaItem.sourceSongId get() = mediaId.toLongOrNull()
-    ?: mediaMetadata.extras?.takeIf { it.containsKey(SOURCE_ID) }?.getLong(SOURCE_ID)
+    ?: playbackExtras?.takeIf { it.containsKey(SOURCE_ID) }?.getLong(SOURCE_ID)
 
 internal fun MediaItem.memorySegment(): MemorySegment? {
-    val extras = mediaMetadata.extras ?: return null
+    val extras = playbackExtras ?: return null
     val id = extras.getString(MEMORY_ID) ?: return null
     return MemorySegment(id, extras.getString(PLAYBACK_SONG_KEY) ?: return null,
         extras.getLong(START), extras.getLong(END), note = "")
@@ -78,15 +78,15 @@ internal suspend fun memoryRadioSources(
             .mapIndexed { index, item ->
                 ensureActive()
                 val (_, song, segment) = moments[index]
-                val extras = Bundle(item.mediaMetadata.extras).apply {
+                val extras = Bundle(item.playbackExtras).apply {
                     putString(MEMORY_ID, segment.memoryId)
                     putString(PLAYBACK_QUEUE_ENTRY_ID, segment.memoryId)
                     putLong(SOURCE_ID, song.id)
                     putLong(START, segment.startMs)
                     putLong(END, segment.endMs)
                 }
-                val clipped = item.buildUpon().setMediaId("memory:" + segment.memoryId)
-                    .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build())
+                val clipped = item.buildUpon().setMediaId("memory:" + item.queueEntryId)
+                    .setTag(extras)
                     .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(segment.startMs).setEndPositionMs(segment.endMs).build())
                     .build()

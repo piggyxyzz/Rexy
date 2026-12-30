@@ -4,7 +4,6 @@ import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.os.Bundle
-import android.net.Uri
 import android.widget.Toast
 import android.provider.MediaStore
 import android.util.Log
@@ -115,15 +114,15 @@ class RexyPlaybackController internal constructor(
                     ?.takeIf { it.isNotBlank() }
                     ?: "Unknown artist"
 
-                val artworkSong = item.playbackUri()?.let { uri ->
+                val artworkSong = item.localConfiguration?.uri?.let { uri ->
                     LocalSong(
                         id = item.sourceSongId ?: 0L,
                         title = title,
                         artist = artist,
-                        durationMs = item.mediaMetadata.extras?.getLong(LISTENING_DURATION_MS) ?: 0L,
+                        durationMs = item.playbackExtras?.getLong(LISTENING_DURATION_MS) ?: 0L,
                         uri = uri,
                         album = item.mediaMetadata.albumTitle?.toString() ?: "Unknown album",
-                        persistentKey = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY)
+                        persistentKey = item.playbackExtras?.getString(PLAYBACK_SONG_KEY)
                     )
                 }
 
@@ -259,10 +258,10 @@ class RexyPlaybackController internal constructor(
                     ?.toString()
                     ?.takeIf { it.isNotBlank() }
                     ?: "Unknown artist",
-                durationMs = item.mediaMetadata.extras?.getLong(LISTENING_DURATION_MS)?.takeIf { it > 0L } ?: duration,
+                durationMs = item.playbackExtras?.getLong(LISTENING_DURATION_MS)?.takeIf { it > 0L } ?: duration,
                 album = item.mediaMetadata.albumTitle?.toString() ?: "Unknown album",
-                persistentKey = item.mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY),
-                uri = item.playbackUri()
+                persistentKey = item.playbackExtras?.getString(PLAYBACK_SONG_KEY),
+                uri = item.localConfiguration?.uri
                     ?: ContentUris.withAppendedId(
                         MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                         id
@@ -296,7 +295,7 @@ class RexyPlaybackController internal constructor(
                 else it
             },
             currentQueueEntryId = item?.queueEntryId,
-            collectionId = item?.mediaMetadata?.extras?.getString(COLLECTION_ID)
+            collectionId = item?.playbackExtras?.getString(COLLECTION_ID)
                 ?.takeUnless { player.playbackState == Player.STATE_ENDED }
         )
         syncProgressPolling()
@@ -443,7 +442,7 @@ class RexyPlaybackController internal constructor(
 
         fun submit(items: List<MediaItem>) {
             QueueStartupProfile.measure("controller_set_timeline", items.size) {
-                player.setMediaItems(items, startIndex, positionMs)
+                player.setMediaItems(items.map { it.toPlaybackRequest() }, startIndex, positionMs)
             }
             QueueStartupProfile.measure("controller_prepare_and_play", items.size) {
                 player.prepare()
@@ -493,7 +492,7 @@ class RexyPlaybackController internal constructor(
     fun startMemoryRadio() = startMemoryRadio(DEFAULT_MEMORY_RADIO_ID, null)
 
     internal fun toggleMemoryCollection(collectionId: String, orderedMemoryIds: List<String>, shuffle: Boolean = false) {
-        if (controller?.currentMediaItem?.mediaMetadata?.extras?.getString(COLLECTION_ID) == collectionId &&
+        if (controller?.currentMediaItem?.playbackExtras?.getString(COLLECTION_ID) == collectionId &&
             controller?.playbackState != Player.STATE_ENDED
         ) togglePlayback()
         else startMemoryRadio(collectionId, orderedMemoryIds, shuffle)
@@ -691,14 +690,11 @@ internal fun momentStartPosition(savedPositionMs: Long, durationMs: Long): Long 
     (savedPositionMs.coerceAtLeast(0L) - 5_000L).coerceAtLeast(0L)
         .coerceAtMost(durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
 
-private fun MediaItem.playbackUri(): Uri? = localConfiguration?.uri
-    ?: mediaMetadata.extras?.getString(PLAYBACK_SONG_URI)?.let(Uri::parse)
-
-private val MediaItem.queueEntryId: String?
-    get() = mediaMetadata.extras?.getString(PLAYBACK_QUEUE_ENTRY_ID)
+internal val MediaItem.queueEntryId: String?
+    get() = playbackExtras?.getString(PLAYBACK_QUEUE_ENTRY_ID)
 
 private fun MediaItem.matches(song: LocalSong): Boolean =
-    playbackUri() == song.uri && mediaMetadata.extras?.getString(PLAYBACK_SONG_KEY) == song.stableKey
+    localConfiguration?.uri == song.uri && playbackExtras?.getString(PLAYBACK_SONG_KEY) == song.stableKey
 
 internal fun buildPlaybackItems(
     songs: List<LocalSong>,
@@ -714,7 +710,6 @@ internal fun buildPlaybackItems(
             id?.let { putString(COLLECTION_ID, it) }
             putString(PLAYBACK_QUEUE_ENTRY_ID, "$queueId:$index")
             putString(PLAYBACK_SONG_KEY, track.stableKey)
-            putString(PLAYBACK_SONG_URI, track.uri.toString())
             track.mediaVolume?.let { putString(PLAYBACK_MEDIA_VOLUME, it) }
             putListeningSong(ListeningSong(track))
             if (index == startIndex) putListeningStart(start)
@@ -722,13 +717,13 @@ internal fun buildPlaybackItems(
         MediaItem.Builder()
             .setMediaId(track.id.toString())
             .setUri(track.uri)
+            .setTag(extras)
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(track.title)
                     .setArtist(track.artist)
                     .setAlbumTitle(track.album)
                     .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                    .setExtras(extras)
                     .build()
             )
             .build()

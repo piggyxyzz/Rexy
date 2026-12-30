@@ -83,6 +83,25 @@ class SettingsInfoTest {
 
     @Test fun thirdPartyNoticesOpenInDarkAppearance() = verifyThirdPartyNotices(dark = true)
 
+    @Test fun privacyDisclosuresInLightAppearance() = verifyPrivacy(dark = false)
+
+    @Test fun privacyDisclosuresInDarkAppearance() = verifyPrivacy(dark = true)
+
+    private fun verifyPrivacy(dark: Boolean) {
+        showSettings(dark)
+        compose.onNode(hasText("Privacy") and hasClickAction()).performScrollTo().performClick()
+        val list = compose.onNode(hasScrollToIndexAction())
+        for (text in listOf("back up or transfer only", "without encryption", "paired Rexy Connect computer",
+            "All three lookups are on by default", "Looks up lyrics", "Find metadata sends",
+            "Wikidata receives", "IP address")) {
+            val match = hasText(text, substring = true)
+            list.performScrollToNode(match)
+            compose.onNode(match).assertIsDisplayed()
+        }
+        Espresso.pressBack()
+        compose.onNode(hasText("Privacy") and hasClickAction()).assertIsDisplayed()
+    }
+
     private fun verifyThirdPartyNotices(dark: Boolean) {
         showSettings(dark)
         compose.onNode(hasText("Open-source licenses") and hasClickAction()).performScrollTo().performClick()
