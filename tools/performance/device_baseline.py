@@ -20,13 +20,13 @@ def command(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
-def verify(sdk):
+def verify(sdk, *, performance=True):
     aapt = sdk / "build-tools/36.0.0/aapt"
     for apk, expected in [(APP_APK, APP), (TEST_APK, TEST)]:
         badging = command(aapt, "dump", "badging", str(apk))
         if not badging.splitlines()[0].startswith(f"package: name='{expected}' "):
             raise RuntimeError(f"Unexpected application ID in {apk}")
-        if expected == APP and "application-debuggable" in badging:
+        if performance and expected == APP and "application-debuggable" in badging:
             raise RuntimeError("Build the isolated app with -PrexyPerformanceBaseline")
     packaged = BUILD / "intermediates/packaged_manifests"
     app = ET.parse(packaged / "instrumented/processInstrumentedManifestForPackage/AndroidManifest.xml").getroot()

@@ -347,23 +347,42 @@ internal suspend fun enableBaselineArtworkCounters(app: Context) {
     LocalArtworkReader.javaClass.getDeclaredField("debug").apply { isAccessible = true }.setBoolean(null, true)
 }
 
-internal fun writeArtworkFixtures(directory: File, count: Int): List<LocalSong> {
+internal fun writeArtworkFixtures(
+    directory: File,
+    count: Int,
+    lyrics: String? = null,
+    extendFirstTrack: Boolean = false,
+    artwork: (Int) -> ByteArray = { baselineEmbeddedPicture(it) }
+): List<LocalSong> {
     val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("artwork/without-cover.mp3").use { it.readBytes() }
     val tagSize = (6..9).fold(0) { current, i -> (current shl 7) or (audio[i].toInt() and 127) }
     val audioOffset = 10 + tagSize
     return List(count) { i ->
-        val picture = baselineEmbeddedPicture(i)
+        val picture = artwork(i)
+        val lyricFrame = lyrics?.let { byteArrayOf(0) + "eng".toByteArray() + byteArrayOf(0) + it.toByteArray() }
         val file = File(directory, "cover-$i.mp3")
         DataOutputStream(file.outputStream().buffered()).use { output ->
             output.writeBytes("ID3")
             output.write(byteArrayOf(3, 0, 0))
-            val size = picture.size + 10
+            val size = picture.size + 10 + (lyricFrame?.let { it.size + 10 } ?: 0)
             for (shift in (21 downTo 0 step 7)) output.writeByte((size shr shift) and 127)
             output.writeBytes("APIC")
             output.writeInt(picture.size)
             output.writeShort(0)
             output.write(picture)
-            repeat(8) { output.write(audio, audioOffset, audio.size - audioOffset) }
+            lyricFrame?.let {
+                output.writeBytes("USLT")
+                output.writeInt(it.size)
+                output.writeShort(0)
+                output.write(it)
+            }
+            if (extendFirstTrack && i == 0) {
+                // As in IntegratedMediaFixture, omit the Info frame declaring a 400 ms track.
+                val offset = audioOffset + 182
+                repeat(453) { output.write(audio, offset, audio.size - offset) }
+            } else {
+                repeat(8) { output.write(audio, audioOffset, audio.size - audioOffset) }
+            }
         }
         LocalSong(i.toLong(), "Cover ${i.toString().padStart(2, '0')}", "Fixture", 2_000, Uri.fromFile(file))
     }.also { Log.i("RexyArtworkBench", "fixture tracks=$count fileBytes=${directory.listFiles().orEmpty().sumOf { it.length() }}") }
