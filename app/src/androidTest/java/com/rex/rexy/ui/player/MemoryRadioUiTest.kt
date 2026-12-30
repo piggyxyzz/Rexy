@@ -71,8 +71,13 @@ class MemoryRadioUiTest {
             compose.onNodeWithText("1:20").assertIsDisplayed()
             compose.onNodeWithText("1:34").assertIsDisplayed()
             if (!appearance) {
-                compose.onNodeWithText("Memory Drop").performClick()
-                compose.waitUntil(5000) { compose.onAllNodesWithText("Moment saved").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription("Now Playing options").performClick()
+                compose.onNodeWithText("Save moment").performClick()
+                compose.waitUntil(5000) {
+                    compose.onAllNodesWithText("Personal note (optional)").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNode(hasText("Save moment") and hasClickAction()).performClick()
+                compose.waitUntil(5000) { compose.onAllNodesWithText("Save moment").fetchSemanticsNodes().isEmpty() }
                 val saved = RexyDatabase.create(app).memories().readAll().single { it.songKey == song.stableKey }
                 assertEquals(80000L, saved.playbackPositionMs)
             }

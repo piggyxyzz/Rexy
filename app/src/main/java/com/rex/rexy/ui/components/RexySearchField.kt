@@ -17,6 +17,7 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -33,21 +34,23 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -63,6 +66,32 @@ import com.rex.rexy.ui.theme.focusEdge
 import com.rex.rexy.ui.theme.isLight
 import com.rex.rexy.ui.theme.recessedSurface
 
+internal val LocalSearchFocus = staticCompositionLocalOf<RexySearchFocus?> { null }
+
+/** Install at the root of each window that hosts search so sibling controls share the gesture gate. */
+@Composable
+internal fun RexySearchFocusHost(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val focus = remember { RexySearchFocus() }
+    CompositionLocalProvider(LocalSearchFocus provides focus) {
+        Box(modifier.then(focus.outsideTaps), content = content)
+    }
+}
+
+@Composable
+private fun rememberDismissSearchFocus(): () -> Unit {
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    return remember(focusManager, keyboard) {
+        {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun rememberRexySearchInteractions(
@@ -70,41 +99,68 @@ internal fun rememberRexySearchInteractions(
     onQueryChange: (String) -> Unit,
     active: Boolean = true
 ): RexySearchInteractions {
-    val focusManager = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    val search = remember(focusManager, keyboard) {
-        RexySearchInteractions {
-            focusManager.clearFocus()
-            keyboard?.hide()
-        }
-    }
+    val host = LocalSearchFocus.current
+    val focus = host ?: remember { RexySearchFocus() }
+    val dismiss = rememberDismissSearchFocus()
     // Let the system dismiss the IME before clearing the query or leaving the page.
     BackHandler(enabled = active && query.isNotEmpty() && !WindowInsets.isImeVisible) {
-        search.dismiss()
+        dismiss()
         onQueryChange("")
     }
-    return search
+    return RexySearchInteractions(dismiss, focus, if (host == null) focus.outsideTaps else Modifier)
 }
 
-internal class RexySearchInteractions(val dismiss: () -> Unit) {
-    private var fieldBounds = Rect.Zero
-    private var pageOrigin = Offset.Zero
+internal class RexySearchInteractions(
+    val dismiss: () -> Unit,
+    val focus: RexySearchFocus,
+    val pageModifier: Modifier
+)
 
-    val fieldModifier = Modifier.onGloballyPositioned { fieldBounds = it.boundsInRoot() }
-    val pageModifier = Modifier.onGloballyPositioned { pageOrigin = it.positionInRoot() }
+internal class RexySearchFocus {
+    class Field(val dismiss: () -> Unit) {
+        var coordinates: LayoutCoordinates? = null
+    }
+
+    private var hostCoordinates: LayoutCoordinates? = null
+    private var focused: Field? = null
+
+    fun dismissFocusedField() {
+        focused?.dismiss?.invoke()
+    }
+
+    fun update(field: Field, isFocused: Boolean) {
+        if (isFocused) focused = field
+        else if (focused === field) focused = null
+    }
+
+    val outsideTaps = Modifier.onGloballyPositioned { hostCoordinates = it }
         .pointerInput(this) {
-            // Observe taps without taking clicks or scroll gestures from the page.
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
-                if (fieldBounds.contains(pageOrigin + down.position)) return@awaitEachGesture
+                val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                val field = focused ?: return@awaitEachGesture
+                val host = hostCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                val fieldCoordinates = field.coordinates?.takeIf { it.isAttached }
+                if (fieldCoordinates != null && host.localBoundingBoxOf(fieldCoordinates).contains(down.position)) {
+                    return@awaitEachGesture
+                }
+
+                // Reserve the tap before children can show press feedback. Scroll handlers
+                // can still claim the unconsumed movement when the pointer crosses slop.
+                down.consume()
+                var singlePointer = true
                 do {
-                    val event = awaitPointerEvent(PointerEventPass.Final)
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (event.changes.size > 1 ||
-                        (change.position - down.position).getDistance() > viewConfiguration.touchSlop
-                    ) break
-                    if (!change.pressed) dismiss()
-                } while (change.pressed)
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val primary = event.changes.firstOrNull { it.id == down.id }
+                    if (primary != null &&
+                        (primary.position - down.position).getDistance() > viewConfiguration.touchSlop
+                    ) return@awaitEachGesture
+                    if (event.changes.any { it.id != down.id }) singlePointer = false
+                    val released = primary?.changedToUp() == true
+                    for (change in event.changes) {
+                        if (change.pressed != change.previousPressed) change.consume()
+                    }
+                    if (released && singlePointer && focused === field) field.dismiss()
+                } while (event.changes.any { it.pressed })
             }
         }
 }
@@ -114,26 +170,35 @@ internal fun RexySearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     placeholder: String,
-    onSearch: () -> Unit,
+    onSearch: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    showCancel: Boolean = false
+    showCancel: Boolean = false,
+    searchInteractions: RexySearchInteractions? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val focusManager = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = searchInteractions?.focus ?: LocalSearchFocus.current
+    val dismiss = rememberDismissSearchFocus()
+    val field = remember(dismiss) { RexySearchFocus.Field(dismiss) }
+    DisposableEffect(focus, field) {
+        onDispose { focus?.update(field, isFocused = false) }
+    }
     val fill by animateColorAsState(
         if (focused) colors.surfaceContainerHighest else colors.recessedSurface,
         spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "Search field surface"
     )
 
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier.fillMaxWidth().onGloballyPositioned { field.coordinates = it },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
             modifier = Modifier.weight(1f)
+                .onFocusChanged { focus?.update(field, it.isFocused) }
                 .background(
                     Brush.verticalGradient(listOf(lerp(fill, colors.onSurface, 0.035f), fill)),
                     CircleShape
@@ -157,7 +222,7 @@ internal fun RexySearchField(
             shape = CircleShape,
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+            keyboardActions = KeyboardActions(onSearch = { (onSearch ?: dismiss)() }),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = Color.Transparent,
                 unfocusedContainerColor = Color.Transparent,
@@ -180,8 +245,7 @@ internal fun RexySearchField(
                 Box(
                     Modifier.padding(start = 4.dp).clip(CircleShape).clickable(role = Role.Button) {
                         onQueryChange("")
-                        focusManager.clearFocus()
-                        keyboard?.hide()
+                        dismiss()
                     }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {

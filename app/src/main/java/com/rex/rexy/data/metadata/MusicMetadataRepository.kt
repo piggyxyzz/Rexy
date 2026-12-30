@@ -1,6 +1,7 @@
 package com.rex.rexy.data.metadata
 
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.IndexedLibrary
 import com.rex.rexy.data.local.SongKey
 import com.rex.rexy.data.local.stableKey
 import java.util.concurrent.TimeUnit
@@ -35,7 +36,7 @@ internal class MusicMetadataRepository(
             val metadata = matches[song.metadataKey]?.metadata()
             val draft = corrections[song.stableKey]
             if (metadata == null && draft == null) song else song.copy(enrichedMetadata = metadata, correction = draft)
-        }
+        }?.let(::IndexedLibrary)
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     suspend fun candidates(query: MetadataQuery): List<MusicBrainzRecording> = withContext(Dispatchers.IO) {

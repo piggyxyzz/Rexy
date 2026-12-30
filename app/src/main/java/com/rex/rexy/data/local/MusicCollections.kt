@@ -42,7 +42,7 @@ internal object MusicCollections {
         val app = context.applicationContext
         worker.execute {
             try {
-                libraryByUri = songs.associateBy { it.uri }
+                libraryByUri = songs.songsByUri()
                 libraryByKey = songs.groupBy { it.stableKey }
                 val db = getDatabase(app)
                 reconcileFavorites(db)

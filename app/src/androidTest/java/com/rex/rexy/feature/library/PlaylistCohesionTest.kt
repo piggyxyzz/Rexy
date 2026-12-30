@@ -64,8 +64,14 @@ class PlaylistCohesionTest {
             }
 
             compose.onNodeWithText("Add songs").performClick()
-            compose.onNode(hasSetTextAction()).performTextInput("Bra")
-            compose.onNodeWithText("Bravo").performClick()
+            val field = compose.onNode(hasSetTextAction())
+            field.performTextInput("Bra")
+            val bravo = compose.onNodeWithText("Bravo")
+            bravo.performTouchInput { click() }
+            field.assertIsNotFocused().assertTextContains("Bra")
+            bravo.assertIsOff()
+            bravo.performTouchInput { click() }
+            bravo.assertIsOn()
             compose.onNodeWithText("Add (1)").assertIsDisplayed().performClick()
             compose.waitUntil(5_000) { runBlocking { PlaylistStore.observeTracks(context, id).first().size == 3 } }
             compose.onNodeWithText("Custom order").performClick()

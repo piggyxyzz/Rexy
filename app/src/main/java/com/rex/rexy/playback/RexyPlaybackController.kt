@@ -508,12 +508,7 @@ class RexyPlaybackController internal constructor(
         }
         queuePreparation = scope.launch {
             try {
-                val ids = if (shuffle && orderedMemoryIds != null) withContext(Dispatchers.Default) {
-                    shuffledQueue(orderedMemoryIds).let {
-                        if (it == orderedMemoryIds && it.size > 1) it.drop(1) + it.first() else it
-                    }
-                } else orderedMemoryIds
-                service.startMemoryRadio(collectionId, ids)
+                service.startMemoryRadio(collectionId, orderedMemoryIds, shuffle)
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (failure: Exception) {

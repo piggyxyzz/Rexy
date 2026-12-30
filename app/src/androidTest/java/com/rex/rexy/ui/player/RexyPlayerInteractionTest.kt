@@ -7,10 +7,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -19,6 +28,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.playback.PlaybackUiState
+import com.rex.rexy.ui.components.RexySearchField
+import com.rex.rexy.ui.components.RexySearchFocusHost
 import com.rex.rexy.ui.theme.RexyTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -29,6 +40,29 @@ class RexyPlayerInteractionTest {
         override var scaleFactor = 1f
     }
     @get:Rule val compose = createComposeRule(effectContext = motionScale)
+
+    @Test
+    fun expandingFromSearchLeavesTheFirstLyricsTapAvailable() {
+        val query = mutableStateOf("")
+        compose.setContent {
+            RexyTheme {
+                RexySearchFocusHost {
+                    RexySearchField(query.value, { query.value = it }, "Search")
+                    TestPlayer(openRequest = 0)
+                }
+            }
+        }
+
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextInput("fixture")
+        field.assertIsFocused()
+        val mini = compose.onNodeWithText("Test track")
+        val travel = with(compose.density) { 250.dp.toPx() }
+        mini.performTouchInput { swipeUp(startY = centerY, endY = centerY - travel) }
+        compose.onNodeWithContentDescription("Open lyrics").performTouchInput { click() }
+        compose.onAllNodesWithContentDescription("Close lyrics")[0].assertExists()
+        field.assertIsNotFocused().assertTextContains("fixture")
+    }
 
     @Test
     fun backReversesExpansionAndStaysWithThePlayerUntilCollapseFinishes() {

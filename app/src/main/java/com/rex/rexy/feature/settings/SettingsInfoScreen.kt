@@ -41,6 +41,13 @@ internal enum class SettingsInfoPage(
         R.drawable.rexy_profile_outline,
         heading = "Credits"
     ),
+    RexyLicense(
+        "Rexy",
+        R.drawable.rexy_clipboard,
+        "GNU General Public License v3.0 only (GPL-3.0-only)",
+        listOf("gpl-3.0.txt"),
+        heading = "Rexy license"
+    ),
     Apache(
         "Apache License 2.0",
         R.drawable.rexy_clipboard,
@@ -50,8 +57,12 @@ internal enum class SettingsInfoPage(
     TagLib(
         "TagLib and Android wrapper",
         R.drawable.rexy_clipboard,
-        "Mozilla Public License 1.1 and Apache License 2.0",
-        listOf("audio-tag-editor-notices.txt", "kyant-taglib-apache-2.0.txt", "taglib-mpl-1.1.txt")
+        "GNU GPL v3.0 only, Apache 2.0, and dependency notices",
+        listOf(
+            "audio-tag-editor-notices.txt", "taglib-authors.txt", "gpl-3.0.txt",
+            "kyant-taglib-apache-2.0.txt", "utfcpp-boost-1.0.txt", "taglib-mpl-1.1.txt",
+            "llvm-runtime-notices.txt"
+        )
     ),
     Inter("Inter", R.drawable.rexy_clipboard, "SIL Open Font License 1.1", listOf("inter-ofl-1.1.txt"));
 
@@ -121,7 +132,7 @@ internal fun SettingsInfoScreen(page: SettingsInfoPage, onBack: () -> Unit, onOp
                 SettingsInfoPage.Licenses -> item {
                     SettingsPanel {
                         androidx.compose.foundation.layout.Column {
-                            listOf(SettingsInfoPage.Apache, SettingsInfoPage.TagLib, SettingsInfoPage.Inter)
+                            listOf(SettingsInfoPage.RexyLicense, SettingsInfoPage.Apache, SettingsInfoPage.TagLib, SettingsInfoPage.Inter)
                                 .forEachIndexed { index, entry ->
                                     if (index > 0) SettingsDivider()
                                     SettingsInfoRow(entry, onOpen)
@@ -130,7 +141,7 @@ internal fun SettingsInfoScreen(page: SettingsInfoPage, onBack: () -> Unit, onOp
                     }
                 }
                 SettingsInfoPage.Credits -> item { Credits() }
-                SettingsInfoPage.Apache, SettingsInfoPage.TagLib, SettingsInfoPage.Inter -> when (val text = license) {
+                SettingsInfoPage.RexyLicense, SettingsInfoPage.Apache, SettingsInfoPage.TagLib, SettingsInfoPage.Inter -> when (val text = license) {
                     null -> item { InfoParagraph("Loading license…") }
                     LicenseText.Unavailable -> item { InfoParagraph("The bundled license couldn’t be opened.") }
                     is LicenseText.Ready -> items(text.blocks) { block ->

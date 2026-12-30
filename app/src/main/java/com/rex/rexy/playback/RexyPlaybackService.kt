@@ -70,7 +70,6 @@ class RexyPlaybackService : MediaSessionService() {
         val shuffleOrder: IntArray?
     )
 
-    private var queueRevision = 0L
     private var normalQueue: NormalQueue? = null
     private val transportPreferences by lazy { getSharedPreferences("normal_transport", MODE_PRIVATE) }
 
@@ -81,29 +80,34 @@ class RexyPlaybackService : MediaSessionService() {
 
     internal suspend fun startMemoryRadio(
         collectionId: String = DEFAULT_MEMORY_RADIO_ID,
-        orderedMemoryIds: List<String>? = null
+        orderedMemoryIds: List<String>? = null,
+        shuffle: Boolean = false
     ) {
         val player = checkNotNull(localPlayer)
         val request = ++memoryRequest
-        val revision = queueRevision
         val original = normalQueue
-        val moments = MemoryRadioCatalog.get(applicationContext).forPlayback(orderedMemoryIds)
+        fun superseded() = destroyed || request != memoryRequest || normalQueue !== original
+
+        val ids = if (shuffle && orderedMemoryIds != null) withContext(Dispatchers.Default) {
+            shuffledQueue(orderedMemoryIds).let {
+                if (it == orderedMemoryIds && it.size > 1) it.drop(1) + it.first() else it
+            }
+        } else orderedMemoryIds
+        if (superseded()) return
+        val moments = MemoryRadioCatalog.get(applicationContext).forPlayback(ids)
+        if (superseded()) return
         require(moments.isNotEmpty()) { "No playable saved moments." }
         val sources = memoryRadioSources(applicationContext, collectionId, moments)
         val notes = withContext(Dispatchers.Default) {
             moments.associate { it.segment.memoryId to it.segment.note }
         }
 
-        fun checkRequest() {
-            check(!destroyed && !restoration.pending && request == memoryRequest && normalQueue === original &&
-                (original != null || revision == queueRevision)) { "The queue changed. Try again." }
-        }
-
-        checkRequest()
+        if (superseded()) return
+        check(!restoration.pending) { "The queue changed. Try again." }
         if (original == null) {
             val queue = preserveNormalQueue(player)
             currentCoroutineContext().ensureActive()
-            checkRequest()
+            if (superseded()) return
             check(player.currentMediaItemIndex == queue.index && player.repeatMode == queue.repeat &&
                 player.shuffleModeEnabled == queue.shuffle) { "The queue changed. Try again." }
             normalQueue = queue
@@ -242,12 +246,12 @@ class RexyPlaybackService : MediaSessionService() {
         }
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-            if (reason == Player.DISCONTINUITY_REASON_SEEK) queueRevision++
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) memoryRequest++
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
-                queueRevision++
+                memoryRequest++
                 playlistChanged = true
             }
         }
@@ -476,7 +480,7 @@ class RexyPlaybackService : MediaSessionService() {
         playEventTracker = tracker
         player.addListener(tracker)
         player.addListener(persistenceListener)
-        mediaSession = MediaSession.Builder(this, ListeningCommandPlayer(player, tracker)).build()
+        mediaSession = MediaSession.Builder(this, ListeningCommandPlayer(player, tracker) { memoryRequest++ }).build()
         localPlayer = player
         connectPlayer = mediaSession?.player
 

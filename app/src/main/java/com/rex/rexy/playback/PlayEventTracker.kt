@@ -34,25 +34,66 @@ internal fun Bundle.putListeningStart(start: ListeningStart) {
 
 /** Media3 reports both an indexed selection and a skip as a seek transition. */
 @OptIn(UnstableApi::class)
-internal class ListeningCommandPlayer(player: Player, private val tracker: PlayEventTracker) : ForwardingPlayer(player) {
+internal class ListeningCommandPlayer(
+    player: Player,
+    private val tracker: PlayEventTracker,
+    private val onTransport: () -> Unit = {}
+) : ForwardingPlayer(player) {
+    // Even an idempotent pause supersedes a pending radio start without firing a player event.
+    override fun play() {
+        onTransport()
+        super.play()
+    }
+
+    override fun pause() {
+        onTransport()
+        super.pause()
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        onTransport()
+        super.setPlayWhenReady(playWhenReady)
+    }
+
+    override fun seekTo(positionMs: Long) {
+        onTransport()
+        super.seekTo(positionMs)
+    }
+
+    override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+        onTransport()
+        super.seekTo(mediaItemIndex, positionMs)
+    }
+
     override fun setMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long) =
         QueueStartupProfile.measure("service_apply_timeline", mediaItems.size) {
             super.setMediaItems(mediaItems, startIndex, startPositionMs)
         }
 
     override fun setRepeatMode(repeatMode: Int) {
-        if (currentMediaItem?.isMemorySegment != true) super.setRepeatMode(repeatMode)
+        if (currentMediaItem?.isMemorySegment != true) {
+            onTransport()
+            super.setRepeatMode(repeatMode)
+        }
     }
 
     override fun setShuffleModeEnabled(enabled: Boolean) {
-        if (currentMediaItem?.isMemorySegment != true) super.setShuffleModeEnabled(enabled)
+        if (currentMediaItem?.isMemorySegment != true) {
+            onTransport()
+            super.setShuffleModeEnabled(enabled)
+        }
     }
 
-    override fun seekToNext() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToNext() }
-    override fun seekToNextMediaItem() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToNextMediaItem() }
-    override fun seekToPrevious() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToPrevious() }
-    override fun seekToPreviousMediaItem() = tracker.withCommand(ListeningEnd.MANUAL_SKIP) { super.seekToPreviousMediaItem() }
-    override fun stop() = tracker.withCommand(ListeningEnd.STOPPED) { super.stop() }
+    private fun transport(reason: ListeningEnd, action: () -> Unit) {
+        onTransport()
+        tracker.withCommand(reason, action)
+    }
+
+    override fun seekToNext() = transport(ListeningEnd.MANUAL_SKIP) { super.seekToNext() }
+    override fun seekToNextMediaItem() = transport(ListeningEnd.MANUAL_SKIP) { super.seekToNextMediaItem() }
+    override fun seekToPrevious() = transport(ListeningEnd.MANUAL_SKIP) { super.seekToPrevious() }
+    override fun seekToPreviousMediaItem() = transport(ListeningEnd.MANUAL_SKIP) { super.seekToPreviousMediaItem() }
+    override fun stop() = transport(ListeningEnd.STOPPED) { super.stop() }
 }
 
 internal class PlayEventTracker(

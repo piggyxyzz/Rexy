@@ -87,7 +87,7 @@ internal fun DownloadedLyricsScreen(
                     onQueryChange = changeQuery,
                     placeholder = "Songs or artists",
                     onSearch = search.dismiss,
-                    modifier = search.fieldModifier,
+                    searchInteractions = search,
                     showCancel = true
                 )
                 Spacer(Modifier.height(8.dp))

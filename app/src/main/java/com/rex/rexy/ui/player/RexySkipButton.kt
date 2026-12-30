@@ -110,9 +110,7 @@ internal fun RexyTransportButton(
                 .pointerInput(enabled, hasHold) {
                     if (!enabled || !hasHold) return@pointerInput
                     awaitEachGesture {
-                        val down = awaitFirstDown(
-                            requireUnconsumed = false, pass = PointerEventPass.Initial
-                        )
+                        val down = awaitFirstDown(pass = PointerEventPass.Initial)
                         hold.finish()
                         hold.press = null
                         hold.pointerDown = true

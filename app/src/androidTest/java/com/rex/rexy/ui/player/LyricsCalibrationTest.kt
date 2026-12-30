@@ -86,7 +86,7 @@ class LyricsCalibrationTest {
         compose.setContent {
             RexyTheme {
                 SyncedLyrics(
-                    lines = corrected, positionMs = 77100, onSeek = { seek = it },
+                    lines = corrected, positionMs = { 77100 }, onSeek = { seek = it },
                     captureMoment = { MomentSelection(it.timeMs, it.text) },
                     onSaveMoment = { moment = it }, modifier = Modifier.fillMaxSize()
                 )

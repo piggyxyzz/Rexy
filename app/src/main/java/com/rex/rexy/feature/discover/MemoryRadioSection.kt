@@ -87,7 +87,7 @@ internal fun rememberMemoryRadioContent(
             emit(MemoryRadioContent(collections, when {
                 collections.isNotEmpty() -> null
                 catalog.savedCount > 0 -> "Saved moments will appear here when their audio is available."
-                else -> "Play a song and tap Memory Drop in Now Playing, or save a moment from synced lyrics."
+                else -> "Choose Save moment from the Now Playing menu, or save a moment from synced lyrics."
             }))
         }.distinctUntilChanged().flowOn(Dispatchers.Default).retryWhen { error, _ ->
             if (error !is Exception) return@retryWhen false

@@ -357,8 +357,6 @@ private fun ShortcutPicker(
     val category = selection.category
     val term = selection.query.trim()
     val list = rememberLazyListState()
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focus = LocalFocusManager.current
     val visibleRows = remember(catalog, pinned, category) {
         catalog.categories.getValue(category).asSequence().filterNot { it.id in pinned }.take(7).count()
             .coerceAtLeast(4)
@@ -386,10 +384,6 @@ private fun ShortcutPicker(
                     }
                 },
                 placeholder = "Search shortcuts",
-                onSearch = {
-                    focus.clearFocus()
-                    keyboard?.hide()
-                },
                 modifier = Modifier.padding(top = 6.dp)
             )
         }

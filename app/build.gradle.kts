@@ -72,7 +72,7 @@ ksp {
 }
 
 dependencies {
-    implementation("io.github.kyant0:taglib:1.0.6")
+    implementation(project(":taglib"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

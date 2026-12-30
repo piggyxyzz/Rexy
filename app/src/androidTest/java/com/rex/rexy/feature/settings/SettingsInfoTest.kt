@@ -50,6 +50,8 @@ class SettingsInfoTest {
         Espresso.pressBack()
 
         compose.onNode(hasText("Open-source licenses") and hasClickAction()).performScrollTo().performClick()
+        openAndVerifyRexyLicense()
+        Espresso.pressBack()
         compose.onNode(hasText("TagLib and Android wrapper") and hasClickAction()).performClick()
         compose.waitUntil(5000) {
             compose.onAllNodesWithText("Rexy uses Kyant0", substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -69,6 +71,21 @@ class SettingsInfoTest {
         compose.onNodeWithText("Credits").assertIsDisplayed()
         Espresso.pressBack()
         credits.assertIsDisplayed()
+    }
+
+    @Test fun rexyLicenseOpensInDarkAppearance() {
+        showSettings(dark = true)
+        compose.onNode(hasText("Open-source licenses") and hasClickAction()).performScrollTo().performClick()
+        openAndVerifyRexyLicense()
+    }
+
+    private fun openAndVerifyRexyLicense() {
+        compose.onNode(hasText("GNU General Public License v3.0 only (GPL-3.0-only)") and hasClickAction())
+            .performClick()
+        compose.onNodeWithText("Rexy license").assertIsDisplayed()
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithText("GNU GENERAL PUBLIC LICENSE", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test fun onlySevenConsecutiveVersionTapsOpenTheHiddenSheet() {

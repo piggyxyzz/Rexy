@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -62,6 +63,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.rex.rexy.R
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.stableKey
+import com.rex.rexy.data.lyrics.LyricsRepository
 import com.rex.rexy.feature.library.LocalSongRow
 import com.rex.rexy.ui.components.ArtistPortrait
 import com.rex.rexy.ui.components.LocalSongArtwork
@@ -79,12 +83,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val PREFS = "rexy_search"
 private const val KEY_RECENT = "recent"
 private const val MAX_RECENT = 8
+private const val INITIAL_LYRIC_MATCHES = 5
 private const val DEVELOPER_COMMAND = "/developer"
 
 private fun String.isBackgroundCommand() = trim().equals("/enable ads", ignoreCase = true)
@@ -132,6 +139,14 @@ private data class SearchContentState(
     val matches: List<LocalSong>,
     val artistMatches: List<ArtistEntry>
 )
+
+private data class LyricsSearchResults(
+    val term: String,
+    val matches: List<LyricMatch>,
+    val queue: List<LocalSong>
+)
+
+private data class CheckedLyricsQuery(val phrase: LyricsPhrase?)
 
 private fun loadRecent(context: Context): List<String> =
     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -192,6 +207,7 @@ internal fun SearchScreen(
     val latestPermission by rememberUpdatedState(permissionGranted)
     val latestLibraryReader by rememberUpdatedState(readPlaybackLibrary)
     val latestSongSelected by rememberUpdatedState(onSongSelected)
+    var lyricsEnabled by remember(active, permissionGranted) { mutableStateOf(false) }
     val playbackScope = rememberCoroutineScope()
     var playbackRequest by remember { mutableStateOf<Job?>(null) }
 
@@ -203,6 +219,7 @@ internal fun SearchScreen(
     var developerNoteRequested by remember { mutableStateOf(false) }
     val changeQuery: (String) -> Unit = { value ->
         developerNoteRequested = false
+        if (value.isBlank() && query.isNotBlank()) lyricsEnabled = false
         onQueryChange(value)
     }
 
@@ -223,8 +240,82 @@ internal fun SearchScreen(
     }
     val latestCommitSearch by rememberUpdatedState(commitSearch)
 
-    fun playResults(term: String, results: List<LocalSong>, selected: LocalSong? = null) {
-        if (!latestActive || !latestPermission || latestQuery != term) return
+    val term = query.trim()
+    // Clearing the query or leaving Search starts a new opt-in session.
+    LaunchedEffect(term.isEmpty()) {
+        if (term.isEmpty()) lyricsEnabled = false
+    }
+    val searchSavedLyrics = lyricsEnabled && active && permissionGranted && !hasError && songs.isNotEmpty()
+    val checkLyricsQuery = searchSavedLyrics && term.isNotEmpty() &&
+        term != DEVELOPER_COMMAND && !term.isBackgroundCommand()
+    var checkedLyricsQuery by remember(term, checkLyricsQuery) { mutableStateOf<CheckedLyricsQuery?>(null) }
+    LaunchedEffect(term, checkLyricsQuery) {
+        if (checkLyricsQuery) {
+            checkedLyricsQuery = withContext(Dispatchers.Default) {
+                CheckedLyricsQuery(LyricsPhrase.from(term) { ensureActive() })
+            }
+        }
+    }
+    val phrase = checkedLyricsQuery?.phrase
+    var showAllLyrics by remember(term, searchSavedLyrics) { mutableStateOf(false) }
+    // Defer the initial read until an eligible query, then reuse the live index
+    // while the filter stays enabled, including when the user edits the phrase.
+    var lyricsIndexRequested by remember(searchSavedLyrics) { mutableStateOf(false) }
+    LaunchedEffect(phrase != null) {
+        if (phrase != null) lyricsIndexRequested = true
+    }
+    val observeSavedLyrics = searchSavedLyrics && (phrase != null || lyricsIndexRequested)
+    var lyricsIndex by remember(songs, observeSavedLyrics) { mutableStateOf<LyricsSearchIndex?>(null) }
+    var lyricsIndexFailed by remember(songs, observeSavedLyrics) { mutableStateOf(false) }
+    LaunchedEffect(songs, observeSavedLyrics) {
+        if (!observeSavedLyrics) return@LaunchedEffect
+        fun reportFailure(failure: Exception) {
+            if (failure is CancellationException) throw failure
+            android.util.Log.w("RexySearch", "Unable to index saved lyrics", failure)
+            lyricsIndexFailed = true
+        }
+        try {
+            LyricsRepository.storedLyricsChanges(context.applicationContext, songs).collectLatest {
+                lyricsIndex = null
+                lyricsIndexFailed = false
+                try {
+                    lyricsIndex = LyricsSearchIndex.build(context.applicationContext, songs)
+                } catch (failure: Exception) {
+                    reportFailure(failure)
+                }
+            }
+        } catch (failure: Exception) {
+            reportFailure(failure)
+        }
+    }
+    val index = lyricsIndex
+    var lyricsResults by remember(index, term, phrase) { mutableStateOf<LyricsSearchResults?>(null) }
+    LaunchedEffect(index, term, phrase) {
+        if (phrase == null || index == null || index.isEmpty) return@LaunchedEffect
+        lyricsResults = withContext(Dispatchers.Default) {
+            val matches = index.match(phrase) { ensureActive() }
+            LyricsSearchResults(term, matches, matches.map { it.song })
+        }
+    }
+    val latestLyricsResults by rememberUpdatedState(lyricsResults)
+    val lyricsPending = checkLyricsQuery && (checkedLyricsQuery == null ||
+        (phrase != null && !lyricsIndexFailed && index?.isEmpty != true && lyricsResults == null))
+    val lyricsStatus = when {
+        lyricsPending -> "Searching saved lyrics…"
+        checkLyricsQuery && phrase == null -> "Use at least 3 different words and 10 characters across them."
+        checkLyricsQuery && lyricsIndexFailed -> "Saved lyrics couldn’t be searched."
+        else -> null
+    }
+
+    fun playResults(
+        term: String,
+        results: List<LocalSong>,
+        selected: LocalSong? = null,
+        lyrics: LyricsSearchResults? = null
+    ) {
+        fun canPlay() = latestActive && latestPermission && latestQuery == term &&
+            (lyrics == null || lyrics === latestLyricsResults)
+        if (!canPlay()) return
         playbackRequest?.cancel()
         val library = latestLibraryReader()
         if (library.isEmpty()) return
@@ -232,7 +323,7 @@ internal fun SearchScreen(
             val (song, queue) = withContext(Dispatchers.Default) {
                 resolveSearchPlayback(results, library, selected) { ensureActive() }
             } ?: return@launch
-            if (latestActive && latestPermission && latestQuery == term && latestLibraryReader() === library) {
+            if (canPlay() && latestLibraryReader() === library) {
                 latestDismissSearch()
                 latestCommitSearch(term)
                 latestSongSelected(song, queue)
@@ -240,9 +331,8 @@ internal fun SearchScreen(
         }
     }
 
-    val term = query.trim()
-
-    val searchMatches = session.matches?.takeIf { term.isNotEmpty() }
+    val cachedMatches = session.matches?.takeIf { term.isNotEmpty() }
+    val currentMatches = cachedMatches?.takeIf { it.term == term && it.library == songs }
     LaunchedEffect(songs, term, active, permissionGranted) {
         if (!permissionGranted) {
             session.index = null
@@ -257,7 +347,7 @@ internal fun SearchScreen(
             return@LaunchedEffect
         }
         if (songs.isEmpty()) return@LaunchedEffect
-        if (searchMatches?.term == term && searchMatches.library === songs) return@LaunchedEffect
+        if (currentMatches != null) return@LaunchedEffect
         val (index, matches) = withContext(Dispatchers.Default) {
             val index = cachedIndex ?: buildSearchIndex(songs) { ensureActive() }
             index to index.match(term) { ensureActive() }
@@ -277,9 +367,8 @@ internal fun SearchScreen(
     }
 
     // Defer the command until results can confirm that no library item matches.
-    val currentMatches = searchMatches?.takeIf { it.term == term && it.library == songs }
     val browseScroll = rememberScrollState()
-    val resultsScroll = key(searchMatches?.term ?: term) { rememberLazyListState() }
+    val resultsScroll = key(term) { rememberLazyListState() }
     val showDeveloperNote = developerNoteRequested && term == DEVELOPER_COMMAND &&
         currentMatches?.isEmpty == true
     LaunchedEffect(developerNoteRequested, currentMatches, term) {
@@ -298,21 +387,36 @@ internal fun SearchScreen(
         Spacer(Modifier.height(12.dp))
 
         Column(Modifier.padding(horizontal = 20.dp)) {
-            Text(
-                text = "Search",
-                style = MaterialTheme.typography.headlineSmall,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Search",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (permissionGranted && !hasError && songs.isNotEmpty()) {
+                    FilterChip(
+                        selected = lyricsEnabled,
+                        onClick = { lyricsEnabled = !lyricsEnabled },
+                        enabled = active,
+                        label = { Text("Search lyrics") },
+                        shape = CircleShape
+                    )
+                }
+            }
 
             Spacer(Modifier.height(16.dp))
 
             RexySearchField(
                 query = query,
                 onQueryChange = changeQuery,
-                placeholder = "Songs, artists, or albums",
-                modifier = search.fieldModifier,
+                placeholder = if (lyricsEnabled) "Songs, artists, albums, or lyrics" else "Songs, artists, albums",
+                searchInteractions = search,
                 showCancel = true,
                 onSearch = submit@{
                     if (query.isBackgroundCommand()) {
@@ -333,24 +437,27 @@ internal fun SearchScreen(
 
         Spacer(Modifier.height(20.dp))
 
+        val waitingForLyricsOnly = currentMatches?.isEmpty == true && lyricsPending
         val page = when {
             showDeveloperNote -> "developerNote"
             !permissionGranted -> "permission"
             isLoading -> "loading"
             hasError -> "error"
             songs.isEmpty() -> "empty"
-            term.isEmpty() || (searchMatches == null && browse != null) -> "browse"
-            searchMatches == null -> "pending"
-            searchMatches.isEmpty -> "noResults"
+            term.isEmpty() || (cachedMatches == null && browse != null) -> "browse"
+            currentMatches == null -> "pending"
+            waitingForLyricsOnly -> "pending"
+            lyricsResults?.matches?.isNotEmpty() == true -> "results"
+            currentMatches.isEmpty -> "noResults"
             else -> "results"
         }
 
         AnimatedContent(
             targetState = SearchContentState(
                 page = page,
-                term = searchMatches?.term ?: term,
-                matches = searchMatches?.songs.orEmpty(),
-                artistMatches = searchMatches?.artists.orEmpty()
+                term = term,
+                matches = currentMatches?.songs.orEmpty(),
+                artistMatches = currentMatches?.artists.orEmpty()
             ),
             contentKey = { if (it.page == "pending") "results" else it.page },
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -381,7 +488,16 @@ internal fun SearchScreen(
             val artistMatches = displayed.artistMatches
 
             when (displayed.page) {
-                "pending" -> Unit
+                "pending" -> {
+                    if (waitingForLyricsOnly && lyricsStatus != null) {
+                        Text(
+                            text = lyricsStatus,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    }
+                }
 
                 "developerNote" -> DeveloperNote()
 
@@ -463,7 +579,9 @@ internal fun SearchScreen(
                         )
 
                         Text(
-                            text = "Try a song, artist, or album name.",
+                            text = if (term == latestQuery && lyricsStatus != null) lyricsStatus
+                                else if (checkLyricsQuery) "Try a song, artist, album, or lyric phrase."
+                                else "Try a song, artist, or album.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -472,7 +590,7 @@ internal fun SearchScreen(
 
                 else -> {
                     val canPlay = active && permissionGranted && !hasError &&
-                        displayed.term == latestQuery && readPlaybackLibrary().isNotEmpty()
+                        displayed.term == latestQuery && currentMatches != null && readPlaybackLibrary().isNotEmpty()
                     LazyColumn(
                         state = resultsScroll,
                         modifier = Modifier.fillMaxSize(),
@@ -514,7 +632,7 @@ internal fun SearchScreen(
                             }
                         }
 
-                        item(key = "songs-header") {
+                        if (matches.isNotEmpty() || artistMatches.isNotEmpty()) item(key = "songs-header") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement =
@@ -558,11 +676,73 @@ internal fun SearchScreen(
                                 onClick = { playResults(displayed.term, matches, song) }
                             )
                         }
+
+                        if (displayed.term == latestQuery && lyricsStatus != null) {
+                            item(key = "lyrics-status") {
+                                Text(
+                                    lyricsStatus,
+                                    modifier = Modifier.padding(vertical = 12.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        // Outgoing animated content can retain its metadata rows during a query change.
+                        val lyricResults = lyricsResults?.takeIf { it.term == displayed.term }
+                        if (lyricResults != null && lyricResults.matches.isNotEmpty()) {
+                            item(key = "lyrics-header") {
+                                if (matches.isNotEmpty()) Spacer(Modifier.height(20.dp))
+                                SectionTitle("Lyrics matches")
+                                Spacer(Modifier.height(4.dp))
+                            }
+                            val visibleLyrics = if (showAllLyrics) lyricResults.matches
+                                else lyricResults.matches.take(INITIAL_LYRIC_MATCHES)
+                            items(visibleLyrics, key = { "lyrics:${it.song.stableKey}" }) { match ->
+                                LocalSongRow(
+                                    song = match.song,
+                                    enabled = canPlay,
+                                    showDuration = false,
+                                    supportingContent = { LyricExcerpt(match) },
+                                    onClick = { playResults(displayed.term, lyricResults.queue, match.song, lyrics = lyricResults) }
+                                )
+                            }
+                            if (!showAllLyrics && lyricResults.matches.size > INITIAL_LYRIC_MATCHES) {
+                                item(key = "lyrics-show-all") {
+                                    TextButton(onClick = { showAllLyrics = true }) {
+                                        Text("Show all (${lyricResults.matches.size})")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun LyricExcerpt(match: LyricMatch) {
+    val colors = MaterialTheme.colorScheme
+    Text(
+        text = buildAnnotatedString {
+            append(match.excerpt)
+            addStyle(
+                SpanStyle(
+                    color = colors.onPrimaryContainer,
+                    background = colors.primaryContainer,
+                    fontWeight = FontWeight.Bold
+                ),
+                match.highlightStart,
+                match.highlightEnd
+            )
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.onSurfaceVariant,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis
+    )
 }
 
 internal fun resolveSearchPlayback(

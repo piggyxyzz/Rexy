@@ -14,6 +14,8 @@ import androidx.media3.common.Player
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rex.rexy.connect.ConnectPlayback
 import com.rex.rexy.data.local.*
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -67,6 +69,16 @@ class MemoryRadioPlaybackTest {
             }
             until { controller.state.value.isPlaying && controller.state.value.durationMs > 0 }
             remote("pause")
+            withContext(Dispatchers.Main) {
+                val service = requireNotNull(RexyPlaybackService.instance)
+                val player = requireNotNull(RexyPlaybackService.connectPlayer)
+                val pending = async(start = CoroutineStart.UNDISPATCHED) { service.startMemoryRadio() }
+                assertFalse(pending.isCompleted)
+                player.pause()
+                pending.await()
+                assertFalse(player.playWhenReady)
+                assertFalse(requireNotNull(player.currentMediaItem).isMemorySegment)
+            }
             remote("seek", JSONObject().put("position_ms", 4321))
             remote("shuffle", JSONObject().put("enabled", true))
             remote("repeat", JSONObject().put("mode", "all"))
@@ -74,6 +86,19 @@ class MemoryRadioPlaybackTest {
             until { controller.state.value.memorySegment?.memoryId == newer.id && controller.state.value.isPlaying }
             assertEquals(2, controller.state.value.queue.size)
             remote("pause")
+            withContext(Dispatchers.Main) {
+                val service = requireNotNull(RexyPlaybackService.instance)
+                val pending = async(start = CoroutineStart.UNDISPATCHED) {
+                    service.startMemoryRadio("test:replacement", listOf(older.id))
+                }
+                assertFalse(pending.isCompleted)
+                controller.seekTo(987)
+                pending.await()
+                val player = requireNotNull(RexyPlaybackService.connectPlayer)
+                assertEquals(newer.id, player.currentMediaItem?.memorySegment()?.memoryId)
+                assertEquals(987L, player.currentPosition)
+                assertFalse(player.playWhenReady)
+            }
             remote("seek", JSONObject().put("position_ms", 1234))
             val status = remote("status")
             assertEquals(newer.id, status.getString("memory_id"))

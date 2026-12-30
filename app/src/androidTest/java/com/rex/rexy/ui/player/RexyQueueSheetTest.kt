@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToIndex
 import com.rex.rexy.playback.PlaybackUiState
@@ -25,6 +26,37 @@ import org.junit.Test
 
 class RexyQueueSheetTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun legacyDuplicatesKeepDistinctAccessibleMoveTargets() {
+        val tracks = List(3) { QueueTrack(it, "Duplicate", "Artist") }
+        val moves = mutableListOf<Pair<Int, Int>>()
+        compose.setContent {
+            RexyTheme {
+                RexyQueueSheet(
+                    sourceBounds = null,
+                    panelTint = rememberUpdatedState(MaterialTheme.colorScheme.surface),
+                    progress = { 1f },
+                    interactive = true,
+                    onDismiss = {},
+                    state = PlaybackUiState(queue = tracks, currentIndex = 1),
+                    onGrab = {},
+                    onDragBy = { _, _ -> 0f },
+                    onDragFinished = { _, _ -> },
+                    onTrackSelected = {},
+                    onTrackMoved = { from, target -> moves.add(from to target) }
+                )
+            }
+        }
+        val handles = compose.onAllNodesWithContentDescription("Reorder Duplicate", useUnmergedTree = true)
+        val actions = List(3) { handles[it].fetchSemanticsNode().config[SemanticsActions.CustomActions] }
+        assertEquals(listOf("Move down"), actions.first().map { it.label })
+        assertEquals(listOf("Move up"), actions.last().map { it.label })
+        compose.runOnIdle {
+            for (action in actions[1]) check(action.action())
+            assertEquals(listOf(1 to 0, 1 to 2), moves)
+        }
+    }
 
     @Test
     fun currentDuplicateIsVisibleOnOpenAndPlaybackChangesPreserveTheBrowsingPosition() {

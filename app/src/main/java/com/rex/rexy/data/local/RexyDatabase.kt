@@ -419,6 +419,13 @@ data class DownloadedLyricsMetadata(
 @Entity(tableName = "lyrics_source_choices")
 data class LyricsSourceChoice(@PrimaryKey val songKey: String, val source: String)
 
+data class StoredLyricsSource(
+    val songKey: String,
+    val source: String,
+    val payload: String,
+    val preferred: String?
+)
+
 @Dao
 interface LyricsDao {
     @Query("SELECT source FROM lyrics_source_choices WHERE songKey = :songKey")
@@ -432,6 +439,23 @@ interface LyricsDao {
 
     @Query("SELECT * FROM lyrics_entries WHERE songKey = :songKey")
     fun forSong(songKey: String): List<LyricsEntry>
+
+    @Query("""
+        SELECT DISTINCT songKey FROM lyrics_entries
+        WHERE legacyUri IS NULL AND source IN ('edited', 'user', 'imported', 'embedded', 'fetched')
+    """)
+    fun storedSongKeys(): List<String>
+
+    @Query("""
+        SELECT e.songKey, e.source, e.payload, c.source AS preferred
+        FROM lyrics_entries e LEFT JOIN lyrics_source_choices c ON e.songKey = c.songKey
+        WHERE e.songKey IN (:songKeys) AND e.legacyUri IS NULL
+          AND e.source IN ('edited', 'user', 'imported', 'embedded', 'fetched')
+    """)
+    fun storedSources(songKeys: List<String>): List<StoredLyricsSource>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM lyrics_entries WHERE legacyUri IS NOT NULL AND source = 'fetched')")
+    fun hasUnresolvedDownloads(): Boolean
 
     @Query("""
         SELECT songKey, title, artist, isSynced, length(CAST(payload AS BLOB)) AS sizeBytes
@@ -518,6 +542,27 @@ abstract class RexyDatabase : RoomDatabase() {
     abstract fun favorites(): FavoriteDao
 
     abstract fun lyrics(): LyricsDao
+
+    // Room invalidates the entire table for a draft save. Keep a transactionally updated
+    // counter on the writer connection so filtering those events never reads lyric payloads.
+    internal fun searchableLyricsRevision(): Long = runInTransaction(java.util.concurrent.Callable {
+        val db = openHelper.writableDatabase
+        db.execSQL("CREATE TEMP TABLE IF NOT EXISTS lyrics_revision (id INTEGER PRIMARY KEY, revision INTEGER)")
+        db.execSQL("INSERT OR IGNORE INTO lyrics_revision VALUES (1, 0)")
+        fun track(event: String, condition: String) {
+            db.execSQL("""
+                CREATE TEMP TRIGGER IF NOT EXISTS lyrics_revision_$event AFTER $event ON lyrics_entries
+                WHEN $condition BEGIN UPDATE lyrics_revision SET revision = revision + 1; END
+            """.trimIndent())
+        }
+        track("INSERT", "NEW.source != 'draft'")
+        track("DELETE", "OLD.source != 'draft'")
+        track("UPDATE", "OLD.source != 'draft' OR NEW.source != 'draft'")
+        db.query("SELECT revision FROM lyrics_revision").use {
+            check(it.moveToFirst())
+            it.getLong(0)
+        }
+    })
 
     abstract fun playlists(): PlaylistDao
 

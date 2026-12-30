@@ -1,5 +1,6 @@
 package com.rex.rexy.ui.navigation
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -10,15 +11,20 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.rex.rexy.ui.components.RexySearchField
+import com.rex.rexy.ui.components.RexySearchFocusHost
 import com.rex.rexy.ui.theme.RexyTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -34,17 +40,24 @@ class RexyBottomBarTest {
     val compose = createComposeRule()
 
     private val bar get() = compose.onNodeWithTag("bottomBar")
+    private val showSearch = mutableStateOf(false)
 
     @Before
     fun setUp() {
         compose.setContent {
             var selected by remember { mutableStateOf(RexyTab.Home) }
+            var query by remember { mutableStateOf("") }
             RexyTheme(darkTheme = true) {
-                RexyBottomBar(
-                    selectedTab = selected,
-                    onTabSelected = { selected = it },
-                    modifier = Modifier.testTag("bottomBar")
-                )
+                RexySearchFocusHost {
+                    Column {
+                        if (showSearch.value) RexySearchField(query, { query = it }, "Search")
+                        RexyBottomBar(
+                            selectedTab = selected,
+                            onTabSelected = { selected = it },
+                            modifier = Modifier.testTag("bottomBar")
+                        )
+                    }
+                }
             }
         }
     }
@@ -102,6 +115,24 @@ class RexyBottomBarTest {
 
     @Test
     fun ordinaryTabTapStillSelectsWithoutDragging() {
+        val search = tabCenter(RexyTab.Search)
+        bar.performTouchInput { click(search) }
+        tab(RexyTab.Search).assertIsSelected()
+    }
+
+    @Test
+    fun searchDismissalLeavesThePillAtRestAndTheNextTapSelectsATab() {
+        compose.runOnIdle { showSearch.value = true }
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextInput("Fixture")
+        val resting = pillLuminance(RexyTab.Home)
+        val home = tabCenter(RexyTab.Home)
+
+        bar.performTouchInput { down(home) }
+        assertEquals(resting, pillLuminance(RexyTab.Home), 0.005f)
+        bar.performTouchInput { up() }
+        field.assertIsNotFocused()
+
         val search = tabCenter(RexyTab.Search)
         bar.performTouchInput { click(search) }
         tab(RexyTab.Search).assertIsSelected()

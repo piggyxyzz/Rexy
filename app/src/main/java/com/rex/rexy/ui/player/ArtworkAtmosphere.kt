@@ -30,6 +30,8 @@ import com.rex.rexy.data.local.ArtworkColorRepository
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.LocalArtworkReader
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import kotlin.math.ceil
 
 @Composable
 internal fun rememberArtworkAccent(song: LocalSong): Color? {
@@ -75,16 +77,9 @@ internal fun ArtworkAtmosphere(
         )
     }
 
-    val middleColor = lerp(
-        background,
-        animatedColor,
-        if (light) 0.35f else 0.68f
-    )
-
     Box(
         modifier = modifier.drawWithCache {
-            // Cache brush/shader objects until the drawing size or palette changes.
-            // Expansion only changes their draw alpha.
+            val middleColor = lerp(background, animatedColor, if (light) 0.35f else 0.68f)
             val gradient = if (light) Brush.verticalGradient(
                 0f to lerp(background, animatedColor, 0.65f),
                 0.28f to animatedColor,
@@ -99,34 +94,34 @@ internal fun ArtworkAtmosphere(
             val glowTint = lerp(
                 animatedColor,
                 Color.White,
-                if (background.luminance() < 0.5f) 0.25f else 0.03f
+                if (light) 0.03f else 0.25f
             )
-            val glowAlpha = if (background.luminance() < 0.5f) {
-                0.26f
-            } else {
-                0.22f
-            }
+            val glowAlpha = if (light) 0.22f else 0.26f
+            val glowCenter = Offset(size.width * 0.30f, size.height * 0.18f)
+            val glowRadius = size.width * 1.05f
             val glow = Brush.radialGradient(
                 0f to glowTint.copy(alpha = glowAlpha),
                 0.55f to glowTint.copy(alpha = glowAlpha * 0.25f),
                 1f to Color.Transparent,
-                center = Offset(
-                    x = size.width * 0.30f,
-                    y = size.height * 0.18f
-                ),
-                radius = size.width * 1.05f
+                center = glowCenter,
+                radius = glowRadius
             )
+            val sheenEnd = 0.32f
             val sheen = Brush.verticalGradient(
                 0f to Color.White.copy(alpha = 0.055f),
-                0.32f to Color.Transparent,
-                1f to Color.Transparent
+                sheenEnd to Color.Transparent,
+                1f to Color.Transparent,
+                endY = size.height
             )
+            // Preserve full-size shader coordinates, but skip the transparent rows below the sheen.
+            val sheenSize = Size(size.width, ceil(size.height * sheenEnd))
 
             onDrawBehind {
                 val opacity = expansion.coerceIn(0f, 1f)
+                if (opacity == 0f) return@onDrawBehind
                 drawRect(brush = gradient, alpha = opacity)
                 drawRect(brush = glow, alpha = opacity)
-                drawRect(brush = sheen, alpha = opacity)
+                drawRect(brush = sheen, size = sheenSize, alpha = opacity)
             }
         }
     )

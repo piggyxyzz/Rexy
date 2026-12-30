@@ -1,7 +1,5 @@
 package com.rex.rexy.ui.player
 
-import android.os.SystemClock
-import android.util.Log
 import com.rex.rexy.ui.theme.floatingSurface
 import com.rex.rexy.ui.theme.floatingEdge
 import com.rex.rexy.ui.theme.isLight
@@ -43,24 +41,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -99,17 +91,16 @@ import androidx.compose.ui.unit.sp
 import com.rex.rexy.data.local.FavoritesStore
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.LocalSong
-import com.rex.rexy.data.local.SongMemoryStore
 import com.rex.rexy.playback.PlaybackUiState
 import com.rex.rexy.playback.RexySleepTimer
 import com.rex.rexy.playback.RexyManualFade
 import com.rex.rexy.playback.nextHoldFadesIn
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import com.rex.rexy.ui.components.LocalSearchFocus
 import com.rex.rexy.ui.components.LocalSongArtwork
 import com.rex.rexy.ui.theme.RexyFontFamily
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -122,8 +113,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import kotlin.math.roundToInt
-
-private const val MEMORY_DROP_COOLDOWN_MS = 750L
 
 @Composable
 fun RexyPlayerHost(
@@ -156,7 +145,7 @@ fun RexyPlayerHost(
 ) {
     val segment = state.memorySegment
     val songPosition = remember(segment, playbackPosition) {
-        if (segment == null) playbackPosition else androidx.compose.runtime.derivedStateOf {
+        if (segment == null) playbackPosition else derivedStateOf {
             segment.songPosition(playbackPosition.value)
         }
     }
@@ -262,7 +251,7 @@ fun RexyPlayerHost(
     }
 
     // Keep fast progress during expansion, collapse, and the lyrics view.
-    val needsDetailedProgress = expanded || expansion > 0f
+    val needsDetailedProgress by remember { derivedStateOf { expanded || expansion > 0f } }
 
     LaunchedEffect(needsDetailedProgress, onDetailedProgressChanged) {
         onDetailedProgressChanged(needsDetailedProgress)
@@ -272,79 +261,13 @@ fun RexyPlayerHost(
         onDispose { onDetailedProgressChanged(false) }
     }
 
-    val lyricsProgress = renderedLyrics * expansion
-
     // One shared transition for the player and queue.
     var queueProgress by remember { mutableFloatStateOf(if (showQueue) 1f else 0f) }
     var queueVelocity by remember { mutableFloatStateOf(0f) }
     var queueMotionJob by remember { mutableStateOf<Job?>(null) }
     var queueButtonBounds by remember { mutableStateOf<Rect?>(null) }
 
-    val queueActive = showQueue || queueProgress > 0f
-    fun canUseExpandedControls() = PlayerGesturePolicy.expandedControlsEnabled(
-        expanded, expansion, isExpansionDragging, !interactive || showQueue || queueProgress > 0f || showSleepTimer
-    )
-    val expandedControlsEnabled = canUseExpandedControls()
-    val lyricsInteractive = expandedControlsEnabled && showLyrics && !isLyricsDragging && renderedLyrics >= 0.98f
     val queueProgressProvider = remember { { queueProgress } }
-    val visiblePlayerDetail = 1f - queueProgress
-
-    val memoryFeedback = remember { SnackbarHostState() }
-    var memoryFeedbackJob by remember { mutableStateOf<Job?>(null) }
-    var savingMemoryDrop by remember { mutableStateOf(false) }
-    var lastDropSong by remember { mutableStateOf<LocalSong?>(null) }
-    var lastDropAt by remember { mutableStateOf(0L) }
-
-    fun showMemoryFeedback(message: String, noteRequest: SongMemoriesRequest? = null) {
-        memoryFeedbackJob?.cancel()
-        memoryFeedbackJob = scope.launch {
-            val result = memoryFeedback.showSnackbar(
-                message = message,
-                actionLabel = noteRequest?.let { "Add note" },
-                duration = if (noteRequest == null) SnackbarDuration.Short else SnackbarDuration.Long
-            )
-            if (result == SnackbarResult.ActionPerformed) memoriesRequest = noteRequest
-        }
-    }
-
-    fun dropMemory() {
-        if (savingMemoryDrop || !canUseExpandedControls() || showLyrics) return
-        val capturedSong = song
-        if (SystemClock.elapsedRealtime() - lastDropAt < MEMORY_DROP_COOLDOWN_MS &&
-            lastDropSong?.let { it.uri == capturedSong.uri && it.stableKey == capturedSong.stableKey } == true
-        ) return
-
-        val capturedPosition = readLyricPosition(capturedSong)
-        if (capturedPosition == null) {
-            showMemoryFeedback("Playback position is unavailable. Try again in a moment.")
-            return
-        }
-
-        savingMemoryDrop = true
-        scope.launch {
-            try {
-                val local = SongMemoryStore.resolve(context, capturedSong)?.takeIf {
-                    capturedSong.persistentKey == null || it.stableKey == capturedSong.stableKey
-                }
-                if (local == null) {
-                    showMemoryFeedback("This song is unavailable in your library.")
-                } else {
-                    val entry = SongMemoryStore.add(context, local, "", capturedPosition)
-                    lastDropSong = capturedSong
-                    lastDropAt = SystemClock.elapsedRealtime()
-                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    showMemoryFeedback("Moment saved", SongMemoriesRequest(local, savedMoment = entry))
-                }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                Log.w("RexyMemories", "Could not save Memory Drop", failure)
-                showMemoryFeedback("Could not save moment. Try again.")
-            } finally {
-                savingMemoryDrop = false
-            }
-        }
-    }
 
     fun animateQueue(open: Boolean, velocity: Float = queueVelocity) {
         if (open && (showLyrics || isLyricsDragging || renderedLyrics > 0f)) animateLyrics(false)
@@ -384,6 +307,7 @@ fun RexyPlayerHost(
         return (previous - queueProgress) * travelPx
     }
 
+    val searchFocus = LocalSearchFocus.current
     val expansionSpring = spring<Float>(
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = Spring.StiffnessMediumLow
@@ -399,6 +323,8 @@ fun RexyPlayerHost(
             queueProgress = 0f
             queueVelocity = 0f
         }
+        // An upward drag can leave the underlying search field intercepting the first player tap.
+        if (target && !expanded) searchFocus?.dismissFocusedField()
         expanded = target
         val endpoint = if (target) 1f else 0f
 
@@ -437,7 +363,8 @@ fun RexyPlayerHost(
         expanded, isExpansionDragging, expansion, showQueue, queueProgress,
         showLyrics, isLyricsDragging, renderedLyrics
     )
-    BackHandler(enabled = interactive && currentBackAction() != null && !showSleepTimer) {
+    val handlesBack by remember { derivedStateOf { currentBackAction() != null } }
+    BackHandler(enabled = interactive && handlesBack && !showSleepTimer) {
         when (currentBackAction()) {
             PlayerBackAction.CloseQueue -> animateQueue(false)
             PlayerBackAction.CloseLyrics -> animateLyrics(false)
@@ -451,6 +378,15 @@ fun RexyPlayerHost(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val lyricsProgress = renderedLyrics * expansion
+        val queueActive = showQueue || queueProgress > 0f
+        fun canUseExpandedControls() = PlayerGesturePolicy.expandedControlsEnabled(
+            expanded, expansion, isExpansionDragging, !interactive || showQueue || queueProgress > 0f || showSleepTimer
+        )
+        val expandedControlsEnabled = canUseExpandedControls()
+        val lyricsInteractive = expandedControlsEnabled && showLyrics && !isLyricsDragging && renderedLyrics >= 0.98f
+        val visiblePlayerDetail = 1f - queueProgress
+
         val screenWidth = maxWidth
         val screenHeight = maxHeight
 
@@ -726,7 +662,7 @@ fun RexyPlayerHost(
                 )
 
                 // Keep the mini-player at its original size.
-                val artworkScale = 1f +
+                fun artworkScale() = 1f +
                         (playingArtworkScale - 1f) * expansion * visiblePlayerDetail
 
                 val artworkGeometryScale =
@@ -798,8 +734,8 @@ fun RexyPlayerHost(
                         .graphicsLayer {
                             transformOrigin = TransformOrigin(0f, 0f)
 
-                            val visualScale =
-                                artworkGeometryScale * artworkScale
+                            val artworkScale = artworkScale()
+                            val visualScale = artworkGeometryScale * artworkScale
 
                             val centerCorrection =
                                 artworkSize.toPx() *
@@ -817,7 +753,7 @@ fun RexyPlayerHost(
                         modifier = Modifier.fillMaxSize(),
                         layerModifier = { layer ->
                             Modifier.fillMaxSize().graphicsLayer {
-                                translationX = layer.position / (artworkGeometryScale * artworkScale)
+                                translationX = layer.position / (artworkGeometryScale * artworkScale())
                                 alpha = layer.opacity
                                 shape = artworkShape
                                 clip = true
@@ -1302,16 +1238,6 @@ fun RexyPlayerHost(
                             modifier = Modifier.size(20.dp).rotate(90f)
                         )
                     }
-                    TextButton(
-                        onClick = ::dropMemory,
-                        enabled = !savingMemoryDrop,
-                        colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface),
-                        modifier = Modifier.align(Alignment.TopCenter)
-                            .padding(top = topInset)
-                            .widthIn(max = (screenWidth - 128.dp).coerceAtLeast(48.dp))
-                    ) {
-                        Text("Memory Drop", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
                     if (segment != null) {
                         val note = segment.note.takeIf { it.isNotBlank() }
                         Text(
@@ -1353,22 +1279,14 @@ fun RexyPlayerHost(
                 // Don't compose the full-screen queue machinery during normal
                 // mini/full-player expansion. Keep it composed while exiting.
                 if (queueActive) {
-                    val displayedQueue = remember(state.queue, library) {
-                        val byUri = library.associateBy { it.uri }
-                        state.queue.map { track ->
-                            val local = track.song?.uri?.let(byUri::get)
-                            if (local == null) track else track.copy(
-                                title = local.displayTitle, artist = local.displayArtist, song = local
-                            )
-                        }
-                    }
                     RexyQueueSheet(
                         sourceBounds = queueButtonBounds,
                         panelTint = panelTint,
                         progress = queueProgressProvider,
                         interactive = showQueue,
                         onDismiss = { animateQueue(false) },
-                        state = state.copy(queue = displayedQueue),
+                        state = state,
+                        library = library,
                         onTrackMoved = onQueueTrackMoved,
                         onGrab = ::grabQueue,
                         onDragBy = ::dragQueueBy,
@@ -1383,14 +1301,6 @@ fun RexyPlayerHost(
                     )
                 }
             }
-        }
-        if (expandedControlsEnabled && !showLyrics && lyricsProgress < 0.01f) {
-            // The snackbar needs its own accessibility pane outside the mini-player click target.
-            SnackbarHost(
-                hostState = memoryFeedback,
-                modifier = Modifier.align(Alignment.TopCenter)
-                    .padding(top = topInset + 48.dp, start = 16.dp, end = 16.dp)
-            )
         }
         val timerButtonBounds = sleepTimerButtonBounds
         if (showSleepTimer && expanded && timerButtonBounds != null) {

@@ -1,5 +1,12 @@
 package com.rex.rexy.ui.player
 
+import android.net.Uri
+import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.IndexedLibrary
+import com.rex.rexy.playback.QueueTrack
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import com.rex.rexy.ui.theme.isLight
 import com.rex.rexy.ui.theme.rexySongRowClick
 import com.rex.rexy.R
@@ -32,7 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -115,6 +121,20 @@ private fun queueContainerBounds(source: Rect, destination: Size, progress: Floa
     )
 }
 
+internal class QueueMove(val from: Int, val to: Int) {
+    fun sourceIndex(row: Int): Int = when {
+        row == to -> from
+        row >= from && row < to -> row + 1
+        row > to && row <= from -> row - 1
+        else -> row
+    }
+}
+
+private fun QueueTrack.withLibraryMetadata(library: Map<Uri, LocalSong>): QueueTrack {
+    val local = song?.uri?.let(library::get) ?: return this
+    return copy(title = local.displayTitle, artist = local.displayArtist, song = local)
+}
+
 @Composable
 internal fun RexyQueueSheet(
     sourceBounds: Rect?,
@@ -127,8 +147,22 @@ internal fun RexyQueueSheet(
     onDragBy: (Float, Float) -> Float,
     onDragFinished: (Boolean, Float) -> Unit,
     onTrackSelected: (Int) -> Unit,
-    onTrackMoved: (Int, Int) -> Boolean
+    onTrackMoved: (Int, Int) -> Boolean,
+    library: List<LocalSong> = emptyList()
 ) {
+    var byUri by remember(library) {
+        mutableStateOf((library as? IndexedLibrary)?.byUri.orEmpty())
+    }
+    LaunchedEffect(library) {
+        if (library.isNotEmpty() && library !is IndexedLibrary) {
+            byUri = withContext(Dispatchers.Default) {
+                library.associateBy {
+                    ensureActive()
+                    it.uri
+                }
+            }
+        }
+    }
     val colors = MaterialTheme.colorScheme
     val currentTrackFill = if (colors.isLight) colors.surfaceContainerHighest else colors.onSurface.copy(alpha = 0.12f)
 
@@ -392,28 +426,27 @@ internal fun RexyQueueSheet(
                     44.dp.toPx()
                 }
 
-                val trackKeys = remember(state.queue) {
-                    val occurrences = mutableMapOf<String, Int>()
-
-                    state.queue.associate { track ->
-                        track.entryId?.let { return@associate track.index to it }
-                        val base = track.song?.uri?.toString()
-                            ?: "${track.title}:${track.artist}"
-
-                        val occurrence = occurrences[base] ?: 0
-                        occurrences[base] = occurrence + 1
-
-                        track.index to "$base#$occurrence"
+                // Older sessions lack entry IDs. Only those need occurrence counting.
+                val fallbackKeys = remember(state.queue) {
+                    lazy(LazyThreadSafetyMode.NONE) {
+                        val occurrences = mutableMapOf<String, Int>()
+                        buildMap {
+                            for (track in state.queue) {
+                                if (track.entryId != null) continue
+                                val base = track.song?.uri?.toString() ?: "${track.title}:${track.artist}"
+                                val occurrence = occurrences[base] ?: 0
+                                occurrences[base] = occurrence + 1
+                                put(track.index, "$base#$occurrence")
+                            }
+                        }
                     }
                 }
+                fun rowKey(track: QueueTrack) = track.entryId ?: fallbackKeys.value.getValue(track.index)
 
-                // Visual order during dragging.
-                // The real queue changes only when released.
-                var previewTracks by remember(
-                    state.queue
-                ) {
-                    mutableStateOf(state.queue)
-                }
+                // Keep the accepted move visible until the controller publishes its new timeline.
+                var preview by remember(state.queue) { mutableStateOf<QueueMove?>(null) }
+                val move = preview
+                fun trackAt(row: Int) = state.queue[move?.sourceIndex(row) ?: row]
 
                 var draggedIndex by remember(
                     state.queue
@@ -534,16 +567,11 @@ internal fun RexyQueueSheet(
                     if (isSettling) return
 
                     val minimum = 0
-                    val maximum = previewTracks.lastIndex
+                    val maximum = state.queue.lastIndex
 
                     if (minimum > maximum) return
 
-                    val from = previewTracks.indexOfFirst {
-                        it.index == dragged
-                    }
-
-                    if (from < minimum) return
-
+                    val from = preview?.to ?: dragged
                     val center = dragTop + rowHeightPx / 2
                     val target = listState.layoutInfo.visibleItemsInfo
                         .minByOrNull { kotlin.math.abs(center - it.offset - it.size / 2f) }
@@ -556,9 +584,7 @@ internal fun RexyQueueSheet(
                             // Keep the viewport anchored to its position when its first key moves.
                             listState.requestScrollToItem(anchor, offset)
                         }
-                        previewTracks = previewTracks.toMutableList().apply {
-                            add(target, removeAt(from))
-                        }
+                        preview = QueueMove(dragged, target)
                     }
                 }
 
@@ -574,9 +600,7 @@ internal fun RexyQueueSheet(
                         return@LaunchedEffect
                     }
 
-                    val target = previewTracks.indexOfFirst {
-                        it.index == from
-                    }
+                    val target = preview?.to ?: from
 
                     animate(
                         initialValue = 0f,
@@ -593,7 +617,7 @@ internal fun RexyQueueSheet(
                         target < 0 || target == from ||
                         !onTrackMoved(from, target)
                     ) {
-                        previewTracks = state.queue
+                        preview = null
                     }
 
                     draggedIndex = null
@@ -635,7 +659,7 @@ internal fun RexyQueueSheet(
                             if (!interactive || state.queue.size < 2) return@pointerInput
                             awaitEachGesture {
                                 val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                                if (isSettling || progress() < QUEUE_LIST_INTERACTIVE ||
+                                if (isSettling || preview != null || progress() < QUEUE_LIST_INTERACTIVE ||
                                     down.position.x !in (size.width - 66.dp.toPx())..(size.width - 20.dp.toPx())
                                 ) return@awaitEachGesture
                                 val layout = listState.layoutInfo
@@ -643,7 +667,7 @@ internal fun RexyQueueSheet(
                                 val item = layout.visibleItemsInfo.firstOrNull {
                                     y >= it.offset && y < it.offset + it.size
                                 } ?: return@awaitEachGesture
-                                val index = previewTracks[item.index].index
+                                val index = item.index
                                 down.consume()
                                 var completed = false
                                 try {
@@ -673,7 +697,7 @@ internal fun RexyQueueSheet(
                                             isSettling = true
                                         } else {
                                             draggedIndex = null
-                                            previewTracks = state.queue
+                                            preview = null
                                         }
                                     }
                                 }
@@ -687,9 +711,12 @@ internal fun RexyQueueSheet(
                     )
                 ) {
                     items(
-                        items = previewTracks,
-                        key = { trackKeys.getValue(it.index) }
-                    ) { track ->
+                        count = state.queue.size,
+                        key = { rowKey(trackAt(it)) }
+                    ) { row ->
+                        val original = trackAt(row)
+                        val localSongs = byUri
+                        val track = remember(original, localSongs) { original.withLibraryMetadata(localSongs) }
 
                         val current = state.currentQueueEntryId?.let { it == track.entryId }
                             ?: (track.index == state.currentIndex)
@@ -705,7 +732,7 @@ internal fun RexyQueueSheet(
                             draggedIndex == track.index
 
                         val itemKey =
-                            trackKeys.getValue(track.index)
+                            rowKey(track)
 
                         Box(
                             modifier = Modifier
@@ -893,8 +920,7 @@ internal fun RexyQueueSheet(
 
                             if (
                                 !isDragged &&
-                                track.index !=
-                                previewTracks.lastOrNull()?.index
+                                row != state.queue.lastIndex
                             ) {
                                 Box(
                                     modifier = Modifier

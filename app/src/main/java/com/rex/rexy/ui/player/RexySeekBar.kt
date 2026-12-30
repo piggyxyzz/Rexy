@@ -17,6 +17,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -24,12 +27,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.animation.core.Animatable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 private class PendingSeek(
@@ -103,8 +109,8 @@ fun RexySeekBar(
         }
     }
 
-    val displayedFraction = previewPositionMs?.let { playbackProgress(it, durationMs) }
-        ?: animatedProgress.value
+    fun displayedFraction() = previewPositionMs?.let { playbackProgress(it, durationMs) }
+        ?: animatedProgress.value.coerceIn(0f, 1f)
 
     val thumbScale by animateFloatAsState(
         targetValue = if (scrubPositionMs != null) 1.4f else 1f,
@@ -180,24 +186,18 @@ fun RexySeekBar(
                 .background(
                     colors.onSurface.copy(alpha = if (colors.background == RexyColors.LightBackground) 0.23f else 0.16f)
                 )
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(
-                        displayedFraction.coerceIn(0f, 1f)
-                    )
-                    .fillMaxHeight()
-                    .background(colors.onSurface)
-            )
-        }
+                .drawBehind {
+                    val width = (size.width * displayedFraction()).roundToInt().toFloat()
+                    val left = if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f
+                    drawRect(colors.onSurface, Offset(left, 0f), Size(width, size.height))
+                }
+        )
 
+        val thumbTravel = maxWidth - 10.dp
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .offset(
-                    x = (maxWidth - 10.dp) *
-                            displayedFraction.coerceIn(0f, 1f)
-                )
+                .offset { IntOffset((thumbTravel * displayedFraction()).roundToPx(), 0) }
                 .size(10.dp)
                 .graphicsLayer {
                     alpha = thumbAlpha

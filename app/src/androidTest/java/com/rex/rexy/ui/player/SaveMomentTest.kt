@@ -2,14 +2,10 @@ package com.rex.rexy.ui.player
 
 import android.content.ContentUris
 import android.net.Uri
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.hapticfeedback.HapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -40,18 +36,17 @@ import org.junit.Rule
 import org.junit.Test
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class MemoryDropTest {
+class SaveMomentTest {
     @get:Rule val compose = createComposeRule()
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
-    fun capturesPlayingAndPausedPositionsAndEditsTheOriginalDropAfterASkip() {
+    fun capturesPlayingAndPausedPositionsAcrossASkip() {
         val fixtures = mutableListOf<Uri>()
         lateinit var player: ExoPlayer
         lateinit var controller: RexyPlaybackController
         var releasePlayback: () -> Unit = {}
         val captures = mutableListOf<Long>()
-        val haptics = mutableListOf<HapticFeedbackType>()
         val dark = mutableStateOf(false)
         val displayed = mutableStateOf(PlaybackUiState())
         val polledPosition = mutableLongStateOf(0L)
@@ -82,38 +77,33 @@ class MemoryDropTest {
             compose.runOnIdle { displayed.value = controller.state.value }
 
             compose.setContent {
-                CompositionLocalProvider(LocalHapticFeedback provides object : HapticFeedback {
-                    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
-                        haptics += hapticFeedbackType
-                    }
-                }) {
-                    RexyTheme(darkTheme = dark.value) {
-                        val state = displayed.value
-                        RexyPlayerHost(
-                            librarySong = songs.firstOrNull { it.uri == state.song?.uri },
-                            library = songs, onOpenGroup = { _, _ -> }, state = state,
-                            playbackPosition = polledPosition, openRequest = 1,
-                            onTogglePlayback = { error("Memory Drop toggled playback") },
-                            onSeek = { error("Memory Drop sought playback") },
-                            onReliveMoment = { _, _ -> error("Memory Drop started Relive") },
-                            readLyricPosition = { song ->
-                                controller.lyricPosition(song)?.also(captures::add)
-                            },
-                            onSkipPrevious = { error("Memory Drop skipped backward") },
-                            onSkipNext = { error("Memory Drop skipped forward") },
-                            onQueueTrackSelected = { false }, onQueueTrackMoved = { _, _ -> false },
-                            onDetailedProgressChanged = {}
-                        )
-                    }
+                RexyTheme(darkTheme = dark.value) {
+                    val state = displayed.value
+                    RexyPlayerHost(
+                        librarySong = songs.firstOrNull { it.uri == state.song?.uri },
+                        library = songs, onOpenGroup = { _, _ -> }, state = state,
+                        playbackPosition = polledPosition, openRequest = 1,
+                        onTogglePlayback = { error("Save moment toggled playback") },
+                        onSeek = { error("Save moment sought playback") },
+                        onReliveMoment = { _, _ -> error("Save moment started Relive") },
+                        readLyricPosition = { song ->
+                            controller.lyricPosition(song)?.also(captures::add)
+                        },
+                        onSkipPrevious = { error("Save moment skipped backward") },
+                        onSkipNext = { error("Save moment skipped forward") },
+                        onQueueTrackSelected = { false }, onQueueTrackMoved = { _, _ -> false },
+                        onDetailedProgressChanged = {}
+                    )
                 }
             }
-            val drop = compose.onNodeWithText("Memory Drop").assertIsDisplayed().assertHasClickAction()
             compose.onNodeWithContentDescription("Pause").assertIsDisplayed()
             compose.onNodeWithContentDescription("Now Playing options").assertIsDisplayed()
-            val click = requireNotNull(drop.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
             compose.waitUntil(5_000) { compose.runOnUiThread { player.currentPosition > 0 } }
+            openMoment()
+            awaitText("Personal note (optional)")
+            compose.onNodeWithText("Personal note (optional)").performTextInput("First listen")
+            saveMoment()
             compose.runOnIdle {
-                repeat(3) { click() }
                 assertTrue(player.isPlaying)
                 assertEquals(1, captures.size)
                 assertTrue(captures.first() > polledPosition.longValue)
@@ -129,39 +119,29 @@ class MemoryDropTest {
                 displayed.value = controller.state.value
             }
 
-            awaitText("Moment saved")
             val original = memories(first).single()
             assertEquals(captures.first(), original.playbackPositionMs)
-            assertEquals("", original.text)
+            assertEquals("First listen", original.text)
             assertNull(original.lyricText)
             assertTrue(memories(second).isEmpty())
-            compose.onNodeWithText("Add note").performClick()
-            awaitText("Add a note")
-            compose.onNodeWithText("Personal note (optional)").performTextInput("First listen")
-            compose.onNodeWithText("Save").performClick()
-            compose.waitUntil(10_000) { memories(first).single().text == "First listen" }
-            assertEquals(original.id, memories(first).single().id)
-            assertEquals(original.playbackPositionMs, memories(first).single().playbackPositionMs)
-
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("Add a note").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithContentDescription("Play").assertIsDisplayed()
-            drop.assertIsDisplayed().performClick()
-            awaitText("Moment saved")
-            val pausedDrop = memories(second).single()
-            assertEquals(2345L, pausedDrop.playbackPositionMs)
+            openMoment()
+            awaitText("Personal note (optional)")
+            saveMoment()
+            val pausedMoment = memories(second).single()
+            assertEquals(2345L, pausedMoment.playbackPositionMs)
             compose.runOnIdle {
                 assertFalse(player.playWhenReady)
                 assertEquals(1, player.currentMediaItemIndex)
                 assertEquals(2345L, player.currentPosition)
-                assertEquals(listOf(HapticFeedbackType.Confirm, HapticFeedbackType.Confirm), haptics)
             }
 
-            val backup = File.createTempFile("memory-drop-", ".rexybackup", app.cacheDir)
+            val backup = File.createTempFile("save-moment-", ".rexybackup", app.cacheDir)
             try {
                 runBlocking { RexyBackupExporter.export(app, Uri.fromFile(backup)) }
                 val restored = runBlocking { RexyBackupRestorer.inspect(app, Uri.fromFile(backup)) }.data.memories
-                assertEquals(memories(first).single(), restored.single { it.id == original.id })
-                assertEquals(pausedDrop, restored.single { it.id == pausedDrop.id })
+                assertEquals(original, restored.single { it.id == original.id })
+                assertEquals(pausedMoment, restored.single { it.id == pausedMoment.id })
             } finally {
                 backup.delete()
             }
@@ -186,10 +166,22 @@ class MemoryDropTest {
                 )
             }
         }
-        compose.onNodeWithText("Memory Drop").performClick()
-        awaitText("Playback position is unavailable. Try again in a moment.")
-        compose.onNodeWithText("Moment saved").assertDoesNotExist()
-        compose.onNodeWithText("Add note").assertDoesNotExist()
+        openMoment()
+        compose.onNodeWithText("Save moment").assertDoesNotExist()
+        compose.onNodeWithText("Personal note (optional)").assertDoesNotExist()
+    }
+
+    private fun openMoment() {
+        compose.onNodeWithText("Memory Drop").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Now Playing options").performClick()
+        compose.onNodeWithText("Save moment").performClick()
+    }
+
+    private fun saveMoment() {
+        compose.onNode(hasText("Save moment") and hasClickAction()).performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Save moment").fetchSemanticsNodes().isEmpty()
+        }
     }
 
     private fun awaitText(label: String) {

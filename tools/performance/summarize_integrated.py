@@ -23,8 +23,10 @@ def summarize(path):
         frames[count, stage].extend(tuple(map(int, frame.split(","))) for frame in batch.split(";"))
 
     print(f"\n{path}")
-    print("| Tracks | Stage | Frames | p50 ms | p90 ms | p95 ms | p99 ms | Missed / with deadline | GPU p95 ms |")
-    print("| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    timeouts = re.findall(r"integrated_(?:tab_retry|first_tap_timeout) count=\d+ control=([^\n]+)", text)
+    print(f"First taps without a destination within 1500 ms: {len(timeouts)} ({', '.join(timeouts) or 'none'})")
+    print("| Tracks | Stage | Frames | p50 ms | p90 ms | p95 ms | p99 ms | Missed / with deadline | GPU p95 ms | Layout p95 ms | Draw p95 ms | >1/60 s | >50 ms |")
+    print("| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for (count, stage), samples in frames.items():
         total = [sample[0] for sample in samples]
         deadlines = [sample for sample in samples if sample[1] > 0]
@@ -32,7 +34,11 @@ def summarize(path):
         gpu = [sample[2] for sample in samples if sample[2] > 0]
         quantiles = " | ".join(f"{percentile(total, q):.2f}" for q in (.50, .90, .95, .99))
         gpu_p95 = f"{percentile(gpu, .95):.2f}" if gpu else "—"
-        print(f"| {count} | {stage} | {len(samples)} | {quantiles} | {missed}/{len(deadlines)} | {gpu_p95} |")
+        layout = percentile([sample[3] for sample in samples], .95)
+        draw = percentile([sample[4] for sample in samples], .95)
+        over_budget = sum(duration * 60 > 1_000_000_000 for duration in total)
+        severe = sum(duration > 50_000_000 for duration in total)
+        print(f"| {count} | {stage} | {len(samples)} | {quantiles} | {missed}/{len(deadlines)} | {gpu_p95} | {layout:.2f} | {draw:.2f} | {over_budget} | {severe} |")
     for line in text.splitlines():
         match = re.search(r"(integrated_(?:latency|stage|memory|playback) .+)", line)
         if match:

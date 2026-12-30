@@ -1,9 +1,23 @@
-Rexy uses Kyant0's Android TagLib wrapper, version 1.0.6.
+Rexy uses Kyant0's Android TagLib wrapper, version 1.0.6, built from source.
 Copyright notices and license: kyant-taglib-apache-2.0.txt
-Wrapper source: https://github.com/Kyant0/taglib/tree/1.0.6
+Wrapper source: https://github.com/Kyant0/taglib/tree/957fd7c2794457a14c1484fa3e3b58382aca4202
 
-The wrapper includes TagLib 2.2.1 from the TagLib contributors.
-Rexy distributes the native library under the Mozilla Public License 1.1.
-License: taglib-mpl-1.1.txt
-Source: https://github.com/Kyant0/taglib/tree/1.0.6/src/main/cpp
-Upstream release: https://github.com/taglib/taglib/tree/v2.2.1
+The native library uses official TagLib 2.2.1.
+TagLib contributors: taglib-authors.txt
+Rexy distributes its copy of TagLib and the TagLib-derived wrapper files
+under GNU GPL version 3 only, using the option in LGPL 2.1 section 3.
+License: gpl-3.0.txt
+Native source: https://github.com/taglib/taglib/tree/78298769de7485850613b0589d70503b8a8fc81c
+The upstream MPL 1.1 text is retained in taglib-mpl-1.1.txt.
+
+TagLib uses UTF8-CPP under the Boost Software License 1.0.
+License: utfcpp-boost-1.0.txt
+Source: https://github.com/nemtrif/utfcpp/tree/df857efc5bbc2aa84012d865f7d7e9cccdc08562
+
+The native build uses the Android NDK r29 C++ runtime.
+See the accompanying LLVM runtime license and notices.
+
+The upstream links identify the input revisions. The corresponding source
+for a Rexy release includes Rexy's exact source tree, these vendored sources,
+and the build files and changes in that tree. See the source link alongside
+the APK and docs/taglib-build.md in the repository.

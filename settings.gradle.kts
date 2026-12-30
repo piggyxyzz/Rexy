@@ -24,4 +24,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "Rexy"
 include(":app")
- 
+include(":taglib")
+project(":taglib").projectDir = file("third_party/taglib")

@@ -58,7 +58,7 @@ class LyricMomentInteractionTest {
             RexyTheme {
                 SyncedLyrics(
                     lines = lines,
-                    positionMs = 1000L,
+                    positionMs = { 1000L },
                     onSeek = { seek = it },
                     captureMoment = { MomentSelection(lyricPlaybackPosition(it.timeMs, 250, 10_000L), it.text) },
                     onSaveMoment = { selection = it },

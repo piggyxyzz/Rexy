@@ -45,7 +45,7 @@ internal fun MostPlayedSection(
         SectionHeader(
             title = MOST_PLAYED_TITLE,
             subtitle = MOST_PLAYED_PERIOD,
-            leadingIcon = painterResource(R.drawable.rexy_library_history),
+            leadingIcon = painterResource(R.drawable.rexy_statistics),
             onNavigate = onOpen
         )
         for (pair in songs.take(MOST_PLAYED_PREVIEW_LIMIT).chunked(2)) {

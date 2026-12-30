@@ -41,6 +41,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import com.rex.rexy.ui.DragVelocityTracker
+import com.rex.rexy.ui.components.RexySearchFocusHost
 import com.rex.rexy.ui.theme.RexyIndication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -279,7 +280,7 @@ internal fun RexyPlayerSheet(
                 latestOpened()
             }
         }
-        Box(
+        RexySearchFocusHost(
             Modifier.fillMaxSize()
                 .then(if (closing) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
                 .then(

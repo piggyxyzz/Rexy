@@ -30,6 +30,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.IndexedLibrary
 import com.rex.rexy.data.local.LocalSongReader
 import com.rex.rexy.data.local.hasMusicReadPermission
 import com.rex.rexy.data.local.musicReadPermission
@@ -53,7 +54,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -119,6 +119,7 @@ import com.rex.rexy.feature.search.SearchSession
 import com.rex.rexy.feature.search.SearchScreen
 import com.rex.rexy.playback.RexyPlaybackController
 import com.rex.rexy.playback.PlaybackUiState
+import com.rex.rexy.ui.components.RexySearchFocusHost
 import com.rex.rexy.ui.navigation.RexyBottomBar
 import com.rex.rexy.ui.navigation.RexyTab
 import com.rex.rexy.ui.navigation.RexyTabContent
@@ -301,7 +302,7 @@ fun RexyApp(
                         generation to previous
                     } else {
                         val fresh = LocalSongReader.read(app)
-                        generation to if (fresh == previous) previous else fresh
+                        generation to if (previous is IndexedLibrary && fresh == previous) previous else IndexedLibrary(fresh)
                     }
                 }
             } ?: return@collect
@@ -537,7 +538,7 @@ fun RexyApp(
         { RexyBottomChrome.miniPlayerOffset(navigationProgress.value.coerceIn(0f, 1f)) }
     }
 
-    Box(
+    RexySearchFocusHost(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
@@ -795,9 +796,10 @@ fun RexyApp(
         if (displayedPlayerState != null && (miniPlayerVisible || miniPlayerPresent)) {
             val current = displayedPlayerState.song
             val librarySong = remember(librarySongs, current) {
-                librarySongs?.firstOrNull {
-                    it.uri == current?.uri && (current.persistentKey == null ||
-                        it.stableKey == current.stableKey)
+                if (current == null) null else {
+                    val local = if (librarySongs is IndexedLibrary) librarySongs.byUri[current.uri]
+                        else librarySongs?.firstOrNull { it.uri == current.uri }
+                    local?.takeIf { current.persistentKey == null || it.stableKey == current.stableKey }
                 }
             }
             androidx.compose.runtime.DisposableEffect(Unit) {

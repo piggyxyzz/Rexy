@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
@@ -310,7 +311,9 @@ fun RexyBottomBar(
                     }
 
                     awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                        // The child can consume this down in Main. The drag detector starts at the next event.
+                        awaitPointerEvent(PointerEventPass.Main)
                         val touchX = if (direction > 0f) down.position.x else size.width - down.position.x
                         val position = indicatorPosition
                         val width = pillWidthAt(position, pillWidthsPx)

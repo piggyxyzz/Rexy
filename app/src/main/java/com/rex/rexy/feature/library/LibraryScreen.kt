@@ -26,6 +26,7 @@ import com.rex.rexy.data.local.PlaylistSummary
 import com.rex.rexy.data.local.PlaylistTrack
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.songsByUri
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.feature.home.FavoritesScreen
 import com.rex.rexy.ui.components.ArtistPortrait
@@ -89,7 +90,7 @@ internal fun LibraryScreen(
         hasError -> "Unable to load"
         else -> "Loading…"
     }
-    val libraryByUri = remember(localSongs) { localSongs.orEmpty().associateBy { it.uri } }
+    val libraryByUri = remember(localSongs) { localSongs.orEmpty().songsByUri() }
     val displayedFavorites = remember(favorites, libraryByUri) { favorites.mapNotNull { libraryByUri[it.uri] } }
     val displayedHistory = remember(history, libraryByUri) { history.mapNotNull { libraryByUri[it.uri] } }
 

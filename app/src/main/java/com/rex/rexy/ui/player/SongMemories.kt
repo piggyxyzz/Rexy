@@ -25,6 +25,7 @@ import com.rex.rexy.data.local.SongMemory
 import com.rex.rexy.data.local.SongMemoryStore
 import com.rex.rexy.data.local.stableKey
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -33,8 +34,7 @@ internal data class MomentSelection(val positionMs: Long, val lyric: String? = n
 
 internal data class SongMemoriesRequest(
     val song: LocalSong,
-    val moment: MomentSelection? = null,
-    val savedMoment: SongMemory? = null
+    val moment: MomentSelection? = null
 )
 
 @Composable
@@ -101,18 +101,16 @@ internal fun SongMemoriesSheet(
     val scope = rememberCoroutineScope()
     val song = request.song
     val initialEditor = remember(request) {
-        request.savedMoment?.let { MemoryEditor(entry = it) }
-            ?: request.moment?.let { MemoryEditor(moment = it) }
+        request.moment?.let { MemoryEditor(moment = it) }
     }
-    var resolved by remember { mutableStateOf(song.takeIf { request.savedMoment != null }) }
-    var loading by remember { mutableStateOf(resolved == null) }
+    var resolved by remember { mutableStateOf<LocalSong?>(null) }
+    var loading by remember { mutableStateOf(true) }
     var editor by remember { mutableStateOf(initialEditor) }
     var deleteEntry by remember { mutableStateOf<SongMemory?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(song) {
-        if (request.savedMoment != null) return@LaunchedEffect
         try {
             resolved = SongMemoryStore.resolve(context, song)
         } catch (failure: CancellationException) {
@@ -128,7 +126,7 @@ internal fun SongMemoriesSheet(
         if (busy) return
         busy = true
         error = null
-        scope.launch {
+        scope.launch(Dispatchers.Main.immediate) {
             try {
                 action()
             } catch (failure: CancellationException) {
@@ -156,7 +154,6 @@ internal fun SongMemoriesSheet(
     val lyric = editing?.moment?.lyric ?: editing?.entry?.lyricText
     var note by remember(editing) { mutableStateOf(editing?.entry?.text.orEmpty()) }
     val title = when {
-        request.savedMoment != null -> "Add a note"
         editing?.entry != null -> if (position == null) "Edit memory" else "Edit moment"
         editing != null -> if (position == null) "Add memory" else "Save moment"
         deleting != null -> if (deleting.playbackPositionMs == null) "Delete memory?" else "Delete moment?"

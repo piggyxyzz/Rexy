@@ -36,13 +36,14 @@ class DownloadedLyricsTest {
     private fun checkSearch(dark: Boolean) {
         var exits = 0
         val keyboardHidden = AtomicBoolean()
+        val entry = SavedLyricsEntry("third", "Third recording", "Artist", true, 1024, listOf("third"))
         compose.setContent {
             val hidden = !WindowInsets.isImeVisible && WindowInsets.ime.getBottom(LocalDensity.current) == 0
             SideEffect { keyboardHidden.set(hidden) }
             BackHandler { exits++ }
             RexyTheme(darkTheme = dark) {
                 DownloadedLyricsScreen(
-                    DownloadedLyrics(emptyList()), loadFailed = false, busy = false,
+                    DownloadedLyrics(listOf(entry)), loadFailed = false, busy = false,
                     onRetry = {}, onRemove = {}, onBack = { exits++ }
                 )
             }
@@ -53,18 +54,26 @@ class DownloadedLyricsTest {
         cancel.assertDoesNotExist()
         field.performTextInput("First")
         cancel.assertIsDisplayed()
-        compose.onNodeWithContentDescription("Clear search").performClick()
+        compose.onNodeWithContentDescription("Clear search").performTouchInput { click() }
         field.assertIsFocused().assertTextContains("")
         field.performTextInput("Second")
-        cancel.performClick()
+        cancel.performTouchInput { click() }
         field.assertIsNotFocused().assertTextContains("")
         cancel.assertDoesNotExist()
 
         field.performTextInput("Third")
-        compose.onNodeWithText("No downloaded lyrics yet.").performTouchInput { click() }
+        val options = compose.onNodeWithContentDescription("Options for Third recording")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Options for Third recording").fetchSemanticsNodes().isNotEmpty()
+        }
+        options.performTouchInput { click() }
         compose.waitUntil(5_000) { keyboardHidden.get() }
         field.assertIsNotFocused().assertTextContains("Third")
         cancel.assertDoesNotExist()
+        compose.onNode(isPopup()).assertDoesNotExist()
+        options.performTouchInput { click() }
+        compose.onNode(isPopup()).assertExists()
+        pressBack()
         compose.onNodeWithContentDescription("Back").performClick()
         field.assertTextContains("")
         field.performTextInput("Fourth")
@@ -145,7 +154,9 @@ class DownloadedLyricsTest {
             }
         }
 
-        compose.onNode(hasSetTextAction()).performTextInput("Artist 5000")
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextInput("Artist 5000")
+        field.performImeAction()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("Title 5000").fetchSemanticsNodes().size == 1
         }

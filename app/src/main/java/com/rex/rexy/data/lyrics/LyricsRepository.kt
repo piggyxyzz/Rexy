@@ -19,6 +19,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
@@ -163,10 +166,10 @@ object LyricsRepository {
 
     // All callers use the IO dispatcher and the mutex. Import is atomic; old
     // preferences are retained as a recovery copy, never read after import.
-    private fun database(context: Context): RexyDatabase {
+    private fun database(context: Context, knownLibrary: List<LocalSong>? = null): RexyDatabase {
         val db = RexyDatabase.create(context)
         if (db.collections().importCount(IMPORT) == 0) {
-            val library = readLibrary(context)
+            val library = knownLibrary ?: readLibrary(context)
             val old = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .all.entries.sortedBy { it.key }
                 .mapNotNull { (key, value) -> (value as? String)?.let { parseLegacy(key, it) } }
@@ -223,12 +226,12 @@ object LyricsRepository {
         }
     }
 
-    private fun decodeEntry(entry: LyricsEntry): LyricsResult? = try {
-        val payload = JSONObject(entry.payload)
-        val result = decode(payload, fromLocalFile = entry.source == EMBEDDED || entry.source == IMPORTED_LYRIC_SOURCE ||
-            (entry.source in setOf(USER, EDITED_LYRIC_SOURCE) && payload.optBoolean(LOCAL_TEXT)))
+    private fun decodeEntry(source: String, raw: String): LyricsResult? = try {
+        val payload = JSONObject(raw)
+        val result = decode(payload, fromLocalFile = source == EMBEDDED || source == IMPORTED_LYRIC_SOURCE ||
+            ((source == USER || source == EDITED_LYRIC_SOURCE) && payload.optBoolean(LOCAL_TEXT)))
         when (result) {
-            is LyricsResult.Synced -> if (entry.source == EDITED_LYRIC_SOURCE) {
+            is LyricsResult.Synced -> if (source == EDITED_LYRIC_SOURCE) {
                 result.copy(calibrationOrigin = payload.optString(CALIBRATION_ORIGIN)
                     .takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } })
             } else result
@@ -254,17 +257,63 @@ object LyricsRepository {
         val rows = lock.withLock {
             canonical?.let { database(context).lyrics().forSong(it.stableKey) }.orEmpty()
         }.associateBy { it.source }
-        val localSources = listOf(EDITED_LYRIC_SOURCE, USER)
-            .sortedByDescending { localRevision(rows[it]) }
-        val ordered = localSources + otherSources
-        val candidates = if (preferred != null && preferred in ordered) {
-            listOf(preferred) + (ordered - preferred)
-        } else ordered
-        return candidates.asSequence().mapNotNull { source ->
+        return sourceOrder(preferred) { rows[it]?.payload }.asSequence().mapNotNull { source ->
             val localFile = canonical ?: song.takeUnless { it.uri.authority == "media" }
             val result = (if (source == EMBEDDED && localFile != null) embeddedLyrics(context, localFile) else null)
-                ?: rows[source]?.let(::decodeEntry)
+                ?: rows[source]?.let { decodeEntry(source, it.payload) }
             result?.let { source to it }
+        }
+    }
+
+    private fun sourceOrder(preferred: String?, payload: (String) -> String?): List<String> {
+        val localSources = listOf(EDITED_LYRIC_SOURCE, USER)
+            .sortedByDescending { localRevision(payload(it)) }
+        val ordered = localSources + otherSources
+        return if (preferred != null && preferred in ordered) {
+            listOf(preferred) + (ordered - preferred)
+        } else ordered
+    }
+
+    internal fun storedLyricsChanges(context: Context, library: List<LocalSong>) = flow {
+        val db = lock.withLock { database(context, library) }
+        var previous: Long? = null
+        db.invalidationTracker.createFlow("lyrics_entries", "lyrics_source_choices").collect { tables ->
+            val revision = db.searchableLyricsRevision()
+            if (revision != previous || "lyrics_source_choices" in tables) emit(Unit)
+            previous = revision
+        }
+    }.flowOn(Dispatchers.IO)
+
+    internal suspend fun readStoredLyrics(
+        context: Context,
+        library: List<LocalSong>,
+        consume: (LocalSong, LyricsResult) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val db = RexyDatabase.create(context)
+        lock.withLock {
+            // Older downloads can become resolvable when the library or a backup arrives.
+            if (db.lyrics().hasUnresolvedDownloads()) {
+                db.runInTransaction(Runnable { reconcile(db, library) })
+            }
+        }
+        val storedKeys = db.lyrics().storedSongKeys().toHashSet()
+        if (storedKeys.isEmpty()) return@withContext
+        val songsByKey = HashMap<String, LocalSong>()
+        library.forEach { song ->
+            ensureActive()
+            val key = song.stableKey
+            if (key in storedKeys) songsByKey.putIfAbsent(key, song)
+        }
+        // Bound the amount of raw JSON held while indexing unusually large lyrics libraries.
+        for (batch in songsByKey.keys.asSequence().chunked(32)) {
+            ensureActive()
+            for ((key, sources) in db.lyrics().storedSources(batch).groupBy { it.songKey }) {
+                ensureActive()
+                val payloads = sources.associate { it.source to it.payload }
+                val result = sourceOrder(sources.first().preferred) { payloads[it] }
+                    .firstNotNullOfOrNull { source -> payloads[source]?.let { decodeEntry(source, it) } }
+                if (result != null) consume(songsByKey.getValue(key), result)
+            }
         }
     }
 
@@ -415,13 +464,13 @@ object LyricsRepository {
 
     // A new local correction or manually synchronized version becomes the preferred
     // version, without deleting the other sources.
-    private fun localRevision(entry: LyricsEntry?): Long = runCatching {
-        JSONObject(entry?.payload ?: "{}").optLong(LOCAL_REVISION).coerceIn(0L, Long.MAX_VALUE - 1)
+    private fun localRevision(payload: String?): Long = runCatching {
+        JSONObject(payload ?: return 0L).optLong(LOCAL_REVISION).coerceIn(0L, Long.MAX_VALUE - 1)
     }.getOrDefault(0L)
 
     private fun nextLocalRevision(rows: List<LyricsEntry>): Long =
         (rows.filter { it.source == USER || it.source == EDITED_LYRIC_SOURCE }
-            .maxOfOrNull(::localRevision) ?: 0L) + 1L
+            .maxOfOrNull { localRevision(it.payload) } ?: 0L) + 1L
 
     internal suspend fun saveEditedLyrics(
         context: Context,
@@ -469,7 +518,7 @@ object LyricsRepository {
             val raw = payload.toString()
             require(isValidBackupPayload(raw, synced)) { "Lyrics are too large or invalid." }
             val entry = current.lyricEntry(EDITED_LYRIC_SOURCE, raw, synced)
-            val result = requireNotNull(decodeEntry(entry))
+            val result = requireNotNull(decodeEntry(entry.source, entry.payload))
             db.runInTransaction(Runnable {
                 db.lyrics().put(entry)
                 db.lyrics().putSourceChoice(LyricsSourceChoice(current.stableKey, EDITED_LYRIC_SOURCE))
@@ -508,6 +557,8 @@ object LyricsRepository {
         """\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?]"""
     )
 
+    internal fun withoutTimestamps(text: String): String = timestamp.replace(text, "")
+
     private val offsetPattern = Regex(
         """\[offset:([+-]?\d+)]""",
         RegexOption.IGNORE_CASE
@@ -520,7 +571,7 @@ object LyricsRepository {
 
         return lrc.lineSequence()
             .flatMap { line ->
-                val text = timestamp.replace(line, "").trim()
+                val text = withoutTimestamps(line).trim()
 
                 timestamp.findAll(line).mapNotNull { match ->
                     val minutes = match.groupValues[1].toLongOrNull()

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -92,7 +93,10 @@ class HomeShortcutManagementTest {
             awaitText("No matching shortcuts")
             compose.onNodeWithContentDescription("Clear search").performClick()
             awaitText("Commute")
-            compose.onNode(hasText("Commute") and hasAnyAncestor(isDialog())).performClick()
+            val commuteRow = compose.onNode(hasText("Commute") and hasAnyAncestor(isDialog()))
+            commuteRow.performTouchInput { click() }
+            compose.onNodeWithText("1 slot left").assertIsDisplayed()
+            commuteRow.performTouchInput { click() }
             compose.onNodeWithText("0 slots left").assertIsDisplayed()
             compose.onNode(hasText("Late Night") and hasAnyAncestor(isDialog())).assertIsNotEnabled()
             compose.onNodeWithText("Add 2 shortcuts").performClick()

@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.rex.rexy.data.local.ListeningHistoryStore
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.songsByUri
 import com.rex.rexy.ui.components.LocalSongArtwork
 import androidx.compose.animation.core.tween
 
@@ -75,7 +76,7 @@ internal fun HomeScreen(
     val scrollState = if (preparingMixes) rememberLazyListState() else savedScroll
     val recentSongs by ListeningHistoryStore.songs.collectAsState()
 
-    val libraryByUri = remember(library) { library.associateBy { it.uri } }
+    val libraryByUri = remember(library) { library.songsByUri() }
     val visibleSongs = remember(recentSongs, libraryByUri) {
         recentSongs.mapNotNull { libraryByUri[it.uri] }
     }

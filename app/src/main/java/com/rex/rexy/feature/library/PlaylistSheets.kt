@@ -162,12 +162,7 @@ internal fun PlaylistSongPicker(
             }
         }
     ) {
-        val keyboard = LocalSoftwareKeyboardController.current
-        val focus = LocalFocusManager.current
-        RexySearchField(query, { query = it }, "Search songs", onSearch = {
-            focus.clearFocus()
-            keyboard?.hide()
-        })
+        RexySearchField(query, { query = it }, "Search songs")
         PlaylistSheetError(error)
         Spacer(Modifier.height(8.dp))
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp)) {

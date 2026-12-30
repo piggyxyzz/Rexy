@@ -69,6 +69,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -557,7 +558,7 @@ internal fun RexyLyrics(
                         key(song.uri) {
                             SyncedLyrics(
                                 lines = lyrics.lines,
-                                positionMs = if (selection == null) playbackPosition.value else 0L,
+                                positionMs = { if (selection == null) playbackPosition.value else 0L },
                                 onSeek = { timestamp ->
                                     onSeek(lyricPlaybackPosition(timestamp, 0, durationMs))
                                 },
@@ -1202,8 +1203,19 @@ private fun lyricDisplayLines(lines: List<LyricLine>): List<LyricLine> =
         }
     }
 
+internal fun activeLyricIndex(lines: List<LyricLine>, positionMs: Long): Int {
+    // Equal timestamps are legal. The last simultaneous line owns the highlight.
+    var low = 0
+    var high = lines.size
+    while (low < high) {
+        val mid = (low + high) ushr 1
+        if (lines[mid].timeMs <= positionMs) low = mid + 1 else high = mid
+    }
+    return low - 1
+}
+
 private fun activeVocalIndex(lines: List<LyricLine>, positionMs: Long): Int? {
-    val active = lines.indexOfLast { it.timeMs <= positionMs }
+    val active = activeLyricIndex(lines, positionMs)
     if (active < 0 || lines[active].text.isBlank()) return null
     return lines.take(active).count { it.text.isNotBlank() }
 }
@@ -1211,7 +1223,7 @@ private fun activeVocalIndex(lines: List<LyricLine>, positionMs: Long): Int? {
 @Composable
 internal fun SyncedLyrics(
     lines: List<LyricLine>,
-    positionMs: Long,
+    positionMs: () -> Long,
     onSeek: (Long) -> Unit,
     panelTint: State<Color> = rememberUpdatedState(MaterialTheme.colorScheme.surface),
     captureMoment: (LyricLine) -> MomentSelection,
@@ -1229,7 +1241,9 @@ internal fun SyncedLyrics(
         var vocal = 0
         displayLines.map { if (it.text.isNotBlank()) vocal++ else -1 }
     }
-    val activeIndex = displayLines.indexOfLast { it.timeMs <= positionMs }
+    val activeIndex by remember(displayLines, positionMs) {
+        derivedStateOf { activeLyricIndex(displayLines, positionMs()) }
+    }
     val selecting = shareSelection != null
 
     val listState = rememberLazyListState(
@@ -1367,15 +1381,6 @@ internal fun SyncedLyrics(
 
                     val gapMs = nextTimestamp - line.timeMs
 
-                    val progress = if (gapMs > 0L) {
-                        (
-                                (positionMs - line.timeMs).toFloat() /
-                                        gapMs.toFloat()
-                                ).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1391,9 +1396,10 @@ internal fun SyncedLyrics(
                             exit = fadeOut(tween(180)) +
                                     scaleOut(tween(180), targetScale = 0.85f)
                         ) {
-                            InstrumentalWaitingDots(
-                                progress = progress
-                            )
+                            InstrumentalWaitingDots {
+                                ((positionMs() - line.timeMs).toFloat() / gapMs.coerceAtLeast(1L))
+                                    .coerceIn(0f, 1f)
+                            }
                         }
                     }
                 } else {
@@ -1531,9 +1537,8 @@ internal fun SyncedLyrics(
 }
 
 @Composable
-private fun InstrumentalWaitingDots(
-    progress: Float
-) {
+private fun InstrumentalWaitingDots(readProgress: () -> Float) {
+    val progress = readProgress()
     val colors = MaterialTheme.colorScheme
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),

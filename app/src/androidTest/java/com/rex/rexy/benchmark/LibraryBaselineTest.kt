@@ -11,6 +11,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.rex.rexy.data.local.ListeningStart
 import com.rex.rexy.data.local.LocalArtworkReader
 import com.rex.rexy.data.local.LocalSong
+import com.rex.rexy.data.local.songsByUri
+import com.rex.rexy.data.local.IndexedLibrary
 import com.rex.rexy.data.local.LocalSongReader
 import com.rex.rexy.data.local.PlaybackQueueEntry
 import com.rex.rexy.data.local.hasMusicReadPermission
@@ -80,6 +82,20 @@ class LibraryBaselineTest {
         }
         sample("search_broad") { check(buildSearchMatches(songs, "Track") {}.songs.size == songs.size) }
         sample("title_sort") { check(songs.sortedForLibrary(LibrarySort.Title).size == songs.size) }
+    }
+
+    @Test fun libraryUriLookup() {
+        for (count in requestedBaselineSizes()) {
+            val songs = baselineSongs(count)
+            val last = songs.last()
+            report(count, "build_uri_map") { check(songs.songsByUri()[last.uri] === last) }
+            val snapshot = IndexedLibrary(songs)
+            report(count, "reuse_uri_map") { check(snapshot.songsByUri()[last.uri] === last) }
+            val replacement = last.copy(title = "Revised")
+            val refreshed = IndexedLibrary(listOf(replacement))
+            check(refreshed.songsByUri()[last.uri] === replacement)
+            check(snapshot.songsByUri()[last.uri] === last)
+        }
     }
 
     @Test fun syntheticLibraryWork() {

@@ -170,7 +170,7 @@ class LyricSharingTest {
             RexyTheme {
                 SyncedLyrics(
                     lines = listOf(LyricLine(1_000L, "First lyric")),
-                    positionMs = 1_000L,
+                    positionMs = { 1_000L },
                     onSeek = {},
                     captureMoment = { MomentSelection(it.timeMs, it.text) },
                     onSaveMoment = {},

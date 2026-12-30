@@ -49,6 +49,7 @@ def run(args):
             "-e", "baselineSizes", str(count),
             "-e", "integratedAppearance", args.appearance,
             "-e", "integratedSoakSeconds", str(args.soak),
+            "-e", "integratedBackgroundSeconds", str(args.background),
             "-e", "integratedStacks", str(args.stacks).lower(),
             "-e", "queueOnly", str(args.queue_only).lower(),
             "-e", "queueProfile", str(args.queue_profile).lower(),
@@ -94,6 +95,8 @@ def main():
     parser.add_argument("--counts", type=int, nargs="+", choices=SIZES, default=[1000, 5000, 10000])
     parser.add_argument("--appearance", choices=["Dark", "Light"], default="Dark")
     parser.add_argument("--soak", type=int, default=60, choices=range(0, 241), metavar="0..240")
+    parser.add_argument("--background", type=int, default=0, choices=range(0, 91), metavar="0..90",
+                        help="Check uninterrupted playback with the activity stopped, then resume it")
     parser.add_argument("--stacks", action="store_true", help="Run a separate main-thread stack sampling pass")
     parser.add_argument("--queue-only", action="store_true", help="Run the original startup and Songs scroll checkpoints, followed by a playback check")
     parser.add_argument("--queue-profile", action="store_true", help="Record wall and thread CPU time for playback startup internals")

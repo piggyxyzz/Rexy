@@ -134,6 +134,7 @@ internal fun LocalSongRow(
     showDuration: Boolean = true,
     enabled: Boolean = true,
     compact: Boolean = false,
+    supportingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
@@ -184,6 +185,7 @@ internal fun LocalSongRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            supportingContent?.invoke()
         }
 
         if (isCurrent) {

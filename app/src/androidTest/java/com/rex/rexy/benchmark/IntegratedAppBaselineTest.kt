@@ -2,6 +2,7 @@ package com.rex.rexy.benchmark
 
 import android.content.ComponentName
 import android.graphics.Rect
+import android.os.Build
 import android.os.Debug
 import android.os.SystemClock
 import android.provider.Settings
@@ -9,6 +10,7 @@ import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.lifecycle.Lifecycle
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -59,13 +61,13 @@ class IntegratedAppBaselineTest {
                 IntegratedFrameCapture(checkNotNull(window), count).use { capture ->
                     await("Recently Played")
                     latency("launch_to_home_heading", launch)
-                    exercise(capture)
+                    exercise(capture, activity)
                 }
             }
         }
     }
 
-    private fun exercise(capture: IntegratedFrameCapture) {
+    private fun exercise(capture: IntegratedFrameCapture, activity: ActivityScenario<MainActivity>) {
         capture.measure("library_open_and_songs") {
             navigate("Library", "Playlists")
             navigate("Songs", "$count songs on this device")
@@ -119,8 +121,8 @@ class IntegratedAppBaselineTest {
                 listScroll()
             }
             capture.measure("search") {
-                navigate("Search", "Songs, artists, or albums")
-                tap("Songs, artists, or albums")
+                navigate("Search", "Songs, artists, albums")
+                tap("Songs, artists, albums")
                 val start = SystemClock.elapsedRealtimeNanos()
                 shell("input text Archive%sTrack")
                 await("Songs · $count")
@@ -158,8 +160,8 @@ class IntegratedAppBaselineTest {
                 await("Open sleep timer")
             }
             capture.measure("player_collapse") {
-                tap("Collapse player")
-                await(IntegratedMediaFixture.title(0), minY = size.heightPixels * 3 / 4)
+                // Use a stationary destination. The mini player and search results share the same title.
+                navigate("Collapse player", "Search lyrics")
             }
             capture.memory("before_soak", collect = true)
             val soak = arguments.getString("integratedSoakSeconds")?.toLong() ?: 60
@@ -178,6 +180,16 @@ class IntegratedAppBaselineTest {
             capture.memory("after_soak")
             continuity.verify()
             capture.memory("after_soak_gc", collect = true)
+            val backgroundSeconds = arguments.getString("integratedBackgroundSeconds")?.toLong() ?: 0
+            if (backgroundSeconds > 0) {
+                activity.moveToState(Lifecycle.State.CREATED)
+                SystemClock.sleep(backgroundSeconds * 1_000)
+                continuity.verify()
+                activity.moveToState(Lifecycle.State.RESUMED)
+                await(if (soak > 0) "Rediscover" else "Search lyrics")
+                continuity.verify()
+                capture.memory("after_resume", collect = true)
+            }
         } finally {
             QueueStartupProfile.enabled = false
             instrumentation.runOnMainSync { controller.pause(); controller.release() }
@@ -233,9 +245,11 @@ class IntegratedAppBaselineTest {
         val isTab = control in setOf("Home", "Discover", "Search", "Library")
         val minY = if (isTab) size.heightPixels * 4 / 5 else 0
         val start = tap(control, minY = minY)
-        if (isTab && findVisible(destination, exactDestination, 0, 1500) == null) {
-            Log.i(BASELINE_TAG, "integrated_tab_retry count=$count control=$control")
-            tap(control, minY = minY)
+        if (findVisible(destination, exactDestination, 0, 1500) == null) {
+            Log.i(BASELINE_TAG, "integrated_first_tap_timeout count=$count control=$control")
+            if (isTab || (control == "Open lyrics" && findVisible(control, true, 0, 200) != null)) {
+                tap(control, minY = minY)
+            }
         }
         await(destination, exact = exactDestination)
         latency(control.replace(' ', '_').lowercase(java.util.Locale.ROOT), start)
@@ -245,7 +259,10 @@ class IntegratedAppBaselineTest {
         Log.i(BASELINE_TAG, "integrated_latency count=$count stage=$stage ms=${elapsedMs(start)}")
 
     private fun tap(label: String, exact: Boolean = true, minY: Int = 0): Long {
+        // Controls can move between the first visible animation frame and the tap.
+        if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
         val bounds = await(label, exact, minY)
+        Log.i(BASELINE_TAG, "integrated_tap control=$label bounds=$bounds")
         val start = SystemClock.elapsedRealtimeNanos()
         val down = SystemClock.uptimeMillis()
         pointer(down, MotionEvent.ACTION_DOWN, bounds.centerX().toFloat(), bounds.centerY().toFloat())
