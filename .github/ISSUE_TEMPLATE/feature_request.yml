@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an improvement to Rexy.
+labels: ["enhancement"]
+
+body:
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What would you like to see?
+      description: Describe the feature or improvement.
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why would this be useful?
+      description: Explain the problem this would solve.
+    validations:
+      required: true
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Mockups, examples or alternative approaches.

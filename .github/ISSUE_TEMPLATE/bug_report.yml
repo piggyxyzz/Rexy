@@ -1,0 +1,52 @@
+name: Bug report
+description: Report something that is not working correctly.
+labels: ["bug"]
+
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the problem.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Rexy
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Rexy version
+      placeholder: "1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: "Redmi Note 9, Android 12"
+    validations:
+      required: true
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Screenshots, logs or additional context
+      description: Remove any personal or sensitive information before sharing.
