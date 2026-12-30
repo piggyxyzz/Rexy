@@ -791,7 +791,7 @@ internal fun decodeLyricFile(bytes: ByteArray): String {
         bytes.size >= 2 && bytes[0] == 0xfe.toByte() && bytes[1] == 0xff.toByte() -> Charsets.UTF_16BE
         else -> Charsets.UTF_8
     }
-    return charset.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().removePrefix("﻿")
+    return charset.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
 }
 
 internal fun importedLyricPayload(text: String, lrc: Boolean): String {

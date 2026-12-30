@@ -12,6 +12,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -345,7 +346,8 @@ class RexyPlaybackService : MediaSessionService() {
         if (!restoration.start(hasMusicReadPermission())) return
         if (!observingLibrary) {
             try {
-                contentResolver.registerContentObserver(MediaStore.AUTHORITY_URI, true, libraryObserver)
+                val mediaRoot = "content://${MediaStore.AUTHORITY}".toUri()
+                contentResolver.registerContentObserver(mediaRoot, true, libraryObserver)
                 observingLibrary = true
             } catch (_: SecurityException) {
                 // Permission can change between the check and registration.

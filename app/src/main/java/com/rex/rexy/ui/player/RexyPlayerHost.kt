@@ -95,8 +95,6 @@ import com.rex.rexy.playback.PlaybackUiState
 import com.rex.rexy.playback.RexySleepTimer
 import com.rex.rexy.playback.RexyManualFade
 import com.rex.rexy.playback.nextHoldFadesIn
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import com.rex.rexy.ui.components.LocalSearchFocus
 import com.rex.rexy.ui.components.LocalSongArtwork
 import com.rex.rexy.ui.theme.RexyFontFamily
@@ -179,9 +177,8 @@ fun RexyPlayerHost(
     var expansionJob by remember { mutableStateOf<Job?>(null) }
     var isExpansionDragging by remember { mutableStateOf(false) }
 
-    val fadePhase by remember {
-        RexyManualFade.state.map { it.phase }.distinctUntilChanged()
-    }.collectAsState(initial = RexyManualFade.state.value.phase)
+    val fadeState = RexyManualFade.state.collectAsState()
+    val fadePhase by remember(fadeState) { derivedStateOf { fadeState.value.phase } }
     val sleepTimer by RexySleepTimer.state.collectAsState()
     var showSleepTimer by remember { mutableStateOf(false) }
     var sleepTimerButtonBounds by remember { mutableStateOf<Rect?>(null) }

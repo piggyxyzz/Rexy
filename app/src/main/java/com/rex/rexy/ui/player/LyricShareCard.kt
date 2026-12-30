@@ -14,6 +14,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.text.LineBreaker
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
@@ -267,6 +268,12 @@ internal class LyricCardText(
     }
 }
 
+private val lyricBreakStrategy = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    LineBreaker.BREAK_STRATEGY_HIGH_QUALITY
+} else {
+    Layout.BREAK_STRATEGY_HIGH_QUALITY
+}
+
 private fun textLayout(
     text: String, typeface: Typeface, foreground: Int, size: Int, width: Int, singleLine: Boolean = false
 ): StaticLayout {
@@ -279,7 +286,7 @@ private fun textLayout(
     return StaticLayout.Builder.obtain(content, 0, content.length, paint, width)
         .setIncludePad(true)
         .setFallbackLineSpacingCompat()
-        .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
+        .setBreakStrategy(lyricBreakStrategy)
         .apply {
             if (singleLine) setMaxLines(1).setEllipsize(TextUtils.TruncateAt.END)
             else setLineSpacing(4f, 1.06f)

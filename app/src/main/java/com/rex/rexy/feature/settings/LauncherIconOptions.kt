@@ -15,7 +15,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -63,7 +65,11 @@ internal fun LauncherIconOptions() {
             }
         }
     ) { option ->
-        val drawable = remember(context, option) { context.getDrawable(option.icon)?.mutate() }
+        val resources = LocalResources.current
+        val theme = context.theme
+        val drawable = remember(resources, LocalConfiguration.current, theme, option) {
+            resources.getDrawable(option.icon, theme)?.mutate()
+        }
         Canvas(Modifier.size(40.dp)) {
             drawIntoCanvas { canvas ->
                 drawable?.setBounds(0, 0, size.width.roundToInt(), size.height.roundToInt())

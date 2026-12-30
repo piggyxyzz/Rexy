@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Rexy.Starting.Light" parent="Theme.Rexy.Starting.Base.Light">
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <style name="Theme.Rexy.Starting.Dark" parent="Theme.Rexy.Starting.Base.Dark">
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>
