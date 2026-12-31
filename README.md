@@ -5,57 +5,48 @@
 <h1 align="center">Rexy</h1>
 
 <p align="center">
-  Rexy started with a simple idea: listening to your own music should feel special.
-</p>
-
-<p align="center">
-  An offline-first music player for Android.
+  A free, open-source music player for Android. Play your local files offline,
+  follow synced lyrics and save the moments you want to hear again.
 </p>
 
 <p align="center">
   <a href="#features">Features</a> ·
   <a href="#installation">Installation</a> ·
+  <a href="#optional-online-lookups">Online lookups</a> ·
   <a href="#license">License</a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/01-home.png" width="30%" alt="Home">
-  <img src="docs/assets/screenshots/17-now-playing.png" width="30%" alt="Now Playing">
-  <img src="docs/assets/screenshots/18-lyrics.png" width="30%" alt="Lyrics">
+  <img src="docs/assets/screenshots/showcase/01-home.png" width="31%" alt="Home with a Morning mix and recently played songs">
+  <img src="docs/assets/screenshots/showcase/17-now-playing.png" width="31%" alt="Now Playing with colors drawn from the album cover">
+  <img src="docs/assets/screenshots/showcase/18-lyrics.png" width="31%" alt="Synced lyrics with the current line highlighted">
 </p>
 
-## About
-
-Rexy is a free, open-source music player for local audio
-files on Android, built with Kotlin and Jetpack Compose.
-
-It started as a personal project to build a music player
-I would enjoy using every day.
+<p align="center">
+  <img src="docs/assets/screenshots/showcase/15-discover.png" width="31%" alt="Discover with saved moments and most-played tracks">
+  <img src="docs/assets/screenshots/showcase/24-memory-radio.png" width="31%" alt="Memory Radio replaying a saved part of Night Train">
+  <img src="docs/assets/screenshots/showcase/25-connect.png" width="31%" alt="Rexy Connect ready to pair with a Linux computer over USB">
+</p>
 
 ## Features
 
-- Local music playback powered by Media3
-- Light and dark themes
-- Synchronized lyrics with editing and timing adjustment
-- Playlists, favorites and listening history
-- Personalized mixes and listening statistics
-- Music metadata editing
-- Memory Drop and Memory Radio
-- USB playback controls through Rexy Connect
-- Backup and restore
+- Browse songs, albums and artists, or build playlists from your favorites.
+- Find old favorites through personalized mixes, listening history and play counts.
+- Follow synchronized lyrics, edit lines and adjust their timing.
+- Edit track metadata and back up your library data.
+- Switch between light and dark themes.
+
+Rexy plays local files offline. Three [optional online lookups](#optional-online-lookups)
+are enabled by default for lyrics, metadata and artist portraits.
 
 ## Music & Memories
 
-Some songs remind us of a particular place, person or time
-in our lives. Rexy lets you preserve those associations.
+Sometimes it’s just a few seconds of a song that take you back.
 
-- **Memory Drop:** Save a moment in a song with an optional note.
-- **Memory Radio:** Revisit your saved moments in a dedicated listening session.
-- **Déjà Vu:** Rediscover memories from earlier times.
-
-<p align="center">
-  <img src="docs/assets/screenshots/15-discover.png" width="30%" alt="Discover">
-</p>
+Use **Memory Drop** to save that point in the track and add a note if you like.
+**Memory Radio** plays short clips around your saved moments. **Déjà Vu**
+brings older moments back into Discover, including ones you saved on this
+day in previous years.
 
 ## Rexy Connect
 
@@ -112,6 +103,8 @@ Rexy requires Android 8.0 (API 26) or newer.
 The first public release is currently in preparation.
 
 ## Building from source
+
+Rexy uses Kotlin, Jetpack Compose and Media3.
 
 ### Requirements
 

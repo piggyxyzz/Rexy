@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
@@ -15,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rex.rexy.data.local.*
@@ -54,7 +56,9 @@ class ScreenshotTest {
         compose.setContent {
             key(page, dark) {
                 RexyTheme(darkTheme = dark) {
-                    Surface(Modifier.fillMaxSize()) { Box { if (page.isNotEmpty()) Screen() } }
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        Box { if (page.isNotEmpty()) Screen() }
+                    }
                 }
             }
         }
@@ -209,34 +213,34 @@ class ScreenshotTest {
             "playlist-options", "delete-playlist" -> "playlist"
             else -> page
         }
-        val tab = when (screen) {
-            "home" -> RexyTab.Home
-            "discover" -> RexyTab.Discover
-            "search", "search-results" -> RexyTab.Search
-            "library" -> RexyTab.Library
-            else -> null
-        }
         when (screen) {
-            "home" -> HomeScreen(null, songs, DaySlot.entries.map { HomeMix(it, songs, 42) },
-                rememberPagerState { DaySlot.entries.size }, "Good morning", null, false, { _, _ -> }, {},
-                { _, _ -> }, { _, _, _ -> }, rememberHomeShortcuts(songs, fixture.session), {}, {})
-            "recently-added" -> RecentlyAddedScreen(songs, null, {}, { _, _ -> })
-            "most-played" -> MostPlayedScreen(songs, null, {}, {})
-            "search", "search-results" -> SearchScreen(songs, true, false, false, {},
-                if (page == "search") "" else "Night", {}, { _, _ -> })
-            "discover" -> DiscoverScreen(true, DiscoverPicks.Ready(songs.take(6), songs.first().artist,
-                songs.filter { it.artist == songs.first().artist }, songs.takeLast(6)), true, false, false,
-                {}, { _, _ -> }, songs, {}, {}, {}, rememberScrollState(), memoryRadio = {
-                    MemoryRadioSection(MemoryRadioContent(MemoryCollectionKind.entries.take(4).map {
-                        MemoryCollection(it, List(8) { i -> "note$i" }, 120000, songs.take(4))
-                    }), null, false) {}
-                })
+            "home" -> Browse(RexyTab.Home) { song ->
+                HomeScreen(song, songs, DaySlot.entries.map { HomeMix(it, songs, 42) },
+                    rememberPagerState { DaySlot.entries.size }, "Good morning", null, false, { _, _ -> }, {},
+                    { _, _ -> }, { _, _, _ -> }, rememberHomeShortcuts(songs, fixture.session), {}, {})
+            }
+            "recently-added" -> Browse(RexyTab.Home) { RecentlyAddedScreen(songs, it, {}, { _, _ -> }) }
+            "most-played" -> Browse(RexyTab.Discover) { MostPlayedScreen(songs, it, {}, {}) }
+            "search", "search-results" -> Browse(RexyTab.Search) {
+                SearchScreen(songs, true, false, false, {}, if (page == "search") "" else "Night", {}, { _, _ -> })
+            }
+            "discover" -> Browse(RexyTab.Discover) {
+                DiscoverScreen(true, DiscoverPicks.Ready(songs.take(6), songs.first().artist,
+                    songs.filter { it.artist == songs.first().artist }, songs.takeLast(6)), true, false, false,
+                    {}, { _, _ -> }, songs, {}, {}, {}, rememberScrollState(), memoryRadio = {
+                        MemoryRadioSection(MemoryRadioContent(MemoryCollectionKind.entries.take(4).map {
+                            MemoryCollection(it, List(8) { i -> "note$i" }, 120000, songs.take(4))
+                        }), null, false) {}
+                    })
+            }
             in routes, "albums", "artists", "playlists", "favorites", "history", "song-picker" -> {
-                LibraryScreen(if (page == "song-picker") routes.getValue("playlist") else routes[screen] ?: LibraryRoute(screen),
-                    songs, true, true, false, false, {}, {}, null, false, null, { _, _ -> }, { _, _ -> },
-                    { _, _, _ -> }, { _, _ -> }, fixture.session)
-                if (page == "song-picker") PlaylistSongPicker(songs, songs.take(9).map { it.stableKey }.toSet(),
-                    false, null, {}) { _, _ -> }
+                val route = if (page == "song-picker") routes.getValue("playlist") else routes[screen] ?: LibraryRoute(screen)
+                Browse(if (route.isRoot) RexyTab.Library else null) { song ->
+                    LibraryScreen(route, songs, true, true, false, false, {}, {}, song, false, null, { _, _ -> }, { _, _ -> },
+                        { _, _, _ -> }, { _, _ -> }, fixture.session)
+                    if (page == "song-picker") PlaylistSongPicker(songs, songs.take(9).map { it.stableKey }.toSet(),
+                        false, null, {}) { _, _ -> }
+                }
             }
             "settings", "feedback" -> {
                 SettingsScreen(appearance, {}, {}, {}, {})
@@ -255,14 +259,22 @@ class ScreenshotTest {
             }
             else -> Player(songs.first())
         }
-        if (tab != null) {
-            RexyBottomProtection(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-                rememberUpdatedState(1f), rememberUpdatedState(0f))
-            RexyBottomBar(tab, {}, Modifier.align(Alignment.BottomCenter))
-        }
     }
 
-    @Composable private fun Player(song: LocalSong) {
+    @Composable private fun BoxScope.Browse(tab: RexyTab?, content: @Composable (LocalSong) -> Unit) {
+        val song = songs.first()
+        val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val keyboardVisible = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > inset
+        val navigation = if (tab == null) 0f else 1f
+        val clearance = if (keyboardVisible) 0.dp else RexyBottomChrome.contentClearance(inset, navigation, 1f)
+        CompositionLocalProvider(LocalRexyBottomClearance provides rememberUpdatedState(clearance)) { content(song) }
+        if (keyboardVisible) return
+        RexyBottomProtection(inset, rememberUpdatedState(navigation), rememberUpdatedState(1f))
+        if (tab != null) RexyBottomBar(tab, {}, Modifier.align(Alignment.BottomCenter))
+        Player(song, openRequest = 0, bottomBarVisible = tab != null)
+    }
+
+    @Composable private fun Player(song: LocalSong, openRequest: Int = 1, bottomBarVisible: Boolean = true) {
         if (page == "sleep-timer") {
             DisposableEffect(Unit) {
                 val player = ExoPlayer.Builder(app).build()
@@ -280,9 +292,9 @@ class ScreenshotTest {
             QueueTrack(i, item.title, item.artist, item, "track$i")
         }
         RexyPlayerHost(song, listOf(song) + songs.drop(1), { _, _ -> },
-            PlaybackUiState(song, durationMs = segment?.durationMs ?: song.durationMs, queue = queue,
+            PlaybackUiState(song, isPlaying = false, durationMs = segment?.durationMs ?: song.durationMs, queue = queue,
                 currentIndex = 0, hasNext = queue.size > 1, memorySegment = segment),
-            position, 1, {}, {}, { _, _ -> }, { 26500L }, { null }, { null }, { false }, { _, _ -> false },
-            {}, onStartMemoryRadio = {}, onExitMemoryRadio = {})
+            position, openRequest, {}, {}, { _, _ -> }, { 26500L }, { null }, { null }, { false }, { _, _ -> false },
+            {}, bottomBarVisible = bottomBarVisible, onStartMemoryRadio = {}, onExitMemoryRadio = {})
     }
 }

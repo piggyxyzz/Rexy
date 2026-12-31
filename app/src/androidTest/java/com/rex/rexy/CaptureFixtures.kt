@@ -2,6 +2,7 @@ package com.rex.rexy
 
 import android.content.Context
 import android.graphics.*
+import androidx.test.platform.app.InstrumentationRegistry
 import com.rex.rexy.benchmark.writeArtworkFixtures
 import com.rex.rexy.data.local.*
 import com.rex.rexy.data.settings.RexySettings
@@ -61,6 +62,20 @@ internal class CaptureFixtures(app: Context) {
     }
 
     private fun cover(i: Int): ByteArray {
+        val asset = when (albums[i]) {
+            "After Rain" -> "after-rain.png"
+            "Tidal Drift" -> "tidal-drift.png"
+            "Glass Cities" -> "glass-cities.png"
+            else -> null
+        }
+        val png = if (asset == null) proceduralCover(i) else {
+            val assets = InstrumentationRegistry.getInstrumentation().context.assets
+            assets.open("showcase/artwork/$asset").use { it.readBytes() }
+        }
+        return byteArrayOf(0) + "image/png".toByteArray() + byteArrayOf(0, 3, 0) + png
+    }
+
+    private fun proceduralCover(i: Int): ByteArray {
         val image = Bitmap.createBitmap(640, 640, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(image)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -82,7 +97,6 @@ internal class CaptureFixtures(app: Context) {
             canvas.drawPath(path, paint)
         }
         return ByteArrayOutputStream().apply {
-            write(byteArrayOf(0) + "image/png".toByteArray() + byteArrayOf(0, 3, 0))
             image.compress(Bitmap.CompressFormat.PNG, 100, this)
             image.recycle()
         }.toByteArray()
