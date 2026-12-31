@@ -1,5 +1,19 @@
 # Rexy project guidance
 
+## Preserving the Rexy Experience
+
+- Treat smoothness, responsiveness, animation quality, and visual consistency as core product requirements.
+- Preserve the approved `baseline-1.0-audited` tag. Never move, replace, or delete it.
+- Make production changes on separate branches.
+- Keep each change small, focused, and independently reviewable.
+- Do not introduce unsolicited redesigns, refactors, or optimizations.
+- Preserve existing animation timings, gestures, transitions, and playback behavior unless the developer explicitly authorizes a change.
+- Verify performance-sensitive changes against the approved baseline tagged `baseline-1.0-audited`.
+- Passing automated tests alone does not establish UX approval.
+- Obtain the developer’s manual approval before merging into `main`.
+- Reject regressions regardless of the effort spent on implementation.
+- Protect personal installations and user data. Never expose or commit signing credentials.
+
 ## Shared UI rules
 
 - Inspect existing shared components and nearby screens before implementing new UI. Reuse canonical menus, sheets, dialogs, buttons, switches, headers, rows, and interaction patterns wherever applicable. Use stock Material components where Rexy has no suitable shared equivalent.
