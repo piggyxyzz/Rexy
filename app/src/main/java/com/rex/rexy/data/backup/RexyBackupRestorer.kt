@@ -13,6 +13,7 @@ import com.rex.rexy.data.lyrics.IMPORTED_LYRIC_SOURCE
 import com.rex.rexy.data.lyrics.EDITED_LYRIC_SOURCE
 import com.rex.rexy.data.lyrics.MAX_LYRICS_PAYLOAD_CHARS
 import com.rex.rexy.data.lyrics.LyricsCalibration
+import com.rex.rexy.data.settings.RecentSearches
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
@@ -352,10 +353,10 @@ object RexyBackupRestorer {
         val settings = obj(root["settings"])
         val searches = settings.array("recentSearches").map {
             (it as? String ?: error("Invalid search history.")).also { text ->
-                require(text.length <= 4096 && text.isNotBlank() && '\n' !in text) { "Invalid search history." }
+                require(RecentSearches.isValid(text)) { "Invalid search history." }
             }
         }
-        require(searches.size <= 8) { "Too many recent searches." }
+        require(searches.size <= RecentSearches.MAX_ENTRIES) { "Too many recent searches." }
         val warnings = root.array("warnings").map {
             (it as? String ?: error("Invalid backup warning.")).also { text -> require(text.length <= 4096) }
         }
@@ -667,9 +668,8 @@ object RexyBackupRestorer {
         if (!prefs.contains("auto_fetch_lyrics")) edit.putBoolean("auto_fetch_lyrics", data.autoFetch)
         if (!prefs.contains("keep_lyrics_screen_awake")) edit.putBoolean("keep_lyrics_screen_awake", data.keepAwake)
         if (!edit.commit()) warnings += "Could not save restored lyrics preferences."
-        val search = context.getSharedPreferences("rexy_search", Context.MODE_PRIVATE)
-        val current = search.getString("recent", "").orEmpty().split('\n').filter { it.isNotBlank() }
-        val merged = (current + data.searches).distinctBy { it.lowercase(Locale.ROOT) }.take(8)
-        if (!search.edit().putString("recent", merged.joinToString("\n")).commit()) warnings += "Could not save recent searches."
+        val merged = (RecentSearches.read(context) + data.searches)
+            .distinctBy { it.lowercase(Locale.ROOT) }.take(RecentSearches.MAX_ENTRIES)
+        if (!RecentSearches.edit(context, merged).commit()) warnings += "Could not save recent searches."
     }
 }

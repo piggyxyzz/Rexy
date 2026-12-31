@@ -4,7 +4,6 @@ import com.rex.rexy.ui.theme.isLight
 import com.rex.rexy.ui.theme.raisedSurface
 import com.rex.rexy.ui.app.MusicAccessPrompt
 import com.rex.rexy.ui.navigation.LocalRexyBottomClearance
-import android.content.Context
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -74,6 +73,7 @@ import com.rex.rexy.R
 import com.rex.rexy.data.local.LocalSong
 import com.rex.rexy.data.local.stableKey
 import com.rex.rexy.data.lyrics.LyricsRepository
+import com.rex.rexy.data.settings.RecentSearches
 import com.rex.rexy.feature.library.LocalSongRow
 import com.rex.rexy.ui.components.ArtistPortrait
 import com.rex.rexy.ui.components.LocalSongArtwork
@@ -88,9 +88,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val PREFS = "rexy_search"
-private const val KEY_RECENT = "recent"
-private const val MAX_RECENT = 8
 private const val INITIAL_LYRIC_MATCHES = 5
 private const val DEVELOPER_COMMAND = "/developer"
 
@@ -149,20 +146,6 @@ private data class LyricsSearchResults(
 
 private data class CheckedLyricsQuery(val phrase: LyricsPhrase?)
 
-private fun loadRecent(context: Context): List<String> =
-    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        .getString(KEY_RECENT, "")
-        .orEmpty()
-        .split('\n')
-        .filter { it.isNotBlank() }
-
-private fun saveRecent(context: Context, items: List<String>) {
-    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        .edit()
-        .putString(KEY_RECENT, items.joinToString("\n"))
-        .apply()
-}
-
 private fun artistEntries(songs: List<LocalSong>): List<ArtistEntry> =
     songs
         .filter { it.displayArtist != UNKNOWN_ARTIST }
@@ -213,7 +196,7 @@ internal fun SearchScreen(
     var playbackRequest by remember { mutableStateOf<Job?>(null) }
 
     var recent by remember {
-        mutableStateOf(loadRecent(context))
+        mutableStateOf(RecentSearches.read(context))
     }
 
     // The note is a transient search state, never a saved search or an unlock.
@@ -230,13 +213,10 @@ internal fun SearchScreen(
     val commitSearch: (String) -> Unit = { raw ->
         val term = raw.trim()
 
-        if (term.length >= 2 && !term.isBackgroundCommand()) {
-            recent = (
-                    listOf(term) +
-                            recent.filterNot { it.equals(term, true) }
-                    ).take(MAX_RECENT)
-
-            saveRecent(context, recent)
+        if (term.length >= 2 && RecentSearches.isValid(term) && !term.isBackgroundCommand()) {
+            recent = (listOf(term) + recent.filterNot { it.equals(term, true) })
+                .take(RecentSearches.MAX_ENTRIES)
+            RecentSearches.edit(context, recent).apply()
         }
     }
     val latestCommitSearch by rememberUpdatedState(commitSearch)
@@ -553,11 +533,11 @@ internal fun SearchScreen(
                         },
                         onRecentRemoved = { item ->
                             recent = recent.filterNot { it == item }
-                            saveRecent(context, recent)
+                            RecentSearches.edit(context, recent).apply()
                         },
                         onClearRecent = {
                             recent = emptyList()
-                            saveRecent(context, recent)
+                            RecentSearches.edit(context, recent).apply()
                         },
                         onArtistSelected = {
                             search.dismiss()

@@ -8,6 +8,7 @@ import com.rex.rexy.data.metadata.audioDigest
 import com.rex.rexy.data.lyrics.LyricsRepository
 import com.rex.rexy.data.lyrics.LYRIC_DRAFT_SOURCE
 import com.rex.rexy.data.lyrics.LyricsTimingStore
+import com.rex.rexy.data.settings.RecentSearches
 import com.rex.rexy.data.settings.RexySettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -134,8 +135,7 @@ object RexyBackupExporter {
             }
             val autoFetch = RexySettings.autoFetchLyrics(app)
             val keepAwake = RexySettings.keepLyricsScreenAwake(app)
-            val recentSearches = app.getSharedPreferences("rexy_search", Context.MODE_PRIVATE)
-                .getString("recent", "").orEmpty().split('\n').filter { it.isNotBlank() }.take(8)
+            val recentSearches = RecentSearches.read(app).take(RecentSearches.MAX_ENTRIES)
             val temp = File.createTempFile("rexy-backup-", ".json", app.cacheDir)
             try {
                 val counts = linkedMapOf(

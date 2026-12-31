@@ -286,6 +286,36 @@ class SearchHistoryAnimationTest {
         compose.onNodeWithText("Earlier song 0").assertDoesNotExist()
     }
 
+    @Test fun searchKeepsTheFullQueryButOnlySavesTermsWithinTheBackupLimit() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        check(context.packageName == "com.rex.rexy.instrumented")
+        val prefs = context.getSharedPreferences("rexy_search", Context.MODE_PRIVATE)
+        val previous = prefs.getString("recent", null)
+        val atLimit = "a".repeat(4096)
+        val oversized = "b".repeat(4097)
+        val query = mutableStateOf(atLimit)
+        try {
+            check(prefs.edit().putString("recent", "$oversized\nEarlier").commit())
+            compose.setContent {
+                RexyTheme(darkTheme = true) {
+                    SearchScreen(emptyList(), true, false, false, {}, query.value,
+                        { query.value = it }, { _, _ -> })
+                }
+            }
+            val field = compose.onNode(hasSetTextAction())
+            field.performImeAction()
+            compose.runOnIdle { assertEquals("$atLimit\nEarlier", prefs.getString("recent", null)) }
+            field.performTextReplacement(oversized)
+            field.performImeAction()
+            compose.runOnIdle {
+                assertEquals(oversized, query.value)
+                assertEquals("$atLimit\nEarlier", prefs.getString("recent", null))
+            }
+        } finally {
+            prefs.edit().putString("recent", previous).commit()
+        }
+    }
+
     @Test
     fun consecutiveRemovalAndClearAllLeaveNoRecentSearches() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
