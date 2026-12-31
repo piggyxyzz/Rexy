@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import kotlin.math.roundToLong
@@ -95,6 +94,7 @@ object LyricsRepository {
     private const val CALIBRATION_ORIGIN = "calibrationOrigin"
     private val otherSources = listOf(IMPORTED_LYRIC_SOURCE, EMBEDDED, FETCHED)
     private val lock = Mutex()
+    private val lrclib = LrclibClient()
 
     private fun normalized(value: String) = SongKey.normalize(value)
 
@@ -699,36 +699,12 @@ object LyricsRepository {
             }
             .build()
 
-        var connection: HttpURLConnection? = null
-
         try {
-            ensureActive()
-            val http = URL(request.toString())
-                .openConnection() as HttpURLConnection
-
-            connection = http
-
-            http.requestMethod = "GET"
-            http.instanceFollowRedirects = false
-            http.connectTimeout = 8_000
-            http.readTimeout = 8_000
-            http.setRequestProperty(
-                "User-Agent",
-                "Rexy/0.1 (Android music player)"
-            )
-            http.setRequestProperty(
-                "Accept",
-                "application/json"
-            )
-
-            val status = http.responseCode
-            if (status != HttpURLConnection.HTTP_OK) {
-                android.util.Log.w("RexyLyrics", "LRCLIB returned HTTP $status")
-                return@withContext LyricsResult.Unavailable(lyricsHttpFailure(status))
-            }
-
-            val body = http.inputStream.use {
-                it.readBoundedLyrics { ensureActive() }.toString(Charsets.UTF_8)
+            val response = lrclib.get(URL(request.toString()))
+            val body = response.body
+            if (body == null) {
+                android.util.Log.w("RexyLyrics", "LRCLIB unavailable (HTTP ${response.status})")
+                return@withContext LyricsResult.Unavailable(lyricsHttpFailure(response.status))
             }
 
             val payload = JSONObject(body)
@@ -760,8 +736,6 @@ object LyricsRepository {
                     else -> LyricsFailure.LoadFailed
                 }
             )
-        } finally {
-            connection?.disconnect()
         }
     }
 }
