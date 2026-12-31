@@ -2,6 +2,7 @@ package com.rex.rexy.data.artist
 
 import android.os.SystemClock
 import androidx.core.text.HtmlCompat
+import com.rex.rexy.BuildConfig
 import com.rex.rexy.data.metadata.MUSICBRAINZ_ID
 import com.rex.rexy.data.metadata.usefulAlbum
 import kotlinx.coroutines.CancellationException
@@ -16,12 +17,14 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
-import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 internal class WikimediaArtistClient(
-    private val read: suspend (URI, Int, () -> Boolean) -> ByteArray = WikimediaHttp::read
+    private val read: suspend (URI, Int, () -> Boolean) -> ByteArray = http::read
 ) {
     suspend fun fetch(request: ArtistProfileRequest, enabled: () -> Boolean): DownloadedArtistPortrait? {
         if (request.artist.length !in 1..200 || request.conflictingArtists) return null
@@ -131,7 +134,7 @@ internal class WikimediaArtistClient(
         val error = response.optJSONObject("error")
         if (error != null) {
             if (error.optString("code") in setOf("maxlag", "ratelimited")) {
-                WikimediaHttp.pause(60_000)
+                http.pause(60.seconds)
                 throw WikimediaBackoff()
             }
             throw IOException("Wikimedia API: ${error.optString("code")}")
@@ -160,6 +163,7 @@ internal class WikimediaArtistClient(
             .toString().trim().take(2_000)
 
     companion object {
+        private val http = WikimediaHttp()
         private const val WIKIDATA = "https://www.wikidata.org/w/api.php"
         private const val COMMONS = "https://commons.wikimedia.org/w/api.php"
         private val releaseTypes = setOf(
@@ -176,26 +180,29 @@ private fun trustedUri(url: String, vararg hosts: String): URI? = runCatching { 
 
 internal class WikimediaBackoff : IOException("Wikimedia requested a pause")
 
-private object WikimediaHttp {
+internal class WikimediaHttp(
+    private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
+    private val openConnection: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection }
+) {
     // The repository serializes lookups, including their individual HTTP requests.
     private var nextRequestAt = 0L
-    @Volatile private var blockedUntil = 0L
+    @Volatile private var blockedUntil = Duration.ZERO
 
-    fun pause(millis: Long) {
-        blockedUntil = maxOf(blockedUntil, SystemClock.elapsedRealtime() + millis)
+    fun pause(duration: Duration) {
+        blockedUntil = maxOf(blockedUntil, elapsedMs().milliseconds + duration)
     }
 
     suspend fun read(uri: URI, limit: Int, enabled: () -> Boolean): ByteArray {
-        if (SystemClock.elapsedRealtime() < blockedUntil) throw WikimediaBackoff()
-        delay((nextRequestAt - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+        if (elapsedMs().milliseconds < blockedUntil) throw WikimediaBackoff()
+        delay((nextRequestAt - elapsedMs()).coerceAtLeast(0))
         coroutineContext.ensureActive()
         if (!enabled()) throw CancellationException("Artist downloads are disabled")
-        nextRequestAt = SystemClock.elapsedRealtime() + 1_200
+        nextRequestAt = elapsedMs() + 1_200
         return suspendCancellableCoroutine { continuation ->
             Dispatchers.IO.dispatch(continuation.context) {
                 if (!continuation.isActive) return@dispatch
                 val connection = try {
-                    uri.toURL().openConnection() as HttpURLConnection
+                    openConnection(uri)
                 } catch (error: IOException) {
                     continuation.resumeWith(Result.failure(error))
                     return@dispatch
@@ -208,12 +215,18 @@ private object WikimediaHttp {
                     connection.instanceFollowRedirects = false
                     connection.connectTimeout = 7_000
                     connection.readTimeout = 7_000
-                    connection.setRequestProperty("User-Agent", "Rexy/1.0 (Android; com.rex.rexy)")
+                    connection.setRequestProperty(
+                        "User-Agent",
+                        "Rexy/${BuildConfig.VERSION_NAME} (https://github.com/piggyxyzz/Rexy)"
+                    )
                     val code = connection.responseCode
+                    val retryAfter = connection.retryDelay()
                     if (code == 429 || code == 503) {
-                        pause(retryDelay(connection.getHeaderField("Retry-After")))
+                        pause(retryAfter ?: 60.seconds)
                         throw WikimediaBackoff()
                     }
+                    // The Action API can return maxlag with HTTP 200 and a Retry-After header.
+                    if (retryAfter != null) pause(retryAfter)
                     if (code != 200) throw IOException("Wikimedia HTTP $code")
                     val bytes = connection.inputStream.use { input ->
                         val output = ByteArrayOutputStream()
@@ -237,15 +250,14 @@ private object WikimediaHttp {
         }
     }
 
-    private fun retryDelay(header: String?): Long {
-        val seconds = header?.toLongOrNull()
-        val date = if (seconds == null && header != null) {
-            runCatching { SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss z", Locale.US).parse(header)?.time }.getOrNull()
-        } else null
-        return when {
-            seconds != null -> seconds.coerceIn(1, 86_400) * 1000
-            date != null -> (date - System.currentTimeMillis()).coerceIn(1_000, 86_400_000)
-            else -> 60_000
-        }
+    private fun HttpURLConnection.retryDelay(): Duration? {
+        val header = getHeaderField("Retry-After")?.trim() ?: return null
+        val seconds = header.toLongOrNull()
+        if (seconds != null) return if (seconds >= 0) seconds.coerceAtLeast(1).seconds else null
+
+        val retryAt = getHeaderFieldDate("Retry-After", -1L)
+        if (retryAt < 0) return null
+        val serverTime = getHeaderFieldDate("Date", System.currentTimeMillis())
+        return (retryAt - serverTime).coerceAtLeast(1_000).milliseconds
     }
 }
