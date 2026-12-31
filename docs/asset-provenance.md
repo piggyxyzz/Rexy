@@ -6,13 +6,27 @@ The project owner confirms that the Rexy branding, launcher artwork, and custom 
 
 ## README images
 
-Commit `c23118a` added the README images. The [logo](assets/logo.png) is a byte-for-byte copy of the [192 × 192 Dark launcher icon](../app/src/main/res/mipmap-xxxhdpi/ic_rexy_dark.png).
+The [logo](assets/logo.png) is a byte-for-byte copy of the [192 × 192 Dark launcher icon](../app/src/main/res/mipmap-xxxhdpi/ic_rexy_dark.png).
 
-The [Home](assets/screenshots/01-home.png), [Discover](assets/screenshots/15-discover.png), [Now Playing](assets/screenshots/17-now-playing.png) and [Lyrics](assets/screenshots/18-lyrics.png) screenshots show a synthetic library. The PNGs match the local Dark captures byte-for-byte. Git ignores the original capture directory. The system bars come from the capture device.
+### Showcase album covers
+
+The developer confirms that these three covers were created specifically for Rexy using ChatGPT image generation under the developer’s creative direction. Commit `bff1a5a` added the PNGs to [the showcase test assets](../app/src/androidTest/assets/showcase/artwork/).
+
+| Fictional album | Cover image |
+| --- | --- |
+| After Rain | [`after-rain.png`](../app/src/androidTest/assets/showcase/artwork/after-rain.png) |
+| Glass Cities | [`glass-cities.png`](../app/src/androidTest/assets/showcase/artwork/glass-cities.png) |
+| Tidal Drift | [`tidal-drift.png`](../app/src/androidTest/assets/showcase/artwork/tidal-drift.png) |
+
+[CaptureFixtures.kt](../app/src/androidTest/java/com/rex/rexy/CaptureFixtures.kt) supplies the fictional showcase library’s tracks, artists, lyrics, playlists, listening events and memories. It loads these PNGs and draws the other five album covers with gradients and shapes. [ScreenshotTest.kt](../app/src/androidTest/java/com/rex/rexy/ScreenshotTest.kt) renders the library in the isolated instrumentation app. The release APK excludes these test assets.
+
+The [README preview](../README.md#preview) shows all three covers together in [Albums](assets/screenshots/showcase/07-albums.png). [Now Playing](assets/screenshots/showcase/17-now-playing.png) also shows the After Rain cover for the fictional track “Night Train”.
+
+### Earlier screenshots
+
+Commit `c23118a` added the logo and the original [Home](assets/screenshots/01-home.png), [Discover](assets/screenshots/15-discover.png), [Now Playing](assets/screenshots/17-now-playing.png) and [Lyrics](assets/screenshots/18-lyrics.png) screenshots. They show a synthetic library. The PNGs match the local Dark captures byte-for-byte. Git ignores the original capture directory. The system bars come from the capture device.
 
 The [capture workflow](screenshots.md) was committed later in `3732170` and `082856f`. Git does not record the exact revision used for the original captures.
-
-[CaptureFixtures.kt](../app/src/androidTest/java/com/rex/rexy/CaptureFixtures.kt) supplies track and artist names, lyrics, playlists, listening events and memories. It draws the covers with gradients and shapes. [ScreenshotTest.kt](../app/src/androidTest/java/com/rex/rexy/ScreenshotTest.kt) renders the screens in the isolated instrumentation app.
 
 ## Historical branding
 
