@@ -285,3 +285,10 @@ Rexy was developed with assistance from AI tools throughout
 the development process, including programming, debugging,
 testing, documentation and artwork creation. Product direction,
 design decisions and final approval remain with the developer.
+
+## Uninstalling
+
+Long-press the Rexy icon on your home screen or app drawer
+and select **Uninstall**, if available.
+
+We recommend reconsidering your life choices before proceeding.
