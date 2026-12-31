@@ -25,7 +25,7 @@ import kotlin.coroutines.coroutineContext
 /** Versioned interchange format, deliberately independent of Room's schema. */
 object RexyBackupExporter {
     const val FORMAT = "rexy-backup"
-    const val VERSION = 10
+    const val VERSION = 11
 
     data class Result(val bytes: Long, val warnings: List<String>)
 
@@ -34,6 +34,7 @@ object RexyBackupExporter {
         val playlists: List<PlaylistEntry>,
         val tracks: List<PlaylistTrack>,
         val lyrics: List<LyricsEntry>,
+        val lyricsSourceChoices: List<LyricsSourceChoice>,
         val timing: List<LyricsTimingEntry>,
         val eventCount: Int,
         val recent: List<MusicCollectionEntry>,
@@ -72,6 +73,7 @@ object RexyBackupExporter {
                     db.playlists().readAllForBackup(),
                     db.playlists().readAllTracksForBackup(),
                     db.lyrics().readAllForBackup(),
+                    db.lyrics().sourceChoicesForBackup(),
                     db.lyricsTiming().readAll(),
                     count,
                     db.collections().readCollection("history"),
@@ -102,6 +104,7 @@ object RexyBackupExporter {
                 snapshot.favorites.forEach { add(it.songKey) }
                 snapshot.tracks.forEach { add(it.songKey) }
                 snapshot.lyrics.forEach { add(it.songKey) }
+                snapshot.lyricsSourceChoices.forEach { add(it.songKey) }
                 snapshot.timing.forEach { add(it.songKey) }
                 addAll(eventAliasKeys)
                 snapshot.memories.forEach { add(it.songKey) }
@@ -144,6 +147,7 @@ object RexyBackupExporter {
                     "playlistTracks" to snapshot.tracks.size,
                     "lyrics" to exportableLyrics.size,
                     "lyricsDrafts" to exportableDrafts.size,
+                    "lyricsSourceChoices" to snapshot.lyricsSourceChoices.size,
                     "lyricsTiming" to snapshot.timing.size,
                     "playEvents" to snapshot.eventCount,
                     "recentSongs" to recent.size,
@@ -187,6 +191,10 @@ object RexyBackupExporter {
                     w.array("lyricsDrafts", exportableDrafts) { entry ->
                         song(entry.songKey, entry.title, entry.artist, entry.album, entry.durationMs)
                         name("payload").value(entry.payload)
+                    }
+                    w.array("lyricsSourceChoices", snapshot.lyricsSourceChoices) { choice ->
+                        name("songKey").value(choice.songKey)
+                        name("source").value(choice.source)
                     }
                     w.array("metadataCorrections", snapshot.corrections) { correction ->
                         name("songKey").value(correction.originalKey)

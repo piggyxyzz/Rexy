@@ -434,6 +434,12 @@ interface LyricsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun putSourceChoice(choice: LyricsSourceChoice)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertSourceChoice(choice: LyricsSourceChoice): Long
+
+    @Query("SELECT * FROM lyrics_source_choices ORDER BY songKey ASC")
+    fun sourceChoicesForBackup(): List<LyricsSourceChoice>
+
     @Query("SELECT * FROM lyrics_entries ORDER BY songKey ASC, source ASC")
     fun readAllForBackup(): List<LyricsEntry>
 

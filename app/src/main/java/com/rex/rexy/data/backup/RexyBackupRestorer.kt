@@ -44,6 +44,7 @@ object RexyBackupRestorer {
     internal data class Data(
         val favorites: List<FavoriteEntry>, val playlists: List<PlaylistEntry>,
         val tracks: List<PlaylistTrack>, val lyrics: List<LyricsEntry>,
+        val lyricsSourceChoices: List<LyricsSourceChoice>,
         val timing: List<LyricsTimingEntry>,
         val recent: List<SongRef>, val autoFetch: Boolean, val keepAwake: Boolean,
         val searches: List<String>, val memories: List<SongMemory>,
@@ -195,6 +196,14 @@ object RexyBackupRestorer {
         return enumValues<T>().firstOrNull { it.name == value } ?: error("Invalid $name.")
     }
     private fun Map<String, Any?>.array(name: String): List<*> = get(name) as? List<*> ?: error("Missing or invalid $name.")
+    private fun Map<String, Any?>.lyricsSource(version: Long): String {
+        val source = str("source", 32, false)
+        require(source in setOf("fetched", "embedded", "user") ||
+            (version >= 9 && source == IMPORTED_LYRIC_SOURCE) ||
+            (version >= 10 && source == EDITED_LYRIC_SOURCE)) { "Unknown lyrics source." }
+        return source
+    }
+
     private fun Map<String, Any?>.song(
         editedKeys: Set<String>, legacy: Boolean = false, historicalSession: Boolean = false
     ): SongRef {
@@ -244,6 +253,7 @@ object RexyBackupRestorer {
         if (version >= 5) labels["metadataCorrections"] = "Song information edits"
         if (version >= 6) labels["songFileIdentities"] = "Edited audio file identities"
         if (version >= 9) labels["lyricsDrafts"] = "Synchronization drafts"
+        if (version >= 11) labels["lyricsSourceChoices"] = "Lyrics source choices"
         val manifest = obj(root["counts"])
         require("playEvents" in root) { "Missing listening events." }
         val eventCount = manifest.num("playEvents", max = MAX_EVENTS.toLong()).toInt()
@@ -283,10 +293,7 @@ object RexyBackupRestorer {
         }.unique("playlist track") { it.playlistId to it.songKey }
         val lyrics = root.array("lyrics").map { raw ->
             val row = obj(raw)
-            val source = row.str("source", 32, false)
-            require(source in setOf("fetched", "embedded", "user") ||
-                (version >= 9 && source == IMPORTED_LYRIC_SOURCE) ||
-                (version >= 10 && source == EDITED_LYRIC_SOURCE)) { "Unknown lyrics source." }
+            val source = row.lyricsSource(version)
             val legacy = row["legacyUri"] != null
             if (legacy) {
                 row.str("legacyUri", 16_384)
@@ -311,6 +318,13 @@ object RexyBackupRestorer {
             require(LyricsRepository.isValidDraftPayload(payload)) { "Invalid synchronization draft." }
             LyricsEntry(s.key, LYRIC_DRAFT_SOURCE, s.title, s.artist, s.album, s.durationMs, payload, false, null)
         }.unique("synchronization draft") { it.songKey } else emptyList()
+        // A choice can outlive its downloaded lyrics or refer to lyrics embedded in the file.
+        val lyricsSourceChoices = if (version >= 11) root.array("lyricsSourceChoices").map { raw ->
+            val row = obj(raw)
+            val key = row.str("songKey", 24, false)
+            require(keyPattern.matches(key)) { "Invalid lyrics source song identity." }
+            LyricsSourceChoice(key, row.lyricsSource(version))
+        }.unique("lyrics source choice") { it.songKey } else emptyList()
         val corrections = if (version >= 5) root.array("metadataCorrections").map { raw ->
             val row = obj(raw)
             MetadataCorrection(row.str("songKey", 24, false), row.str("title", 200, false),
@@ -361,7 +375,7 @@ object RexyBackupRestorer {
             (it as? String ?: error("Invalid backup warning.")).also { text -> require(text.length <= 4096) }
         }
         require(warnings.size <= 20) { "Too many backup warnings." }
-        return Validated(Data(favorites, playlists, tracks, lyrics + drafts, timing, recent,
+        return Validated(Data(favorites, playlists, tracks, lyrics + drafts, lyricsSourceChoices, timing, recent,
             settings.bool("autoFetchLyrics"), settings.bool("keepLyricsScreenAwake"), searches, memories, corrections, identities),
             counts, warnings, version, eventCount)
     }
@@ -441,6 +455,7 @@ object RexyBackupRestorer {
                                 favorites.forEach { countKey(it.songKey) }
                                 tracks.forEach { countKey(it.songKey) }
                                 lyrics.forEach { countKey(it.songKey) }
+                                lyricsSourceChoices.forEach { countKey(it.songKey) }
                                 timing.forEach { countKey(it.songKey) }
                                 recent.forEach { countKey(it.key) }
                                 memories.forEach { countKey(it.songKey) }
@@ -619,6 +634,9 @@ object RexyBackupRestorer {
             if (inserts.isNotEmpty()) playlistDao.insertTracks(inserts)
         }
         data.lyrics.filter { it.songKey !in conflicts }.forEach { if (db.lyrics().insert(it) != -1L) added++ else existing++ }
+        data.lyricsSourceChoices.filter { it.songKey !in conflicts }.forEach {
+            if (db.lyrics().insertSourceChoice(it) != -1L) added++ else existing++
+        }
         val metadata = db.musicMetadata()
         data.corrections.filter { it.originalKey !in conflicts }.forEach {
             if (metadata.correction(it.originalKey) == null) {
