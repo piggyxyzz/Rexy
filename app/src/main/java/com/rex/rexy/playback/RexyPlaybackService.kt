@@ -239,9 +239,17 @@ class RexyPlaybackService : MediaSessionService() {
                 val skipFailure = if (failedItem.isMemorySegment) failedIndex < player.mediaItemCount - 1
                     else error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND && player.mediaItemCount > 1
                 if (skipFailure) {
+                    val nextIndex = player.nextMediaItemIndex
+                    if (nextIndex == C.INDEX_UNSET) {
+                        // Removing the tail would reset the saved selection to the first track.
+                        player.pause()
+                        player.seekToPreviousMediaItem()
+                    }
                     player.removeMediaItem(failedIndex)
-                    player.seekToDefaultPosition(failedIndex.coerceAtMost(player.mediaItemCount - 1))
-                    player.prepare()
+                    if (nextIndex != C.INDEX_UNSET) {
+                        player.seekToDefaultPosition(if (nextIndex > failedIndex) nextIndex - 1 else nextIndex)
+                        player.prepare()
+                    }
                 } else {
                     player.pause()
                 }
