@@ -1,8 +1,8 @@
 # Rexy 1.0 third-party inventory
 
-Reviewed 2026-12-30 against the release configuration at `1dd054a`, version code 1. The scope is the Android release runtime, its native code and the additional documents shipped in the vendored source. Build plugins, the Gradle wrapper, KSP processors, debug tooling and test dependencies are outside the runtime inventory.
+The release configuration reviewed on 2026-12-30 corresponds to `78d0e6c` in this history, version code 1. The scope is the Android release runtime, its native code and the additional documents shipped in the vendored source. Build plugins, the Gradle wrapper, KSP processors, debug tooling and test dependencies are outside the runtime inventory.
 
-The current vendored tree excludes the [APE specification](#taglib-specifications-and-build-scripts). Earlier commits still contain it. Review those copies separately before publishing repository history.
+The vendored tree and all revisions in this history exclude the [APE specification](#taglib-specifications-and-build-scripts).
 
 | Record | Contents |
 | --- | --- |
@@ -77,13 +77,15 @@ The [vendoring check](taglib-build.md#reproduce-the-build) passed against all th
 
 **APE document.** Neither the file nor the [original addition](https://github.com/taglib/taglib/commit/df700f96f6495756a47f004feba8afe46f8e9829) identifies redistribution permission. The [native build](../third_party/taglib/src/main/cpp/taglib/taglib/CMakeLists.txt) compiles the APE implementation independently. Before the separate Settings change, a clean build without the text file kept `WITH_APE=ON` and produced identical `libtaglib.so` files for all four ABIs. The entire unsigned APK matched byte-for-byte.
 
-The [vendoring script](../tools/vendor_taglib.py) excludes just `taglib/ape/ape-tag-format.txt` from the upstream `taglib/` directory. Its `--check` comparison still covers the whole exported tree, so restoring the file would fail verification. Use the current tree for release archives. Rexy commit `1d9541d` and other earlier revisions retain copies.
+The [vendoring script](../tools/vendor_taglib.py) excludes just `taglib/ape/ape-tag-format.txt` from the upstream `taglib/` directory. Its `--check` comparison still covers the whole exported tree, so restoring the file would fail verification. Use the current tree for release archives.
 
 **CMake helper.** [MacroEnsureVersion.cmake](../third_party/taglib/src/main/cpp/taglib/cmake/modules/MacroEnsureVersion.cmake) credits David Faure (2006) and Pino Toscano (2007). The file references a BSD license file missing from the TagLib tree. Its bytes match [KDE kdelibs v3.96](https://github.com/KDE/kdelibs/blob/v3.96/cmake/modules/MacroEnsureVersion.cmake). Keep the original attribution and the [accompanying BSD terms](licensing/COPYING-CMAKE-SCRIPTS) from [that release](https://github.com/KDE/kdelibs/blob/v3.96/cmake/modules/COPYING-CMAKE-SCRIPTS) in source distributions. The helper serves CppUnit detection with upstream testing enabled. Rexy disables those tests.
 
+Commit `7c6b1c1` introduced the helper and [COPYING-CMAKE-SCRIPTS](licensing/COPYING-CMAKE-SCRIPTS) together. Every revision containing the helper includes the same license file. Commit `6e1b0d1` added this inventory and the bundled third-party notices.
+
 ## Recheck before shipping
 
-Use Python 3.9 or later, the [build requirements](../README.md#requirements) and a clean checkout. From the project root, run the following commands.
+Use Python 3.9 or later, the [build prerequisites](../README.md#prerequisites) and a clean checkout. From the project root, run the following commands.
 
 ```sh
 ./gradlew :app:dependencies --configuration releaseRuntimeClasspath

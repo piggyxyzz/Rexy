@@ -1,10 +1,10 @@
 # Player transitions, queue moves and rapid Search on Merlin
 
-Measured on 2026-12-30 with the Redmi Note 9 (merlinx), 1080 × 2340, 60 Hz and 1× animator scale. The reference was `1d9541d`. Both sides used the isolated non-debuggable app, ART speed compilation and the same test code. Android backup remained disabled. The performance tests used generated artwork and local audio fixtures. The starting and layered Dark traced runs began at battery temperatures of 24.7 and 25.2 °C.
+Measured on 2026-12-30 with the Redmi Note 9 (merlinx), 1080 × 2340, 60 Hz and 1× animator scale. The reference was `7c6b1c1`. Both sides used the isolated non-debuggable app, ART speed compilation and the same test code. Android backup remained disabled. The performance tests used generated artwork and local audio fixtures. The starting and layered Dark traced runs began at battery temperatures of 24.7 and 25.2 °C.
 
 ## Decision
 
-Keep the Search and indexed tag-edit changes. Keep the player, artwork and seek bar from `1d9541d`. The player experiments reduced some CPU costs, but neither improved overall warm frame pacing consistently.
+Keep the Search and indexed tag-edit changes. Keep the player, artwork and seek bar from `7c6b1c1`. The player experiments reduced some CPU costs, but neither improved overall warm frame pacing consistently.
 
 In the historical tables and raw filenames below, **before** is the checkpoint and **after** is the experimental player with layered offsets plus Search and tag edits. **Plain** uses the same experiment with direct relative placement for the cover and labels. **Kept** is the final build with the checkpoint player.
 
@@ -100,7 +100,7 @@ The isolated build with vital lint, 87 JVM tests and a final 43-test device grou
 
 ## How to reproduce
 
-Use the [isolated APK workflow](phase-7.1-performance-baseline.md#reproduction) with `-PrexyPerformanceBaseline -PrexyMusicBrainzContact=`. For the reference, copy the final `TransitionBaselineTest.kt`, `AcceptedQueueMoveTest.kt`, `ArtworkRenderingBaselineTest.kt` and isolated manifest to a checkout of the starting revision. The reference uses production sources from `1d9541d`. Use in-place installs of just the verified app and test APKs. The tests create files in the isolated cache and require no media permission, library seeding, personal package changes or secondary user.
+Use the [isolated APK workflow](phase-7.1-performance-baseline.md#reproduction) with `-PrexyPerformanceBaseline -PrexyMusicBrainzContact=`. For the reference, copy the final `TransitionBaselineTest.kt`, `AcceptedQueueMoveTest.kt`, `ArtworkRenderingBaselineTest.kt` and isolated manifest to a checkout of the starting revision. The reference uses production sources from `7c6b1c1`. Use in-place installs of just the verified app and test APKs. The tests create files in the isolated cache and require no media permission, library seeding, personal package changes or secondary user.
 
 ```sh
 python3 tools/performance/device_baseline.py --sdk "$ANDROID_HOME" || exit 1

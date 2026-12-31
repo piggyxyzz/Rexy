@@ -1,6 +1,6 @@
 # Rexy Phase 7.3 rendering, artwork and memory
 
-Baseline source `16e1630`. The isolated, non-debuggable benchmark variant uses the Phase 7.1 build configuration with R8 disabled. Network lyrics and MusicBrainz lookup are disabled for the test. The Redmi Note 9 ran Android 16 with a 1080 × 2340, 60 Hz display. The battery sensor read 21.0 °C before baseline work and 21.5–21.7 °C around the comparison run. Each build ran the identical two-test suite once for the reported comparison. [Phase 7.1 baseline](phase-7.1-performance-baseline.md), [Phase 7.2 search and sorting](phase-7.2-search-and-sorting.md).
+Baseline source `f617c89`. The isolated, non-debuggable benchmark variant uses the Phase 7.1 build configuration with R8 disabled. Network lyrics and MusicBrainz lookup are disabled for the test. The Redmi Note 9 ran Android 16 with a 1080 × 2340, 60 Hz display. The battery sensor read 21.0 °C before baseline work and 21.5–21.7 °C around the comparison run. Each build ran the identical two-test suite once for the reported comparison. [Phase 7.1 baseline](phase-7.1-performance-baseline.md), [Phase 7.2 search and sorting](phase-7.2-search-and-sorting.md).
 
 ## Workloads and measurement
 
@@ -68,7 +68,7 @@ Decoded bitmap residency matched across builds, including 5.25 MiB after the 24-
 
 ## Reproduction
 
-Use the Phase 7.1 build command and manifest verifier. To reproduce the before run, apply the benchmark test source to a separate checkout of `16e1630`. For the after run, use the same test with the artwork cache change. Run the test class below through `:app:connectedInstrumentedAndroidTest` with `-PrexyPerformanceBaseline`, `-PrexyMusicBrainzContact=`, and the verified instrumentation APKs. Capture lines tagged `RexyArtworkBench` from the connected test logs for each build. The benchmark creates and removes only private fixtures belonging to the isolated test app.
+Use the Phase 7.1 build command and manifest verifier. To reproduce the before run, apply the benchmark test source to a separate checkout of `f617c89`. For the after run, use the same test with the artwork cache change. Run the test class below through `:app:connectedInstrumentedAndroidTest` with `-PrexyPerformanceBaseline`, `-PrexyMusicBrainzContact=`, and the verified instrumentation APKs. Capture lines tagged `RexyArtworkBench` from the connected test logs for each build. The benchmark creates and removes only private fixtures belonging to the isolated test app.
 
 ```text
 -Pandroid.testInstrumentationRunnerArguments.class=com.rex.rexy.benchmark.ArtworkRenderingBaselineTest

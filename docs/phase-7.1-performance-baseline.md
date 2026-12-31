@@ -65,7 +65,7 @@ Use a new capture file for each full run. Optional runner filters `baselineMetri
 
 ## Device and launch results
 
-Measured on a Redmi Note 9, MediaTek platform `mt6768`, Android 16/API 36, 3,832,504 KiB of reported RAM, 1080 × 2340 at 60 Hz. The baseline is based on `4b80ccf` with the benchmark-only workspace changes. Startup used the verified isolated non-debuggable APK, ART `speed` compilation, no music permission, and the normal launch activity. Kernel, Search UI and Room measurements ran under connected instrumentation with the same non-debuggable variant. ART/JIT state inside instrumentation, background device activity and thermal state were not held fixed.
+Measured on a Redmi Note 9, MediaTek platform `mt6768`, Android 16/API 36, 3,832,504 KiB of reported RAM, 1080 × 2340 at 60 Hz. The baseline is based on `1ae621a` with the benchmark-only workspace changes. Startup used the verified isolated non-debuggable APK, ART `speed` compilation, no music permission, and the normal launch activity. Kernel, Search UI and Room measurements ran under connected instrumentation with the same non-debuggable variant. ART/JIT state inside instrumentation, background device activity and thermal state were not held fixed.
 
 | Activity launch | Samples | Median `TotalTime` | Range |
 | --- | ---: | ---: | ---: |

@@ -4,7 +4,7 @@ Phase 7.4 measured 2.94 seconds from Play to the Media3 session reporting playba
 
 ## Investigation
 
-The diagnostic baseline used production code from `d35ee14` with measurement added. The table shows wall milliseconds for the first full-library Play at each size. The UI-snapshot column includes only snapshots recorded before the observer reported playback.
+The diagnostic baseline used production code from `a4ba4ce` with measurement added. The table shows wall milliseconds for the first full-library Play at each size. The UI-snapshot column includes only snapshots recorded before the observer reported playback.
 
 | Tracks | MediaItem creation on main | Controller setter on main | UI snapshots on main, total | Service applies timeline on main | Service captures queue on main | First Room transaction on worker |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -25,7 +25,7 @@ The UI projects a large immutable timeline on a worker and publishes its queue a
 
 ## Reproduction
 
-Build and verify the APKs as in [Phase 7.4](phase-7.4-whole-app-performance.md#baseline-and-reproduction). For the before build, copy the benchmark harness and performance scripts to a clean `d35ee14` checkout and apply the linked diagnostic patch. [Baseline-only probes](performance/phase-7.5-baseline-probes.patch) Use the same separate Android user, benchmark runner, and options for both builds.
+Build and verify the APKs as in [Phase 7.4](phase-7.4-whole-app-performance.md#baseline-and-reproduction). For the before build, copy the benchmark harness and performance scripts to a clean `a4ba4ce` checkout and apply the linked diagnostic patch. [Baseline-only probes](performance/phase-7.5-baseline-probes.patch) Use the same separate Android user, benchmark runner, and options for both builds.
 
 ```sh
 python3 tools/performance/integrated_baseline.py --sdk "$ANDROID_HOME" \
