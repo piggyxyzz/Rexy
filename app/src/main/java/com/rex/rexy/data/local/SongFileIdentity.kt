@@ -29,8 +29,8 @@ interface SongFileIdentityDao {
     @Query("SELECT * FROM song_file_identities")
     fun all(): List<SongFileIdentity>
 
-    @Query("SELECT * FROM song_file_identities WHERE path = :path OR songKey = :tagKey OR tagKey = :tagKey")
-    fun candidates(path: String?, tagKey: String): List<SongFileIdentity>
+    @Query("SELECT * FROM song_file_identities WHERE path = :path OR songKey IN (:tagKey, :stableKey) OR tagKey = :tagKey")
+    fun candidates(path: String?, tagKey: String, stableKey: String = tagKey): List<SongFileIdentity>
 
     @Query("UPDATE song_file_identities SET indexStamp = :stamp WHERE songKey = :key AND revision = :revision")
     fun markIndexed(key: String, revision: String, stamp: String)
@@ -74,8 +74,13 @@ internal object SongFileIdentities {
 
     fun resolveOne(context: Context, song: LocalSong): LocalSong {
         val rows = RexyDatabase.create(context).songFileIdentities().candidates(song.mediaPath, song.tagKey)
-        if (rows.any { it.path != song.mediaPath && (it.path.isEmpty() || it.tagKey == song.tagKey) }) {
-            return LocalSongReader.read(context).firstOrNull { it.uri == song.uri } ?: song
+        // MediaStore can still report the original tags immediately after an edit and move.
+        val possibleMove = rows.any { row ->
+            row.path != song.mediaPath && (row.path.isEmpty() || row.tagKey == song.tagKey ||
+                row.audioDigest == digest(context, song))
+        }
+        if (possibleMove) {
+            LocalSongReader.read(context).firstOrNull { it.uri == song.uri }?.let { return it }
         }
         return resolve(context, song, rows.filter { it.path == song.mediaPath }, rows.any { it.songKey == song.tagKey })
     }

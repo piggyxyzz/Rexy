@@ -169,12 +169,32 @@ class MetadataCorrectionTest {
             db.musicMetadata().putCorrection(savedDraft)
 
             val before = audioDigest(app, raw.uri)
-            val result = AudioTagEditor(app).save(raw, edit) as AudioTagEditor.Result.Saved
+            val editor = AudioTagEditor(app)
+            val first = editor.save(raw, edit.copy(title = "Before moving", recording = null)) as AudioTagEditor.Result.Saved
+            val moved = moveFixture(uri)
+            assertNotEquals(first.song.mediaPath, moved.mediaPath)
+            assertNotEquals(key, moved.tagKey)
+            assertEquals(first.song.tagKey, moved.tagKey)
+            assertEquals(first.song.tagRevision, moved.tagRevision)
+            assertEquals(key, moved.stableKey)
+            assertEquals(before, audioDigest(app, moved.uri))
+            val stale = raw.copy(mediaPath = moved.mediaPath, artworkRevision = moved.artworkRevision)
+            assertEquals(key, SongFileIdentities.resolveOne(app, stale).stableKey)
+
+            val result = editor.save(moved, edit) as AudioTagEditor.Result.Saved
             val reread = requireNotNull(LocalSongReader.readById(app, result.song.id))
             assertEquals(selected.title, reread.title)
+            assertEquals(listOf(selected.title), readEmbeddedTags(app, reread.uri)["TITLE"])
             assertEquals(key, reread.stableKey)
+            assertNotEquals(moved.tagKey, reread.tagKey)
             assertNotEquals(raw.tagKey, reread.tagKey)
             assertEquals(before, audioDigest(app, reread.uri))
+            val identity = db.songFileIdentities().all().single { it.songKey == key }
+            assertEquals(moved.mediaPath, identity.path)
+            assertEquals(reread.tagKey, identity.tagKey)
+            assertEquals(before, identity.audioDigest)
+            assertNotEquals(first.song.tagRevision, identity.revision)
+            assertEquals(identity.revision, reread.tagRevision)
             assertEquals(key, db.favorites().readAll().first { it.songKey == key }.songKey)
             assertEquals(key, db.playlists().readTracks(playlistId).single().songKey)
             assertTrue(db.collections().readCollection("history").contains(history))
@@ -192,20 +212,138 @@ class MetadataCorrectionTest {
             val resolved = SongFileIdentities.resolve(app, listOf(reread, impostor))
             assertEquals(key, resolved.first().stableKey)
             assertNotEquals(key, resolved.last().stableKey)
+            val unindexed = fixture(app, "mp3")
+            try {
+                val copy = raw.copy(uri = Uri.fromFile(unindexed), mediaPath = unindexed.path, artworkRevision = null)
+                assertNotEquals(key, SongFileIdentities.resolveOne(app, copy).stableKey)
+            } finally { unindexed.delete() }
+
             val backup = File.createTempFile("tag-editor", ".rexybackup", app.cacheDir)
             try {
                 RexyBackupExporter.export(app, Uri.fromFile(backup))
-                val preview = RexyBackupRestorer.inspect(app, Uri.fromFile(backup))
-                assertTrue(preview.data.identities.any { it.songKey == key && it.tagKey == reread.tagKey && it.path.isEmpty() })
-                assertTrue(preview.data.corrections.contains(savedDraft))
-                val portable = SongFileIdentities.resolve(app, listOf(reread.copy(persistentKey = null)), preview.data.identities)
-                assertEquals(key, portable.single().stableKey)
-                val restored = RexyBackupRestorer.restore(app, preview)
-                assertTrue(restored.warnings.none { it.contains("conflict", ignoreCase = true) })
+                RexyBackupRestorer.inspect(app, Uri.fromFile(backup)).use { preview ->
+                    val exported = preview.data.identities.single { it.songKey == key }
+                    assertEquals(SongFileIdentity(key, "", reread.tagKey, before), exported)
+                    assertTrue(preview.data.corrections.contains(savedDraft))
+                    val portable = SongFileIdentities.resolve(app, listOf(reread.copy(persistentKey = null)), preview.data.identities)
+                    assertEquals(key, portable.single().stableKey)
+                    val restored = RexyBackupRestorer.restore(app, preview)
+                    assertTrue(restored.warnings.none { it.contains("conflict", ignoreCase = true) })
+                }
             } finally { backup.delete() }
         } finally {
             app.contentResolver.delete(uri, null, null)
         }
+    }
+
+    @Test fun ambiguousRelocationLeavesBothCopiesUntouched() = withMovedFixture { moved, identity ->
+        val bytes = readBytes(moved.uri)
+        val duplicate = installFixture(app, "mp3") { it.writeBytes(bytes) }
+        try {
+            val copies = LocalSongReader.read(app).filter { it.id == moved.id || it.id == ContentUris.parseId(duplicate) }
+            assertEquals(2, copies.size)
+            for (copy in copies) {
+                assertTrue(copy.tagKey == identity.tagKey || copy.tagKey == identity.songKey)
+                assertEquals(identity.audioDigest, audioDigest(app, copy.uri))
+                assertNotEquals(identity.songKey, copy.stableKey)
+                assertEquals(copy.stableKey, LocalSongReader.readById(app, copy.id)?.stableKey)
+                assertRejected(copy)
+            }
+            assertRejected(moved)
+            assertArrayEquals(bytes, readBytes(moved.uri))
+            assertArrayEquals(bytes, readBytes(duplicate))
+        } finally { app.contentResolver.delete(duplicate, null, null) }
+    }
+
+    @Test fun conflictingDestinationCannotClaimTheMovedFile() = withMovedFixture { moved, identity ->
+        val conflict = identity.copy(songKey = identity.tagKey, path = requireNotNull(moved.mediaPath),
+            audioDigest = "0".repeat(64), indexStamp = "")
+        db.songFileIdentities().put(conflict)
+        assertRejected(moved)
+        val reread = requireNotNull(LocalSongReader.readById(app, moved.id))
+        assertNotEquals(identity.songKey, reread.stableKey)
+        assertRejected(reread)
+    }
+
+    @Test fun competingIdentitiesCannotClaimOneRelocatedFile() = withMovedFixture { moved, identity ->
+        val other = SongFileIdentity(identity.tagKey, "", moved.tagKey, identity.audioDigest)
+        db.songFileIdentities().put(other)
+        val ambiguous = LocalSongReader.read(app).single { it.id == moved.id }
+        assertNotEquals(identity.songKey, ambiguous.stableKey)
+        assertNotEquals(other.songKey, ambiguous.stableKey)
+        assertRejected(ambiguous)
+    }
+
+    @Test fun matchingIndexStampStillRequiresTheSavedAudioFingerprint() = withMovedFixture { moved, identity ->
+        assumeTrue(Build.VERSION.SDK_INT >= 30)
+        val unrelated = fixture(app, "flac")
+        val digest = try { audioDigest(app, Uri.fromFile(unrelated)) } finally { unrelated.delete() }
+        assertNotEquals(identity.audioDigest, digest)
+        db.songFileIdentities().put(identity.copy(path = requireNotNull(moved.mediaPath),
+            audioDigest = digest, indexStamp = requireNotNull(moved.indexStamp())))
+        val indexed = requireNotNull(LocalSongReader.readById(app, moved.id))
+        assertEquals(identity.songKey, indexed.stableKey)
+        assertEquals("The audio file was replaced during editing.", assertRejected(indexed).message)
+    }
+
+    @Test fun failedCommitAfterRelocationRestoresFileAndPriorIdentity() = withMovedFixture { moved, identity ->
+        val sqlite = db.openHelper.writableDatabase
+        sqlite.execSQL("""
+            CREATE TEMP TRIGGER fail_tag_commit BEFORE INSERT ON song_file_identities
+            WHEN NEW.songKey = '${identity.songKey}' AND NEW.tagKey != '${identity.tagKey}'
+            BEGIN SELECT RAISE(ABORT, 'test tag commit failure'); END
+        """.trimIndent())
+        try {
+            val failure = assertRejected(moved)
+            assertTrue(failure.cause?.message.orEmpty().contains("test tag commit failure"))
+        } finally { sqlite.execSQL("DROP TRIGGER fail_tag_commit") }
+        val retry = requireNotNull(LocalSongReader.readById(app, moved.id))
+        val next = edit.copy(title = "Retry ${identity.songKey}", recording = null)
+        val saved = AudioTagEditor(app).save(retry, next) as AudioTagEditor.Result.Saved
+        assertEquals(identity.songKey, saved.song.stableKey)
+        assertEquals(next.title, saved.song.title)
+    }
+
+    private suspend fun assertRejected(song: LocalSong): TagEditException {
+        val before = readBytes(song.uri)
+        val identities = db.songFileIdentities().all().toSet()
+        val result = runCatching { AudioTagEditor(app).save(song, edit) }
+        val failure = result.exceptionOrNull()
+        assertTrue("Expected a rejected edit, got $result", failure is TagEditException)
+        assertArrayEquals(before, readBytes(song.uri))
+        assertEquals(identities, db.songFileIdentities().all().toSet())
+        return failure as TagEditException
+    }
+
+    private fun readBytes(uri: Uri) = app.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+
+    private fun withMovedFixture(test: suspend (LocalSong, SongFileIdentity) -> Unit) = runBlocking<Unit>(Dispatchers.IO) {
+        assumeTrue(Build.VERSION.SDK_INT >= 29)
+        val suffix = UUID.randomUUID()
+        val uri = installFixture(app, "mp3") { file ->
+            val original = edit.copy(title = "Original $suffix", recording = null)
+            stageAudioTags(app, file, original, audioDigest(app, Uri.fromFile(file)))
+        }
+        try {
+            val raw = requireNotNull(LocalSongReader.readById(app, ContentUris.parseId(uri)))
+            val first = edit.copy(title = "Edited $suffix", recording = null)
+            assertTrue(AudioTagEditor(app).save(raw, first) is AudioTagEditor.Result.Saved)
+            val identity = db.songFileIdentities().all().single { it.songKey == raw.stableKey }
+            val moved = moveFixture(uri)
+            assertNotEquals(identity.path, moved.mediaPath)
+            assertEquals(identity.songKey, moved.stableKey)
+            test(moved, identity)
+        } finally { app.contentResolver.delete(uri, null, null) }
+    }
+
+    private fun moveFixture(uri: Uri): LocalSong {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Music/RexyInstrumentation/Moved/")
+        }
+        assertEquals(1, app.contentResolver.update(uri, values, null, null))
+        val moved = LocalSongReader.read(app).single { it.id == ContentUris.parseId(uri) }
+        assertEquals(moved.stableKey, LocalSongReader.readById(app, moved.id)?.stableKey)
+        return moved
     }
 
     companion object {
@@ -217,7 +355,7 @@ class MetadataCorrectionTest {
                 }
             }
 
-        fun installFixture(context: Context, extension: String): Uri {
+        fun installFixture(context: Context, extension: String, prepare: (File) -> Unit = {}): Uri {
             val resolver = context.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, "rexy-tag-test-${UUID.randomUUID()}.$extension")
@@ -233,6 +371,7 @@ class MetadataCorrectionTest {
             val uri = requireNotNull(resolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values))
             val file = fixture(context, extension)
             try {
+                prepare(file)
                 resolver.openOutputStream(uri)!!.use { output -> file.inputStream().use { it.copyTo(output) } }
                 resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 return uri

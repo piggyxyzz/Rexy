@@ -85,9 +85,13 @@ internal class AudioTagEditor(private val context: Context) {
                     }
                     val db = RexyDatabase.create(context)
                     val identities = db.songFileIdentities()
-                    val previous = identities.candidates(path, current.stableKey)
-                    if (previous.any { it.path == path && it.songKey != current.stableKey } ||
-                        previous.any { it.songKey == current.stableKey && it.path.isNotEmpty() && it.path != path }) {
+                    val candidates = identities.candidates(path, current.tagKey, current.stableKey)
+                    val identity = candidates.singleOrNull { it.songKey == current.stableKey }
+                    val relocated = identity?.takeIf { it.path.isNotEmpty() && it.path != path }
+                    if (candidates.any { it.path == path && it.songKey != current.stableKey } ||
+                        relocated != null && (current.persistentKey != relocated.songKey ||
+                            current.tagRevision != relocated.revision ||
+                            library.any { it.mediaPath == relocated.path })) {
                         throw TagEditException("This location is linked to another saved song identity.")
                     }
                     MusicCollections.prepareForBackup(context)
@@ -97,6 +101,12 @@ internal class AudioTagEditor(private val context: Context) {
                         journal.discardUnarmed()
                         journal.prepare(target)
                         val fingerprint = audioDigest(context, Uri.fromFile(journal.original))
+                        if (identity != null && identity.audioDigest != fingerprint) {
+                            throw TagEditException("The audio file was replaced during editing.")
+                        }
+                        if (candidates.any { it.songKey != current.stableKey && it.audioDigest == fingerprint }) {
+                            throw TagEditException("Another file shares this song’s identity. Rexy kept both files untouched.")
+                        }
                         val tags = stageAudioTags(context, journal.edited, edit, fingerprint)
                         val updated = current.withEmbeddedTags(tags).copy(
                             persistentKey = current.stableKey, tagRevision = UUID.randomUUID().toString(),
@@ -108,8 +118,10 @@ internal class AudioTagEditor(private val context: Context) {
                             ensureDestinationSpace(journal, path)
                             val hash = journal.arm(target)
                             try {
-                                if (previous.none { it.songKey == current.stableKey && it.path == path }) {
-                                    identities.put(SongFileIdentity(current.stableKey, path, current.tagKey, fingerprint))
+                                // Keep the key resolvable if the process stops between the file write and Room commit.
+                                if (identity?.path != path) {
+                                    identities.put(relocated?.copy(path = path, indexStamp = "")
+                                        ?: SongFileIdentity(current.stableKey, path, current.tagKey, fingerprint))
                                 }
                                 checkTarget(uri, path)
                                 openAudio(context, uri, "r").use { currentFd ->
@@ -137,6 +149,9 @@ internal class AudioTagEditor(private val context: Context) {
                                 } catch (recovery: Exception) {
                                     recovery.addSuppressed(failure)
                                     throw TagEditException("The write was interrupted. Rexy kept a recovery copy. Open Edit information and try again.", recovery)
+                                }
+                                if (relocated != null) {
+                                    runCatching { identities.put(relocated) }.onFailure(failure::addSuppressed)
                                 }
                                 throw TagEditException("The tags couldn’t be saved. Rexy restored the original file.", failure)
                             }
