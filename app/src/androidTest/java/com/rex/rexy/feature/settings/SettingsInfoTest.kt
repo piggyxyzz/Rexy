@@ -41,7 +41,8 @@ class SettingsInfoTest {
         val releaseNotes = compose.onNode(hasText("What's new") and hasClickAction())
         releaseNotes.performScrollTo().performClick()
         compose.onNodeWithText(versionLabel).assertIsDisplayed()
-        compose.onNodeWithText("Edit embedded tags", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Initial release").assertIsDisplayed()
+        compose.onNodeWithText("The first public release of Rexy.").assertIsDisplayed()
         Espresso.pressBack()
         releaseNotes.assertIsDisplayed()
 

@@ -170,28 +170,7 @@ private sealed interface LicenseText {
 @Composable
 private fun ReleaseNotes() {
     SettingsSection("Version ${BuildConfig.VERSION_NAME}") {
-        InfoParagraph(
-            "Edit embedded tags in MP3, FLAC, and M4A files. Review MusicBrainz matches before saving. " +
-                "Rexy keeps a song’s playlists, lyrics, and history linked when its tags change.",
-            "Song information"
-        )
-        SettingsDivider(afterIcon = false)
-        InfoParagraph(
-            "The song information sheet now follows the scroll before dismissing on a pull. Metadata search preserves your draft and offers Retry after a temporary connection failure.",
-            "Smoother editing"
-        )
-        SettingsDivider(afterIcon = false)
-        InfoParagraph(
-            "Playlist destinations show cover art and indicate where a song is already saved. You can create a playlist from the same sheet.",
-            "Add to playlist"
-        )
-        SettingsDivider(afterIcon = false)
-        InfoParagraph("Settings now includes release notes, privacy information, licenses, and credits.", "Support and About")
-        SettingsDivider(afterIcon = false)
-        InfoParagraph(
-            "White panels stand out against a soft gray background. Search fields and selected items have distinct shades, and the mini-player and navigation bar cast softer shadows.",
-            "Light appearance"
-        )
+        InfoParagraph("The first public release of Rexy.", "Initial release")
     }
 }
 

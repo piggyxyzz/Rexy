@@ -103,7 +103,7 @@ Control music playing on your Android phone directly from your Linux desktop ove
 
 Rexy Connect works without Wi-Fi, Bluetooth, internet access or USB debugging. Audio playback remains on your phone.
 
-A separate Linux companion is required. The companion is still under development, with further improvements planned after Rexy 1.0.
+A separate Linux companion is required. The companion is still under development, with further improvements planned after Rexy 1.0.0.
 
 Pair only when the codes match on both screens. A trusted computer can
 control playback and request the current track, artwork and Memory Radio
