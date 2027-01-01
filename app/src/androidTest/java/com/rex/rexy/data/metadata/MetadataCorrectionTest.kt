@@ -142,7 +142,20 @@ class MetadataCorrectionTest {
 
     @Test fun confirmedWriteSurvivesMediaStoreRescanAndPreservesPersonalData() = runBlocking(Dispatchers.IO) {
         assumeTrue(Build.VERSION.SDK_INT >= 29)
-        val uri = installFixture(app, "mp3")
+        check(app.packageName == "com.rex.rexy.instrumented")
+        // The unedited MP3 and Library's FLAC otherwise share a stable song key.
+        val uri = installFixture(app, "mp3") { file ->
+            val original = edit.copy(title = "Original ${UUID.randomUUID()}", recording = null)
+            stageAudioTags(app, file, original, audioDigest(app, Uri.fromFile(file)))
+        }
+        try {
+            verifyConfirmedWrite(uri)
+        } finally {
+            app.contentResolver.delete(uri, null, null)
+        }
+    }
+
+    private suspend fun verifyConfirmedWrite(uri: Uri) {
         val id = ContentUris.parseId(uri)
         val raw = requireNotNull(LocalSongReader.readById(app, id))
         val key = raw.stableKey
@@ -155,13 +168,15 @@ class MetadataCorrectionTest {
         val moment = SongMemory(playlistId, key, raw.title, raw.artist, raw.album, raw.durationMs, "note", 1, 2, 3000, "line")
         val history = MusicCollectionEntry.fromSong("history", raw, 1)
         val savedDraft = MetadataCorrection(key, "Legacy draft", "Legacy singer", null)
+        val queueIndex = (db.playback().readQueue().lastOrNull()?.queueIndex ?: -1) + 1
+        var matchedKey: String? = null
         try {
             db.favorites().put(FavoriteEntry.fromSong(raw, 1))
             db.playlists().insertPlaylist(PlaylistEntry(playlistId, "Isolated fixture", 0))
             db.playlists().insertTracks(listOf(PlaylistTrack(playlistId, key, raw.title, raw.artist, raw.album, raw.durationMs, 0)))
             db.collections().put(history)
             db.playEvents().insert(PlayEvent(0, key, raw.title, raw.artist, raw.album, raw.durationMs, 1, 12000, false))
-            db.playback().putQueue(listOf(PlaybackQueueEntry(0, raw.id.toString(), raw.uri.toString(), raw.title, raw.artist)))
+            db.playback().putQueue(listOf(PlaybackQueueEntry(queueIndex, raw.id.toString(), raw.uri.toString(), raw.title, raw.artist)))
             db.lyrics().put(lyric)
             db.lyrics().put(ownLyric)
             db.lyricsTiming().put(timing)
@@ -192,6 +207,7 @@ class MetadataCorrectionTest {
             assertEquals(key, SongFileIdentities.resolveOne(app, stale).stableKey)
 
             val result = editor.save(moved, edit) as AudioTagEditor.Result.Saved
+            matchedKey = result.song.metadataKey
             val reread = requireNotNull(LocalSongReader.readById(app, result.song.id))
             assertEquals(selected.title, reread.title)
             assertEquals(listOf(selected.title), readEmbeddedTags(app, reread.uri)["TITLE"])
@@ -242,7 +258,22 @@ class MetadataCorrectionTest {
                 }
             } finally { backup.delete() }
         } finally {
-            app.contentResolver.delete(uri, null, null)
+            db.runInTransaction {
+                db.playlists().delete(playlistId)
+                db.favorites().remove(key)
+                db.collections().remove(history.collection, history.uri)
+                db.memories().delete(moment.id, key)
+                matchedKey?.let { db.musicMetadata().invalidate(it) }
+                with(db.openHelper.writableDatabase) {
+                    execSQL("DELETE FROM playback_queue WHERE uri = ?", arrayOf(raw.uri.toString()))
+                    execSQL("DELETE FROM play_events WHERE songKey = ?", arrayOf(key))
+                    execSQL("DELETE FROM lyrics_entries WHERE songKey = ?", arrayOf(key))
+                    execSQL("DELETE FROM lyrics_timing WHERE songKey = ?", arrayOf(key))
+                    execSQL("DELETE FROM metadata_corrections WHERE originalKey = ?", arrayOf(key))
+                    execSQL("DELETE FROM song_file_identities WHERE songKey = ?", arrayOf(key))
+                }
+            }
+            MusicCollections.refreshAfterRestore(app)
         }
     }
 

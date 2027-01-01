@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -28,6 +29,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.pressBack
@@ -136,6 +138,9 @@ class LibraryNavigationTest {
             val compactPlayerTop = miniPlayer().getUnclippedBoundsInRoot().top
 
             list.performScrollToIndex(1)
+            // History ends the shared panel. Scroll through the bottom padding to clear the floating player.
+            val viewportHeight = list.fetchSemanticsNode().size.height.toFloat()
+            list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, viewportHeight) }
             val rootHistory = text("History").getUnclippedBoundsInRoot().top
             compose.mainClock.autoAdvance = false
             try {
