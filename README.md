@@ -20,6 +20,10 @@
   <a href="#license">License</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/piggyxyzz/Rexy/releases/latest"><img src="https://img.shields.io/badge/Download-Rexy-181818?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Download Rexy"></a>
+</p>
+
 ## Preview
 
 <p align="center">
