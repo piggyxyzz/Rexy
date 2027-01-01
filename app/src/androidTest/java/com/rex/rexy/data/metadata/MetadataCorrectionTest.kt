@@ -170,7 +170,17 @@ class MetadataCorrectionTest {
 
             val before = audioDigest(app, raw.uri)
             val editor = AudioTagEditor(app)
-            val first = editor.save(raw, edit.copy(title = "Before moving", recording = null)) as AudioTagEditor.Result.Saved
+            val beforeMove = edit.copy(title = "Before moving", recording = null)
+            val populated = editor.save(raw, beforeMove) as AudioTagEditor.Result.Saved
+            val cleared = editor.save(populated.song, beforeMove.copy(album = "", year = "")) as AudioTagEditor.Result.Saved
+            val tags = readEmbeddedTags(app, cleared.song.uri)
+            assertFalse("ALBUM" in tags || "DATE" in tags)
+            assertEquals(key, cleared.song.stableKey)
+            assertEquals(key, db.playlists().readTracks(playlistId).single().songKey)
+            assertTrue(db.collections().readCollection("history").contains(history))
+            assertTrue(db.playEvents().readAllForBackup().any { it.songKey == key })
+
+            val first = editor.save(cleared.song, beforeMove) as AudioTagEditor.Result.Saved
             val moved = moveFixture(uri)
             assertNotEquals(first.song.mediaPath, moved.mediaPath)
             assertNotEquals(key, moved.tagKey)

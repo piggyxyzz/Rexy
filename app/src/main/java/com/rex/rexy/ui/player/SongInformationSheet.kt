@@ -129,6 +129,8 @@ internal fun SongInformationSheet(
     var artist by remember { mutableStateOf("") }
     var album by remember { mutableStateOf("") }
     var year by remember { mutableStateOf("") }
+    var albumEdited by remember { mutableStateOf(false) }
+    var yearEdited by remember { mutableStateOf(false) }
     var expectedFields by remember { mutableStateOf<Map<String, List<String>>?>(null) }
     var selection by remember { mutableStateOf<MusicMetadata?>(null) }
     var findOrigin by remember { mutableStateOf(InformationPage.Details) }
@@ -153,6 +155,8 @@ internal fun SongInformationSheet(
         artist = draft?.correctedArtist ?: tag("ARTIST") ?: song.artist.takeIf { knownTag(it, "unknown artist") }.orEmpty()
         album = draft?.correctedAlbum ?: tag("ALBUM") ?: song.album.takeIf(::usefulAlbum).orEmpty()
         year = tag("DATE")?.takeIf { it.matches(Regex("[0-9]{4}")) }.orEmpty()
+        albumEdited = draft?.correctedAlbum != null
+        yearEdited = false
         page = InformationPage.Edit
     }
     fun select(match: MusicMetadata) {
@@ -161,7 +165,11 @@ internal fun SongInformationSheet(
         artist = match.artist
         match.album?.let {
             album = it
-            match.releaseYear?.let { date -> year = date.toString() }
+            albumEdited = true
+            match.releaseYear?.let { date ->
+                year = date.toString()
+                yearEdited = true
+            }
         }
         error = null
         page = InformationPage.Edit
@@ -309,7 +317,9 @@ internal fun SongInformationSheet(
                         InformationPage.Edit -> {
                             TextButton(enabled = !saving, onClick = { back(close) }) { Text("Cancel") }
                             Button(onClick = {
-                                save(AudioTagEdit(title, artist, album, year, selection, expectedFields), afterConsent = false)
+                                val changes = AudioTagEdit(title, artist, album.takeIf { albumEdited },
+                                    year.takeIf { yearEdited }, selection, expectedFields)
+                                save(changes, afterConsent = false)
                             }, enabled = !saving && editable && title.isNotBlank() && artist.isNotBlank()) {
                                 Text(if (saving) "Saving…" else "Save changes")
                             }
@@ -355,10 +365,12 @@ internal fun SongInformationSheet(
                         SongField("Artist", artist, !saving) { artist = it; selection = null }
                         SongField("Album (optional)", album, !saving) {
                             album = it
+                            albumEdited = true
                             selection = selection?.copy(album = null, releaseId = null, releaseGroupId = null, releaseYear = null)
                         }
                         SongField("Year (optional)", year, !saving, ImeAction.Done) {
                             year = it
+                            yearEdited = true
                             if (selection?.releaseYear?.toString() != it) selection = selection?.copy(releaseYear = null)
                         }
                         TextButton(enabled = !saving && title.isNotBlank() && artist.isNotBlank(), onClick = {
